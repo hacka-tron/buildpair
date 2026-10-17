@@ -14,6 +14,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { effectFor, HeartBurst, isBigEmoji, PopIn, Rain, TypingDots } from "../../components/chat-fx";
 import { ItemSheet } from "../../components/item-sheet";
 import { Avatar, Card, Faces, Icon, ItemRow, SectionHeader, Sheet, SpaceTile } from "../../components/kit";
 import { ProfileSummary } from "../../components/profile-summary";
@@ -49,7 +50,7 @@ export default function SpaceScreen() {
   const today = localToday();
   const { data: session } = authClient.useSession();
   const userId = session?.user.id ?? "";
-  const { sync, view, pendingIds, connected, online, error } = useSpace(id, userId);
+  const { sync, view, pendingIds, connected, online, error, typing } = useSpace(id, userId);
   const { spaces, gone } = useSpaces();
   const summary = spaces?.find((s) => s.id === id);
   const name = view.name || summary?.name || "";
@@ -157,6 +158,7 @@ export default function SpaceScreen() {
       onReact={(messageId, emoji) => run({ type: "reaction.toggle", payload: { messageId, emoji } })}
       onSend={(body) => run({ type: "message.send", payload: { messageId: newId(), body } })}
       onTyping={() => sync.typing()}
+      typing={typing.filter((u) => !blocked.has(u)).map((u) => view.members[u]?.name ?? "Someone")}
     />
   );
 
@@ -785,7 +787,22 @@ function PersonSheet(props: {
   );
 }
 
-type Row = { kind: "message"; message: Message } | { kind: "day"; label: string; key: string };
+/** A chat row. Messages know whether they start or end a run from one person, to group them. */
+type Row =
+  | { kind: "message"; message: Message; first: boolean; last: boolean }
+  | { kind: "day"; label: string; key: string };
+
+/** Two lines group when one person sent them as plain text within five minutes. */
+const runs = (a: Message | undefined, b: Message | undefined) =>
+  Boolean(
+    a &&
+      b &&
+      a.kind === "text" &&
+      b.kind === "text" &&
+      a.authorId === b.authorId &&
+      Math.abs(Date.parse(b.createdAt) - Date.parse(a.createdAt)) < 5 * 60_000 &&
+      localToday(new Date(a.createdAt)) === localToday(new Date(b.createdAt)),
+  );
 
 /** Reactions with blocked people taken out (and emoji nobody else used dropped). */
 function withoutBlocked(byEmoji: Record<string, string[]>, blocked: ReadonlySet<string>) {
@@ -820,6 +837,8 @@ function Chat(props: {
   /** Returns false when the message didn't go through, so the draft stays. */
   onSend: (body: string) => boolean;
   onTyping: () => void;
+  /** Names of other people typing right now. */
+  typing: readonly string[];
 }) {
   const [draft, setDraft] = useState("");
   const [picker, setPicker] = useState<string | null>(null);
@@ -829,27 +848,48 @@ function Chat(props: {
   const rows = useMemo(() => {
     const out: Row[] = [];
     let lastDay = "";
-    for (const m of props.view.messages) {
-      if (props.blocked.has(m.authorId)) continue;
+    const shown = props.view.messages.filter((m) => !props.blocked.has(m.authorId));
+    shown.forEach((m, i) => {
       const day = localToday(new Date(m.createdAt));
       if (day !== lastDay) {
         out.push({ kind: "day", label: dayLabel(m.createdAt), key: `day-${day}` });
         lastDay = day;
       }
-      out.push({ kind: "message", message: m });
-    }
+      out.push({ kind: "message", message: m, first: !runs(shown[i - 1], m), last: !runs(m, shown[i + 1]) });
+    });
     return out.reverse();
   }, [props.view.messages, props.blocked]);
+  // Messages already here when the chat opened stay still; new ones pop in, and some bring a rain.
+  const seen = useRef<Set<string> | null>(null);
+  if (seen.current === null) seen.current = new Set(props.view.messages.map((m) => m.id));
+  const [rain, setRain] = useState<{ key: string; emoji: string | null } | null>(null);
+  const [height, setHeight] = useState(600);
+  useEffect(() => {
+    const known = seen.current!;
+    for (const m of props.view.messages) {
+      if (known.has(m.id)) continue;
+      known.add(m.id);
+      if (props.blocked.has(m.authorId)) continue;
+      // A finished goal throws confetti; celebration words bring their emoji.
+      const goal = m.kind === "completion" && m.itemId && props.view.items[m.itemId]?.kind === "goal";
+      const emoji = m.kind === "text" ? effectFor(m.body) : null;
+      if (goal) setRain({ key: m.id, emoji: null });
+      else if (emoji) setRain({ key: m.id, emoji });
+    }
+  }, [props.view.messages, props.view.items, props.blocked]);
+  const showNames = Object.keys(props.view.members).length > 2;
   const send = () => {
     const body = draft.trim();
     if (!body) return;
     if (props.onSend(body)) setDraft("");
   };
   return (
-    <View style={{ flex: 1, minWidth: 0 }}>
+    <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
       <FlatList
         inverted
         data={rows}
+        // Inverted, so the header sits at the bottom, under the newest message.
+        ListHeaderComponent={<TypingDots names={[...props.typing]} />}
         extraData={[picker, props.pendingIds, props.view.reactions, props.view.items, props.userId]}
         keyExtractor={(r) => (r.kind === "day" ? r.key : r.message.id)}
         ListFooterComponent={props.header}
@@ -877,7 +917,12 @@ function Chat(props: {
           ) : (
             <MessageRow
               message={r.message}
+              first={r.first}
+              last={r.last}
+              animate={!seen.current?.has(r.message.id) || props.pendingIds.has(r.message.id)}
+              showNames={showNames}
               itemTitle={r.message.itemId ? props.view.items[r.message.itemId]?.title : undefined}
+              itemKind={r.message.itemId ? props.view.items[r.message.itemId]?.kind : undefined}
               author={props.nameOf(r.message.authorId)}
               authorName={props.view.members[r.message.authorId]?.name ?? "Someone"}
               pending={props.pendingIds.has(r.message.id)}
@@ -901,6 +946,7 @@ function Chat(props: {
           )
         }
       />
+      {rain ? <Rain key={rain.key} emoji={rain.emoji} height={height} onDone={() => setRain(null)} /> : null}
       {nudge && !nudgeHidden && !draft ? (
         <View style={{ gap: space.sm, paddingHorizontal: space.md, paddingTop: space.md }}>
           <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -1006,7 +1052,15 @@ function Chat(props: {
 
 function MessageRow(props: {
   message: Message;
+  /** Starts or ends a run of lines from one person. */
+  first: boolean;
+  last: boolean;
+  /** Pop in (it just arrived, or is being sent). */
+  animate: boolean;
+  /** Show names above other people's runs (more than two people in the space). */
+  showNames: boolean;
   itemTitle?: string;
+  itemKind?: Item["kind"];
   author: string;
   /** The author's real name, for their avatar (author says "You" for your own). */
   authorName: string;
@@ -1030,27 +1084,28 @@ function MessageRow(props: {
       {Object.entries(props.reactions).map(([emoji, users]) => {
         const mine = users.includes(props.userId);
         return (
-          <Pressable
-            key={emoji}
-            onPress={() => props.onReact(emoji)}
-            accessibilityRole="button"
-            accessibilityLabel={`${emoji} ${users.length}${mine ? ", including you" : ""}`}
-            style={{
-              flexDirection: "row",
-              gap: 4,
-              borderWidth: 1,
-              borderColor: mine ? colors.royal : colors.line,
-              backgroundColor: mine ? colors.tint : colors.card,
-              borderRadius: 999,
-              paddingHorizontal: 9,
-              paddingVertical: 3,
-            }}
-          >
-            <Text style={{ fontSize: 13 }}>{emoji}</Text>
-            <Text style={{ fontSize: 12, fontWeight: "600", color: mine ? colors.blue : colors.sub }}>
-              {users.length}
-            </Text>
-          </Pressable>
+          <PopIn key={`${emoji}-${users.length}`} animate={props.animate || users.length > 0}>
+            <Pressable
+              onPress={() => props.onReact(emoji)}
+              accessibilityRole="button"
+              accessibilityLabel={`${emoji} ${users.length}${mine ? ", including you" : ""}`}
+              style={{
+                flexDirection: "row",
+                gap: 4,
+                borderWidth: 1,
+                borderColor: mine ? colors.royal : colors.line,
+                backgroundColor: mine ? colors.tint : colors.card,
+                borderRadius: 999,
+                paddingHorizontal: 9,
+                paddingVertical: 3,
+              }}
+            >
+              <Text style={{ fontSize: 13 }}>{emoji}</Text>
+              <Text style={{ fontSize: 12, fontWeight: "600", color: mine ? colors.blue : colors.sub }}>
+                {users.length}
+              </Text>
+            </Pressable>
+          </PopIn>
         );
       })}
       <Pressable
@@ -1106,6 +1161,20 @@ function MessageRow(props: {
     </View>
   );
   const time = props.pending ? "Sending…" : ago(m.createdAt);
+  const mine = m.authorId === props.userId;
+  // Double-tap (or double-click) a message to send a heart, like Instagram and iMessage.
+  const lastTap = useRef(0);
+  const [burst, setBurst] = useState(0);
+  const tap = () => {
+    const now = Date.now();
+    if (now - lastTap.current > 320) {
+      lastTap.current = now;
+      return;
+    }
+    lastTap.current = 0;
+    if (!props.reactions["❤️"]?.includes(props.userId)) props.onReact("❤️");
+    setBurst((b) => b + 1);
+  };
 
   const reflection = readReflection(m);
   if (reflection) {
@@ -1156,10 +1225,77 @@ function MessageRow(props: {
     );
   }
 
+  if (m.kind === "completion") {
+    const goal = props.itemKind === "goal";
+    const fived = props.reactions["🙌"]?.includes(props.userId);
+    return (
+      <PopIn animate={props.animate}>
+        <Pressable
+          onPress={tap}
+          onLongPress={props.onPick}
+          onPointerEnter={() => setHovered(true)}
+          onPointerLeave={() => setHovered(false)}
+          style={{
+            paddingHorizontal: space.lg,
+            paddingVertical: 6,
+            gap: 6,
+            opacity: props.pending ? 0.6 : 1,
+          }}
+        >
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: space.md,
+              alignSelf: "flex-start",
+              maxWidth: 560,
+              paddingVertical: goal ? 14 : 10,
+              paddingHorizontal: 14,
+              borderRadius: radius.card,
+              backgroundColor: goal ? colors.tint : colors.surface,
+              borderWidth: 1,
+              borderColor: goal ? colors.royal : colors.line,
+            }}
+          >
+            <Text style={{ fontSize: goal ? 30 : 20 }}>{goal ? "🏆" : "✅"}</Text>
+            <View style={{ flexShrink: 1, minWidth: 0 }}>
+              <Text style={{ fontSize: goal ? 16 : 14, color: colors.ink, lineHeight: 21 }}>
+                {props.author} {goal ? "finished the goal" : "finished"}{" "}
+                <Text style={{ fontWeight: "700" }}>{props.itemTitle ?? m.body}</Text>
+              </Text>
+              <Text style={{ fontSize: 12, color: colors.faint }}>{time}</Text>
+            </View>
+            {!mine ? (
+              <Pressable
+                onPress={() => props.onReact("🙌")}
+                accessibilityRole="button"
+                accessibilityLabel={fived ? "Take back your high five" : "High five"}
+                style={({ pressed }: { pressed: boolean }) => ({
+                  borderRadius: 999,
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                  backgroundColor: fived ? colors.royal : colors.card,
+                  borderWidth: 1,
+                  borderColor: fived ? colors.royal : colors.line,
+                  transform: [{ scale: pressed ? 0.94 : 1 }],
+                })}
+              >
+                <Text style={{ fontSize: 13, fontWeight: "600", color: fived ? "#fff" : colors.ink }}>
+                  🙌 {fived ? "High fived" : "High five"}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+          {burst ? <HeartBurst key={burst} onDone={() => setBurst(0)} /> : null}
+          {reactions}
+        </Pressable>
+      </PopIn>
+    );
+  }
+
   if (m.kind !== "text") {
-    const verb =
-      m.kind === "completion" ? "completed" : m.kind === "skip" ? "skipped" : "posted an update on";
-    const icon = m.kind === "completion" ? "check" : m.kind === "skip" ? "minus" : "edit-2";
+    const verb = m.kind === "skip" ? "skipped" : "posted an update on";
+    const icon = m.kind === "skip" ? "minus" : "edit-2";
     return (
       <Pressable
         onLongPress={props.onPick}
@@ -1178,21 +1314,21 @@ function MessageRow(props: {
             width: 28,
             height: 28,
             borderRadius: 14,
-            backgroundColor: m.kind === "completion" ? colors.blue : colors.card,
-            borderWidth: m.kind === "completion" ? 0 : 1.5,
+            backgroundColor: colors.card,
+            borderWidth: 1.5,
             borderColor: colors.faint,
             alignItems: "center",
             justifyContent: "center",
           }}
         >
-          <Icon name={icon} size={14} color={m.kind === "completion" ? "#fff" : colors.sub} />
+          <Icon name={icon} size={14} color={colors.sub} />
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
           <Text style={{ fontSize: 14, color: colors.ink, lineHeight: 28 }}>
             {props.author} {verb} <Text style={{ fontWeight: "700" }}>{props.itemTitle ?? m.body}</Text>
             <Text style={{ fontSize: 12, color: colors.faint }}> {time}</Text>
           </Text>
-          {m.kind !== "completion" && m.body ? (
+          {m.body ? (
             <View
               style={{
                 backgroundColor: colors.surface,
@@ -1211,39 +1347,70 @@ function MessageRow(props: {
       </Pressable>
     );
   }
+  const big = isBigEmoji(m.body);
   return (
-    <Pressable
-      onLongPress={props.onPick}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-      style={{
-        flexDirection: "row",
-        gap: space.md,
-        paddingHorizontal: space.lg,
-        paddingVertical: 6,
-        opacity: props.pending ? 0.6 : 1,
-      }}
-    >
-      <Avatar id={m.authorId} name={props.authorName} size={28} />
-      <View style={{ flex: 1, minWidth: 0, gap: 6, alignItems: "flex-start" }}>
-        <View
-          style={{
-            backgroundColor: colors.tint,
-            borderRadius: 14,
-            borderTopLeftRadius: 4,
-            paddingHorizontal: 14,
-            paddingVertical: 10,
-            maxWidth: 560,
-          }}
-        >
-          <Text style={{ fontSize: 15, color: colors.noteInk, lineHeight: 21 }}>{m.body}</Text>
-          <Text style={{ fontSize: 12, color: colors.sub, marginTop: 4 }}>
-            {props.author} · {time}
-          </Text>
+    <PopIn animate={props.animate} from={mine ? "right" : "left"}>
+      <Pressable
+        onPress={tap}
+        onLongPress={props.onPick}
+        onPointerEnter={() => setHovered(true)}
+        onPointerLeave={() => setHovered(false)}
+        accessibilityHint="Double-tap to send a heart. Press and hold for reactions."
+        style={{
+          flexDirection: mine ? "row-reverse" : "row",
+          gap: space.sm,
+          paddingHorizontal: space.lg,
+          paddingTop: props.first ? 6 : 1,
+          paddingBottom: props.last ? 6 : 1,
+          opacity: props.pending ? 0.6 : 1,
+        }}
+      >
+        {/* Other people's runs carry one avatar, at the bottom, like iMessage. */}
+        {mine ? null : props.last ? (
+          <View
+            style={{ alignSelf: "flex-end", marginBottom: Object.keys(props.reactions).length ? 26 : 18 }}
+          >
+            <Avatar id={m.authorId} name={props.authorName} size={28} />
+          </View>
+        ) : (
+          <View style={{ width: 28 }} />
+        )}
+        <View style={{ flex: 1, minWidth: 0, gap: 3, alignItems: mine ? "flex-end" : "flex-start" }}>
+          {!mine && props.first && props.showNames ? (
+            <Text style={{ fontSize: 12, color: colors.sub, marginLeft: 4 }}>{props.authorName}</Text>
+          ) : null}
+          {big ? (
+            <Text accessibilityLabel={m.body} style={{ fontSize: 44, lineHeight: 54 }}>
+              {m.body.trim()}
+            </Text>
+          ) : (
+            <View
+              style={{
+                backgroundColor: mine ? colors.royal : colors.tint,
+                borderRadius: 18,
+                // The tail sits on the last line of a run, toward the sender.
+                borderBottomRightRadius: mine && props.last ? 5 : 18,
+                borderBottomLeftRadius: !mine && props.last ? 5 : 18,
+                paddingHorizontal: 14,
+                paddingVertical: 9,
+                maxWidth: 520,
+              }}
+            >
+              <Text style={{ fontSize: 15, color: mine ? "#fff" : colors.noteInk, lineHeight: 21 }}>
+                {m.body}
+              </Text>
+            </View>
+          )}
+          {burst ? <HeartBurst key={burst} onDone={() => setBurst(0)} /> : null}
+          {props.last ? (
+            <Text style={{ fontSize: 11, color: colors.faint, marginHorizontal: 4 }}>
+              {mine || props.showNames ? time : `${props.author} · ${time}`}
+            </Text>
+          ) : null}
+          {reactions}
         </View>
-        {reactions}
-      </View>
-    </Pressable>
+      </Pressable>
+    </PopIn>
   );
 }
 

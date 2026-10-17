@@ -217,4 +217,30 @@ describe("SpaceSync", () => {
       SpaceSync.retryMs = before;
     }
   });
+
+  it("shows who's typing, and stops once their message arrives or they go quiet", async () => {
+    const room = new FakeRoom(["maya", "jordan"]);
+    const maya = device(room, "maya");
+    const jordan = device(room, "jordan");
+    await maya.sync.start();
+    await jordan.sync.start();
+    await settle();
+    const before = SpaceSync.typingMs;
+    SpaceSync.typingMs = 200;
+    try {
+      maya.transport.socket?.deliver({ t: "typing", userId: "jordan" });
+      maya.transport.socket?.deliver({ t: "typing", userId: "maya" });
+      await settle();
+      expect(maya.sync.getSnapshot().typing).toEqual(["jordan"]);
+      jordan.sync.dispatch({ type: "message.send", payload: { messageId: newId(), body: "hey" } });
+      await settle();
+      expect(maya.sync.getSnapshot().typing).toEqual([]);
+      maya.transport.socket?.deliver({ t: "typing", userId: "jordan" });
+      await settle();
+      await new Promise((r) => setTimeout(r, 250));
+      expect(maya.sync.getSnapshot().typing).toEqual([]);
+    } finally {
+      SpaceSync.typingMs = before;
+    }
+  });
 });

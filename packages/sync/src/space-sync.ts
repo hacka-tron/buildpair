@@ -22,6 +22,8 @@ export interface SyncSnapshot {
   pendingIds: ReadonlySet<string>;
   connected: boolean;
   online: readonly string[];
+  /** Other people typing right now (each shows for a few seconds after their last keystroke). */
+  typing: readonly string[];
   /** The last change the server turned down, with its reason. Cleared by `dismissError`. */
   error: { commandId: string; reason: string } | null;
 }
@@ -38,6 +40,9 @@ export class SpaceSync {
   private connection: Connection | null = null;
   private connected = false;
   private online: string[] = [];
+  private typingUntil = new Map<string, ReturnType<typeof setTimeout>>();
+  /** How long someone shows as typing after their last notice. */
+  static typingMs = 5000;
   private error: SyncSnapshot["error"] = null;
   private listeners = new Set<() => void>();
   private snapshot: SyncSnapshot;
@@ -76,7 +81,17 @@ export class SpaceSync {
     });
   }
 
+  private stopTyping(userId: string, notify = true) {
+    const t = this.typingUntil.get(userId);
+    if (!t) return;
+    clearTimeout(t);
+    this.typingUntil.delete(userId);
+    if (notify) this.emit();
+  }
+
   stop(): void {
+    for (const t of this.typingUntil.values()) clearTimeout(t);
+    this.typingUntil.clear();
     if (this.retry) clearTimeout(this.retry);
     this.retry = null;
     this.connection?.close();
@@ -144,6 +159,8 @@ export class SpaceSync {
           return;
         }
         const fresh = msg.events.filter((e) => e.seq > this.confirmed.seq);
+        // Someone whose message just arrived has stopped typing.
+        for (const e of fresh) if (e.type === "message.posted") this.stopTyping(e.actorId, false);
         // Keep only what this person may see, so an item someone makes private leaves this device.
         const next = viewFor(applyEvents(this.confirmed, fresh), this.userId);
         this.confirmed = { ...next, seq: Math.max(next.seq, msg.upTo) };
@@ -187,8 +204,17 @@ export class SpaceSync {
         this.online = msg.online;
         this.emit();
         return;
-      case "typing":
+      case "typing": {
+        if (msg.userId === this.userId) return;
+        const old = this.typingUntil.get(msg.userId);
+        if (old) clearTimeout(old);
+        this.typingUntil.set(
+          msg.userId,
+          setTimeout(() => this.stopTyping(msg.userId), SpaceSync.typingMs),
+        );
+        this.emit();
         return;
+      }
       case "error":
         this.error = { commandId: "", reason: msg.reason };
         this.emit();
@@ -224,6 +250,7 @@ export class SpaceSync {
       pendingIds: new Set(this.pending.map((c) => c.id)),
       connected: this.connected,
       online: this.online,
+      typing: [...this.typingUntil.keys()],
       error: this.error,
     };
   }
