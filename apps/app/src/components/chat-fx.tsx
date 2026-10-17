@@ -158,11 +158,15 @@ export function HeartBurst(props: { onDone: () => void }) {
   return (
     <Animated.Text
       pointerEvents="none"
+      selectable={false}
       style={{
         position: "absolute",
-        alignSelf: "center",
-        top: "10%",
-        fontSize: 44,
+        left: 0,
+        right: 0,
+        top: -14,
+        textAlign: "center",
+        userSelect: "none",
+        fontSize: 40,
         opacity: v.interpolate({ inputRange: [0, 0.2, 0.7, 1], outputRange: [0, 1, 1, 0] }),
         transform: [{ scale: v.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0.3, 1.2, 1.4] }) }],
       }}

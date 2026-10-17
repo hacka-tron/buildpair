@@ -1379,29 +1379,31 @@ function MessageRow(props: {
           {!mine && props.first && props.showNames ? (
             <Text style={{ fontSize: 12, color: colors.sub, marginLeft: 4 }}>{props.authorName}</Text>
           ) : null}
-          {big ? (
-            <Text accessibilityLabel={m.body} style={{ fontSize: 44, lineHeight: 54 }}>
-              {m.body.trim()}
-            </Text>
-          ) : (
-            <View
-              style={{
-                backgroundColor: mine ? colors.royal : colors.tint,
-                borderRadius: 18,
-                // The tail sits on the last line of a run, toward the sender.
-                borderBottomRightRadius: mine && props.last ? 5 : 18,
-                borderBottomLeftRadius: !mine && props.last ? 5 : 18,
-                paddingHorizontal: 14,
-                paddingVertical: 9,
-                maxWidth: 520,
-              }}
-            >
-              <Text style={{ fontSize: 15, color: mine ? "#fff" : colors.noteInk, lineHeight: 21 }}>
-                {m.body}
+          <View style={{ maxWidth: "100%" }}>
+            {big ? (
+              <Text accessibilityLabel={m.body} style={{ fontSize: 44, lineHeight: 54 }}>
+                {m.body.trim()}
               </Text>
-            </View>
-          )}
-          {burst ? <HeartBurst key={burst} onDone={() => setBurst(0)} /> : null}
+            ) : (
+              <View
+                style={{
+                  backgroundColor: mine ? colors.royal : colors.tint,
+                  borderRadius: 18,
+                  // The tail sits on the last line of a run, toward the sender.
+                  borderBottomRightRadius: mine && props.last ? 5 : 18,
+                  borderBottomLeftRadius: !mine && props.last ? 5 : 18,
+                  paddingHorizontal: 14,
+                  paddingVertical: 9,
+                  maxWidth: 520,
+                }}
+              >
+                <Text style={{ fontSize: 15, color: mine ? "#fff" : colors.noteInk, lineHeight: 21 }}>
+                  {m.body}
+                </Text>
+              </View>
+            )}
+            {burst ? <HeartBurst key={burst} onDone={() => setBurst(0)} /> : null}
+          </View>
           {props.last ? (
             <Text style={{ fontSize: 11, color: colors.faint, marginHorizontal: 4 }}>
               {mine || props.showNames ? time : `${props.author} · ${time}`}
