@@ -258,6 +258,8 @@ const DATES: Rule[] = [
       "i",
     ),
     read: (m, t) => {
+      // "SAT 3pm prep" is the exam. "FRI 3pm" is still a day, and so is SAT when everything is in capitals.
+      if (m[5] === "SAT" && m.input !== m.input.toUpperCase()) return null;
       const cue = (m[1] ?? m[3])?.toLowerCase();
       const name = (m[2] ?? m[4] ?? m[5])!.toLowerCase();
       const target = DAYS[name] ?? SHORT_DAYS[name]!;

@@ -14,14 +14,7 @@ import type { HoverState } from "./kit";
 import { Avatar, Icon, type IconName, SpaceTile, UnreadDot, Wordmark } from "./kit";
 
 export type Section =
-  | "today"
-  | "upcoming"
-  | "spaces"
-  | "supporting"
-  | "activity"
-  | "discover"
-  | "profile"
-  | { spaceId: string };
+  "today" | "upcoming" | "spaces" | "supporting" | "activity" | "discover" | "profile" | { spaceId: string };
 type Href = "/" | "/upcoming" | "/spaces" | "/supporting" | "/discover" | "/activity";
 
 export const TAB_BAR_HEIGHT = 58;
