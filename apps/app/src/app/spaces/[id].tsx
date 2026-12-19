@@ -1289,7 +1289,8 @@ function MessageRow(props: {
           {/* Only the message itself (not the whole row) brings up the bar. */}
           <View onPointerEnter={hoverIn} onPointerLeave={hoverOut} style={{ maxWidth: 520, zIndex: lifted }}>
             {bar}
-            <Pressable onPress={tap} onLongPress={props.onPick}>
+            {/* The row is already the keyboard and screen reader stop, so the bubble isn't a second one. */}
+            <Pressable onPress={tap} onLongPress={props.onPick} accessible={false} tabIndex={-1}>
               {big ? (
                 <Text style={{ fontSize: 44, lineHeight: 54, paddingHorizontal: 4 }}>{m.body}</Text>
               ) : (
