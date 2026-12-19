@@ -74,7 +74,8 @@ app.post("/api/auth/*", async (c, next) => {
   const kind = PASSWORD_ROUTES[route];
   // Read before the handlers use the body up.
   const email = kind === "sign-in" || REMEMBERS.has(route) ? await accountEmail(c) : null;
-  if (kind && !(await withinPasswordLimit(c, kind, email))) return slowDown(c);
+  const refused = kind ? await passwordRefusal(c, kind, email) : null;
+  if (refused) return refused;
   await next();
   if (email && REMEMBERS.has(route) && c.res.ok) await rememberDevice(c, email);
 });
@@ -144,37 +145,63 @@ async function accountEmail(c: Context<App>): Promise<string | null> {
 
 /**
  * Limits password tries per account, whatever address they come from (the per-address limit above can't stop
- * someone using many addresses). The limit is Cloudflare's rate limit binding, which is approximate: it counts per
- * location, and bursts can pass it. It slows guessing a lot but promises no ceiling.
+ * someone using many addresses). Each count lives in its own instance of UserHub, named `signin:<key>`, which counts
+ * exactly: 10 tries in 10 minutes (GUESS_LIMIT). The try is counted before the password is checked, so tries sent
+ * at the same moment can't slip through. Every key is a keyed hash, a signed device id or a keyed hash of the
+ * signed-in person, never text a caller chose, and a person's own hub is named by their id, so the two can't meet.
  * - Sign-in tries count on the account's shared bucket, keyed by a keyed hash of the email. A device that has
  *   signed in to this account before (see rememberDevice) counts on its own bucket instead, so strangers using up
  *   the shared one don't stop the owner's own devices.
  * - Changing the password or deleting the account need a session, and count per signed-in person, apart from
  *   signing in, so being signed in is never affected by tries at the sign-in screen.
  * - Unknown addresses count exactly the same, so the answer doesn't show whether an account exists.
+ * - A success doesn't clear the count. Clearing would hand a stranger a fresh 10 tries every time the owner signs in
+ *   (and an owner who can sign in is rarely the one being guessed at), and it needs a second call. The window just ends.
+ * - If the counter can't be reached after a second try, the try is refused. Failing open would switch the limit off
+ *   for whoever could make that object fail. It only affects that one key, and signed-in people and resetting a
+ *   password by email carry on.
  */
-async function withinPasswordLimit(
+async function passwordRefusal(
   c: Context<App>,
   kind: "sign-in" | "session",
   email: string | null,
-): Promise<boolean> {
+): Promise<Response | null> {
   const env = c.env;
-  if (!env.PASSWORD_LIMIT) return true;
+  let key: string;
   if (kind === "session") {
     const session = await createAuth(env)
       .api.getSession({ headers: c.req.raw.headers })
       .catch(() => null);
-    return (
-      !session || withinLimit(env.PASSWORD_LIMIT, `session:${await keyed(env, "user", session.user.id)}`)
-    );
+    if (!session) return null;
+    key = `session:${await keyed(env, "user", session.user.id)}`;
+  } else {
+    if (!email) return null;
+    const device = (await readDevice(c, email))?.id;
+    key = device ? `device:${device}` : `account:${await keyed(env, "email", email)}`;
   }
-  if (!email) return true;
-  const device = (await readDevice(c, email))?.id;
-  return withinLimit(
-    env.PASSWORD_LIMIT,
-    device ? `device:${device}` : `account:${await keyed(env, "email", email)}`,
-  );
+  let wait: number | undefined;
+  for (let i = 0; i < 2 && wait === undefined; i++) {
+    try {
+      wait = await env.USER_HUB.get(env.USER_HUB.idFromName(`signin:${key}`)).attempt();
+    } catch {
+      console.error("Counting a password try failed");
+    }
+  }
+  if (wait === undefined)
+    return c.json(
+      {
+        ...err("TRY_AGAIN", TRY_AGAIN),
+        message: TRY_AGAIN,
+      },
+      503,
+    );
+  if (wait <= 0) return null;
+  const minutes = Math.max(1, Math.ceil(wait / 60_000));
+  const message = `Too many password tries on this account. Wait ${minutes} ${minutes === 1 ? "minute" : "minutes"}, then try again. Forgot it? Reset your password by email.`;
+  c.header("retry-after", String(Math.ceil(wait / 1000)));
+  return c.json({ ...err("TOO_MANY_PASSWORD_TRIES", message), message }, 429);
 }
+const TRY_AGAIN = "We couldn't check your tries just now. Wait a minute, then try again.";
 
 // A device cookie (OWASP, "Slow Down Online Guessing Attacks with Device Cookies"): a signed cookie that shows this
 // device has signed in to this account, so it can be counted apart from strangers. It is only given after a success
