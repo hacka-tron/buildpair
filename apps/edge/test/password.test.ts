@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
+import * as auth from "../src/auth";
 import { createAuth, TEST_OTP } from "../src/auth";
 import * as email from "../src/email";
 import { testLogin } from "../src/env";
@@ -135,7 +136,7 @@ describe("password sign-in", () => {
     ] as const) {
       const res = await post("/api/auth/email-otp/verify-email", { email: to, otp: TEST_OTP, password });
       expect(res.status).toBe(400);
-      expect(await res.json()).toMatchObject({ code });
+      expect(await res.json()).toMatchObject({ code, message: expect.stringMatching(/characters/) });
       expect(res.headers.getSetCookie()).toEqual([]);
     }
     const edge = "x".repeat(128);
@@ -157,6 +158,10 @@ describe("password sign-in", () => {
         password: PASSWORD,
       });
       expect(failed.status).toBe(500);
+      expect(await failed.json()).toMatchObject({
+        code: "PASSWORD_NOT_SAVED",
+        message: expect.stringContaining("couldn't save your password"),
+      });
       expect(failed.headers.getSetCookie()).toEqual([]);
     } finally {
       await env.DB.prepare("DROP TRIGGER IF EXISTS no_password").run();
@@ -176,6 +181,57 @@ describe("password sign-in", () => {
       401,
     );
     expect((await post("/api/auth/sign-in/email", { email: to, password: PASSWORD })).status).toBe(200);
+  });
+
+  it("leaves a confirmed account's password alone when a second request with the same code loses the race", async () => {
+    const to = address();
+    await post("/api/auth/sign-up/email", { name: "Maya", email: to, password: "first password" });
+    // Right after the code checks out, another request confirms the account (the first of two with the same code).
+    const real = auth.createAuth;
+    vi.spyOn(auth, "createAuth").mockImplementation((e) => {
+      const a = real(e);
+      const check = a.api.checkVerificationOTP;
+      a.api.checkVerificationOTP = (async (...args: Parameters<typeof check>) => {
+        const res = await check(...args);
+        await env.DB.prepare("UPDATE user SET email_verified = 1 WHERE email = ?")
+          .bind(to.toLowerCase())
+          .run();
+        return res;
+      }) as typeof check;
+      return a;
+    });
+    const res = await post("/api/auth/email-otp/verify-email", {
+      email: to,
+      otp: TEST_OTP,
+      password: PASSWORD,
+    });
+    vi.restoreAllMocks();
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "INVALID_OTP", message: expect.any(String) });
+    expect(res.headers.getSetCookie()).toEqual([]);
+    expect((await post("/api/auth/sign-in/email", { email: to, password: "first password" })).status).toBe(
+      200,
+    );
+    expect((await post("/api/auth/sign-in/email", { email: to, password: PASSWORD })).status).toBe(401);
+  });
+
+  it("says so in plain words, and logs no email, when checking the code hits a database failure", async () => {
+    const to = address();
+    await post("/api/auth/sign-up/email", { name: "Maya", email: to, password: PASSWORD });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await env.DB.prepare(
+      "CREATE TRIGGER IF NOT EXISTS no_code BEFORE DELETE ON verification BEGIN SELECT RAISE(ABORT, 'down'); END",
+    ).run();
+    let res: Response;
+    try {
+      res = await post("/api/auth/email-otp/verify-email", { email: to, otp: TEST_OTP, password: PASSWORD });
+    } finally {
+      await env.DB.prepare("DROP TRIGGER IF EXISTS no_code").run();
+    }
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ code: "OTP_CHECK_FAILED", message: expect.any(String) });
+    expect(JSON.stringify(log.mock.calls)).not.toContain(to.toLowerCase());
+    expect(res.headers.getSetCookie()).toEqual([]);
   });
 
   it("drops the unsent code when a confirmed account asks for one", async () => {
