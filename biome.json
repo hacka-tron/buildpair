@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.3/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -15,7 +15,9 @@
       "!docs/design",
       "!**/*.gen.ts",
       "!**/migrations",
-      "!**/assets"
+      "!**/assets",
+      "!**/*.md",
+      "!pnpm-lock.yaml"
     ]
   },
   "formatter": {
@@ -36,6 +38,17 @@
       "preset": "recommended",
       "style": {
         "noNonNullAssertion": "off"
+      },
+      "complexity": {
+        "useMathMinMax": "off"
+      },
+      "correctness": {
+        "noReactNativeRawText": {
+          "level": "error",
+          "options": {
+            "skip": ["Chip", "ErrorText", "Tag"]
+          }
+        }
       }
     }
   },

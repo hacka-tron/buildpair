@@ -56,7 +56,7 @@ try {
   await maya.getByPlaceholder("+ Add to Life").press("Enter");
   await maya.getByText("Invite", { exact: true }).click();
   await maya.getByText("Make an invite link").click();
-  const link = await maya.getByText(/buildpair\.app\/join\//).innerText();
+  const link = await maya.getByText(/buildpair\.app\/join\//).textContent();
   await maya
     .getByLabel("Close")
     .last()

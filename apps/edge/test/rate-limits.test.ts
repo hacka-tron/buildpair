@@ -38,8 +38,9 @@ describe("rate limits", () => {
       maya.post(`/spaces/${spaceId}/commands`, {
         commands: [command({ type: "message.send", payload: { messageId: newId(), body: "hi" } })],
       });
+    // Fixed one-minute windows here too: within two windows at most 240 pass.
     let limited = false;
-    for (let i = 0; i < 130 && !limited; i++) limited = (await send()).status === 429;
+    for (let i = 0; i < 241 && !limited; i++) limited = (await send()).status === 429;
     expect(limited).toBe(true);
 
     const socket = await openSocket(maya, spaceId);
