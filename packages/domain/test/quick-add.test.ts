@@ -186,9 +186,8 @@ describe("quick add: leaves unclear words alone", () => {
   });
 });
 
-describe("quick add: odd wordings (card 126)", () => {
-  // A short day name in capitals right before a time is an acronym, not a day. Lower and title case
-  // still read, so a quick "sat 3pm dentist" works.
+describe("quick add: odd wordings (#126)", () => {
+  // Only SAT, and only when the rest isn't in capitals too, so "sat 3pm dentist" and "FRI 3pm" still work.
   it("reads 'SAT 3pm prep' as the exam, with only the time taken", () => {
     expect(read("SAT 3pm prep")).toEqual(todo("SAT prep", TODAY, "15:00"));
   });
@@ -200,6 +199,8 @@ describe("quick add: odd wordings (card 126)", () => {
     ["dentist 2 jan 3pm", todo("dentist", "2027-01-02", "15:00")],
     ["pay rent on jan 2", todo("pay rent", "2027-01-02")],
     ["SATURDAY 3pm dentist", todo("dentist", "2026-10-17", "15:00")],
+    ["FRI 3pm dentist", todo("dentist", "2026-10-16", "15:00")],
+    ["CALL MOM SAT 3PM", todo("CALL MOM", "2026-10-17", "15:00")],
     ["dentist on SAT", todo("dentist", "2026-10-17")],
   ])("near miss still reads: %s", (text, expected) => expect(read(text)).toEqual(expected));
 
