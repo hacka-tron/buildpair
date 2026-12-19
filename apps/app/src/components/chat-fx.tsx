@@ -20,6 +20,9 @@ AccessibilityInfo.addEventListener?.("reduceMotionChanged", (on) => {
   reduced = on;
 });
 
+/** Whether to keep things still (the device asked for reduced motion). */
+export const stillMotion = () => reduced;
+
 /** Grows in from slightly small, once, when `animate` is true at first render. */
 export function PopIn(props: { animate: boolean; children: ReactNode; from?: "left" | "right" | "center" }) {
   const progress = useRef(new Animated.Value(props.animate && !reduced ? 0 : 1)).current;
@@ -120,6 +123,48 @@ export function TypingDots(props: { names: string[] }) {
         ))}
       </View>
       <Text style={{ fontSize: 12, color: colors.faint }}>{who}</Text>
+    </View>
+  );
+}
+
+/**
+ * A heart that swells and fades over a message after a double-tap. It fills the (relatively placed)
+ * parent and centers the heart in it, so give it the bubble's own box.
+ */
+export function HeartBurst(props: { onDone: () => void }) {
+  const v = useRef(new Animated.Value(0)).current;
+  const done = useRef(props.onDone);
+  done.current = props.onDone;
+  useEffect(() => {
+    Animated.timing(v, { toValue: 1, duration: 650, useNativeDriver: native }).start(() => done.current());
+  }, [v]);
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        position: "absolute",
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        alignItems: "center",
+        justifyContent: "center",
+        zIndex: 8,
+      }}
+    >
+      <Animated.Text
+        selectable={false}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={{
+          userSelect: "none",
+          fontSize: 40,
+          opacity: v.interpolate({ inputRange: [0, 0.2, 0.7, 1], outputRange: [0, 1, 1, 0] }),
+          transform: [{ scale: v.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0.3, 1.2, 1.4] }) }],
+        }}
+      >
+        ❤️
+      </Animated.Text>
     </View>
   );
 }

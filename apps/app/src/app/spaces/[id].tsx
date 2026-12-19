@@ -14,7 +14,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { PopIn, TypingDots } from "../../components/chat-fx";
+import { HeartBurst, PopIn, stillMotion, TypingDots } from "../../components/chat-fx";
 import { ItemSheet } from "../../components/item-sheet";
 import { Avatar, Card, Faces, Icon, ItemRow, SectionHeader, Sheet, SpaceTile } from "../../components/kit";
 import { ProfileSummary } from "../../components/profile-summary";
@@ -34,6 +34,7 @@ import {
   sendReport,
 } from "../../lib/api";
 import { authClient } from "../../lib/auth";
+import { isBigEmoji } from "../../lib/big-emoji";
 import { block, unblock, useBlocked } from "../../lib/blocks";
 import { runs } from "../../lib/chat";
 import { ago, dueLabel, localToday, peopleLine } from "../../lib/format";
@@ -1096,6 +1097,27 @@ function MessageRow(props: {
     [],
   );
   const hasReactions = Object.keys(props.reactions).length > 0;
+  // Double-tap sends a ❤️ (never takes one back): two taps within 300 ms, a burst over the bubble.
+  const lastTap = useRef(0);
+  const heartSent = useRef(0);
+  const [bursts, setBursts] = useState<number[]>([]);
+  const tap = () => {
+    if (props.picking) return props.onPick();
+    const now = Date.now();
+    if (now - lastTap.current > 300) {
+      lastTap.current = now;
+      return;
+    }
+    lastTap.current = 0;
+    // A browser's double-click selects a word; the double-tap is a heart, so drop that accidental selection.
+    if (Platform.OS === "web") window.getSelection?.()?.removeAllRanges();
+    // Toggling would take it off: only send when it isn't there, and not again while a send is settling.
+    if (!props.reactions["❤️"]?.includes(props.userId) && now - heartSent.current > 2000) {
+      heartSent.current = now;
+      props.onReact("❤️");
+    }
+    if (!stillMotion()) setBursts((b) => [...b, now + b.length]);
+  };
   const mine = m.authorId === props.userId;
   // Teams style: the quick bar floats on the message's top edge on hover (or press and hold on a phone),
   // and the reactions hang off its bottom edge as pills.
@@ -1123,6 +1145,7 @@ function MessageRow(props: {
     />
   );
   const time = props.pending ? "Sending…" : ago(m.createdAt);
+  const big = m.kind === "text" && isBigEmoji(m.body);
 
   const reflection = readReflection(m);
   if (reflection) {
@@ -1266,22 +1289,32 @@ function MessageRow(props: {
           {/* Only the message itself (not the whole row) brings up the bar. */}
           <View onPointerEnter={hoverIn} onPointerLeave={hoverOut} style={{ maxWidth: 520, zIndex: lifted }}>
             {bar}
-            <View
-              style={{
-                backgroundColor: mine ? colors.royal : colors.tint,
-                borderRadius: 18,
-                // The tail sits on the last line of a run, toward the sender.
-                borderBottomRightRadius: mine && props.last ? 5 : 18,
-                borderBottomLeftRadius: !mine && props.last ? 5 : 18,
-                paddingHorizontal: 14,
-                paddingVertical: 9,
-                maxWidth: 520,
-              }}
-            >
-              <Text style={{ fontSize: 15, color: mine ? "#fff" : colors.noteInk, lineHeight: 21 }}>
-                {m.body}
-              </Text>
-            </View>
+            {/* The row is already the keyboard and screen reader stop, so the bubble isn't a second one. */}
+            <Pressable onPress={tap} onLongPress={props.onPick} accessible={false} tabIndex={-1}>
+              {big ? (
+                <Text style={{ fontSize: 44, lineHeight: 54, paddingHorizontal: 4 }}>{m.body}</Text>
+              ) : (
+                <View
+                  style={{
+                    backgroundColor: mine ? colors.royal : colors.tint,
+                    borderRadius: 18,
+                    // The tail sits on the last line of a run, toward the sender.
+                    borderBottomRightRadius: mine && props.last ? 5 : 18,
+                    borderBottomLeftRadius: !mine && props.last ? 5 : 18,
+                    paddingHorizontal: 14,
+                    paddingVertical: 9,
+                    maxWidth: 520,
+                  }}
+                >
+                  <Text style={{ fontSize: 15, color: mine ? "#fff" : colors.noteInk, lineHeight: 21 }}>
+                    {m.body}
+                  </Text>
+                </View>
+              )}
+            </Pressable>
+            {bursts.map((k) => (
+              <HeartBurst key={k} onDone={() => setBursts((b) => b.filter((x) => x !== k))} />
+            ))}
           </View>
           {reactions}
           {props.last ? (
