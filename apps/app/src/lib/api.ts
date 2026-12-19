@@ -74,7 +74,7 @@ export const answerRequest = (
   answer: "approve" | "decline",
   supportBack = false,
 ) =>
-  api<{ ok: true }>(`/spaces/${spaceId}/requests/${userId}/${answer}`, {
+  api<{ ok: true; supportBackJoined?: false }>(`/spaces/${spaceId}/requests/${userId}/${answer}`, {
     method: "POST",
     body: { supportBack },
   });

@@ -885,6 +885,7 @@ function Chat(props: {
   const [area, setArea] = useState(0);
   const handled = useRef<Set<string> | null>(null);
   if (handled.current === null) handled.current = new Set(props.view.messages.map((m) => m.id));
+  const openedAt = useRef(Date.now());
   const liveSince = useRef<number | null>(props.connected ? Date.now() : null);
   useEffect(() => {
     liveSince.current = props.connected ? Date.now() : null;
@@ -895,11 +896,13 @@ function Chat(props: {
       if (done.has(m.id)) continue;
       done.add(m.id);
       const mine = m.authorId === props.userId;
-      // Your own line counts when you just sent it here (its time is the moment of the tap). Someone else's
-      // counts when it's recent and the connection has been open a few seconds, so catch-up doesn't count.
-      const age = Date.now() - Date.parse(m.createdAt);
+      // Your own line counts when you sent it since opening this chat (its time is the moment of the tap), so
+      // a reload right after doesn't play it again. Someone else's counts when it's recent and the
+      // connection has been open a few seconds, so catch-up doesn't count.
+      const at = Date.parse(m.createdAt);
+      const age = Date.now() - at;
       const live = mine
-        ? age < 5000
+        ? at >= openedAt.current && age < 5000
         : liveSince.current !== null && Date.now() - liveSince.current > 3000 && age < 30_000;
       if (!live) continue;
       if (props.blocked.has(m.authorId) || stillMotion() || AppState.currentState !== "active") continue;
@@ -1494,9 +1497,11 @@ function InviteSheet(props: {
     setAnswering(who);
     setError("");
     try {
-      await answerRequest(props.spaceId, who, choice, supportBack);
+      const done = await answerRequest(props.spaceId, who, choice, supportBack);
       setRequests((r) => r.filter((x) => x.userId !== who));
       void refreshSpaces();
+      if (done.supportBackJoined === false)
+        setError("They're in. We couldn't add you to their space just now, so ask them for a link.");
     } catch (e) {
       setError((e as Error).message);
     } finally {
