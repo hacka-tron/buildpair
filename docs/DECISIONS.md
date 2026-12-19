@@ -39,6 +39,7 @@ Add each real decision here with its date. Mark one the agent made as "Claude's 
 - Moving an item leaves its chat lines in the old chat if it was shared, and takes nothing with it into the new chat (2026-10-16, Claude's call, reversible).
 - Steps follow their goal's visibility and go one level deep, under your own goal (2026-10-16, Claude's call, reversible).
 - Inside a space, the chat comes first; updates come from the items themselves (no Update button in the chat).
+- **Only other people's finished items have a High five button** (Claude's call, 2026-12-18). Your own show as a card without one. Confetti and falling emoji play once for lines that arrive while the chat is open, one at a time, and never with Reduce Motion on.
 
 ## Known limitations (accepted, no card)
 
