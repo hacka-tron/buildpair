@@ -59,3 +59,13 @@ export function useSpace(spaceId: string, userId: string) {
   const snapshot = useSyncExternalStore(sync.subscribe, sync.getSnapshot, sync.getSnapshot);
   return { sync, ...snapshot };
 }
+
+const NONE: ReadonlySet<string> = new Set<string>();
+const noListen = () => () => undefined;
+
+/** Which of this device's changes still wait for the server. */
+export function usePendingIds(spaceId: string, userId: string) {
+  const sync = useMemo(() => (spaceId ? getSync(spaceId, userId) : null), [spaceId, userId]);
+  const get = () => sync?.getSnapshot().pendingIds ?? NONE;
+  return useSyncExternalStore<ReadonlySet<string>>(sync ? sync.subscribe : noListen, get, get);
+}

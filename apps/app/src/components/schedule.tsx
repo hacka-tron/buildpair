@@ -164,6 +164,12 @@ export function SchedulePanel(props: {
                   Never
                 </Chip>
                 <Chip
+                  on={value.repeat?.kind === "days" && value.repeat.every === 1}
+                  onPress={() => setRepeat({ kind: "days", every: 1 })}
+                >
+                  Every day
+                </Chip>
+                <Chip
                   on={value.repeat?.kind === "week" && weekDays.length === 1}
                   onPress={() => setRepeat({ kind: "week", days: [dayOf(value.dueOn ?? today)] })}
                 >
@@ -178,7 +184,7 @@ export function SchedulePanel(props: {
                 <Chip on={value.repeat?.kind === "month"} onPress={() => setRepeat({ kind: "month" })}>
                   Every month
                 </Chip>
-                {value.repeat?.kind === "days" ? (
+                {value.repeat?.kind === "days" && value.repeat.every !== 1 ? (
                   <Chip on onPress={() => undefined}>
                     {repeatLabel(value.repeat)}
                   </Chip>
