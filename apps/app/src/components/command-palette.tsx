@@ -39,14 +39,16 @@ export function CommandPalette() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        returnTo.current = document.activeElement;
+        // Kept while it is open, so closing with ⌘K gives the focus back too.
+        returnTo.current ??= document.activeElement;
         setOpen((o) => !o);
         setQuery("");
         setCursor(0);
       }
     };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    // Capture, because a text box keeps its key presses to itself and ⌘K has to work while typing.
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
   }, [focused]);
 
   useEffect(() => {
