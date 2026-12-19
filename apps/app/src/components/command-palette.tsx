@@ -1,5 +1,5 @@
-import { router } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { router, useIsFocused } from "expo-router";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Modal, Pressable, Text, TextInput, View } from "react-native";
 import { authClient } from "../lib/auth";
 import { useSpaces, useSpaceViews } from "../lib/spaces";
@@ -28,12 +28,18 @@ export function CommandPalette() {
   const { spaces } = useSpaces();
   const ids = useMemo(() => (spaces ?? []).map((s) => s.id), [spaces]);
   const views = useSpaceViews(open ? ids : [], userId);
+  // The router keeps earlier screens mounted under the one you are on, and each has its own Shell and so its
+  // own palette. Only the screen in front may answer ⌘K, or two palettes open and the hidden one takes the focus.
+  const focused = useIsFocused();
+  // Where the focus was when ⌘K came. The Modal can't give it back: the search box takes the focus before it looks.
+  const returnTo = useRef<Element | null>(null);
 
   useEffect(() => {
-    if (typeof document === "undefined") return;
+    if (typeof document === "undefined" || !focused) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        returnTo.current = document.activeElement;
         setOpen((o) => !o);
         setQuery("");
         setCursor(0);
@@ -41,7 +47,15 @@ export function CommandPalette() {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, []);
+  }, [focused]);
+
+  useEffect(() => {
+    if (open || typeof document === "undefined") return;
+    const el = returnTo.current;
+    returnTo.current = null;
+    // After picking a command the page has moved on, so only an element still on screen gets the focus back.
+    if (el instanceof HTMLElement && el.isConnected) el.focus();
+  }, [open]);
 
   const commands = useMemo<Command[]>(() => {
     const out: Command[] = [
