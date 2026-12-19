@@ -155,7 +155,7 @@ async function ensureTestAccount(ctx: AuthContext, login: { name: string; email:
 // confirm the email and sign the person in. If saving the password fails the account is still unconfirmed
 // (so nobody can sign in) and the code is unused, so trying again works. If checking the code fails, nothing
 // was saved, but the code may have been lost, so the person may need a new one.
-// Every answer carries `message` as well as `code`, which is what the sign-in screen shows.
+// The answers written here carry `message` as well as `code`, because the sign-in screen shows `message`.
 app.post("/api/auth/email-otp/verify-email", async (c) => {
   const body = await jsonBody(c);
   const password = body?.password;
