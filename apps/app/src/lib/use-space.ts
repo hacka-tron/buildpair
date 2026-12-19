@@ -1,4 +1,4 @@
-import { SpaceSync, type SyncSnapshot } from "@buildpair/sync";
+import { SpaceSync } from "@buildpair/sync";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { spaceStorage } from "./storage";
 import { connectInbox, setLive, spaceTransport } from "./transport";
@@ -60,16 +60,12 @@ export function useSpace(spaceId: string, userId: string) {
   return { sync, ...snapshot };
 }
 
-type Status = Pick<SyncSnapshot, "pendingIds" | "error">;
-const NO_STATUS: Status = { pendingIds: new Set<string>(), error: null };
+const NONE: ReadonlySet<string> = new Set<string>();
 const noListen = () => () => undefined;
 
-/** Which of this device's changes still wait for the server, and which one it last refused. */
-export function useSyncStatus(spaceId: string, userId: string) {
+/** Which of this device's changes still wait for the server. */
+export function usePendingIds(spaceId: string, userId: string) {
   const sync = useMemo(() => (spaceId ? getSync(spaceId, userId) : null), [spaceId, userId]);
-  return useSyncExternalStore<Status>(
-    sync ? sync.subscribe : noListen,
-    sync ? sync.getSnapshot : () => NO_STATUS,
-    sync ? sync.getSnapshot : () => NO_STATUS,
-  );
+  const get = () => sync?.getSnapshot().pendingIds ?? NONE;
+  return useSyncExternalStore<ReadonlySet<string>>(sync ? sync.subscribe : noListen, get, get);
 }

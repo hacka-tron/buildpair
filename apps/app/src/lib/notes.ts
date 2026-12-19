@@ -47,20 +47,22 @@ export const startSave = (s: NotesState, id: string, text: string): NotesState =
 
 /**
  * Bring the state up to date with what the sync layer reports. `pending` is the IDs of changes still
- * waiting for the server, `refusedId` the ID of the change the server last refused. Pure and settled:
- * calling it again with its own result changes nothing. `typed` is what the field should now show.
+ * waiting for the server. A save counts as taken only when the saved notes now say what was sent. Anything
+ * else could be a refusal, so the words stay in the field and the person decides. Pure and settled: calling
+ * it again with its own result changes nothing. `typed` is what the field should now show.
  */
 export function settleNotes(
   s: NotesState,
-  input: { typed: string; saved: string; pending: ReadonlySet<string>; refusedId: string | null },
+  input: { typed: string; saved: string; pending: ReadonlySet<string> },
 ): { state: NotesState; typed: string; choice: NotesChoice | "wait" } {
   let { base, saving, notSaved } = s;
   let { typed } = input;
   if (saving) {
-    if (input.pending.has(saving.id)) return { state: s, typed, choice: "wait" };
-    // Done waiting: refused (keep the old base, the words stay unsaved) or confirmed.
-    if (input.refusedId === saving.id) notSaved = true;
-    else base = saving.text;
+    // Typing more meanwhile can be saved too: changes wait in line, also offline.
+    if (input.pending.has(saving.id))
+      return { state: s, typed, choice: typed.trim() === saving.text ? "wait" : "save" };
+    if (input.saved.trim() === saving.text) base = saving.text;
+    else notSaved = true;
     saving = null;
   }
   const choice = notesChoice(base, typed, input.saved);
@@ -74,16 +76,11 @@ export function settleNotes(
 
 /**
  * Whether leaving the sheet (or ticking, moving...) may go ahead. "save" means save the typed words
- * first and then go. "ask" means two versions wait for a choice. "unsaved" means a save is on its way
- * but more was typed since.
+ * first and then go. "ask" means two versions wait for a choice. A save on its way never holds anyone up,
+ * because it may take until they are online again.
  */
-export function leaveStep(
-  choice: NotesChoice | "wait",
-  typed: string,
-  s: NotesState,
-): "go" | "save" | "ask" | "unsaved" {
+export function leaveStep(choice: NotesChoice | "wait"): "go" | "save" | "ask" {
   if (choice === "conflict") return "ask";
   if (choice === "save") return "save";
-  if (choice === "wait") return typed.trim() === s.saving?.text ? "go" : "unsaved";
   return "go";
 }

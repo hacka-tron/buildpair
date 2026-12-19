@@ -9,7 +9,7 @@ import { leaveStep, NOTES_MAX, type NotesState, settleNotes, startNotes, startSa
 import { dispatchChange, useSpaces } from "../lib/spaces";
 import { colors, radius, space } from "../lib/theme";
 import { deleteLater, toggle } from "../lib/ticks";
-import { useSyncStatus } from "../lib/use-space";
+import { usePendingIds } from "../lib/use-space";
 import { ItemRow, Sheet, Tag } from "./kit";
 import { type Schedule, SchedulePanel } from "./schedule";
 import { Button, ErrorText } from "./ui";
@@ -51,7 +51,7 @@ export function ItemSheet(props: {
   const [notes, setNotes] = useState(item?.notes ?? "");
   // What we know about the saved notes: the confirmed text the field started from, and a save on its way.
   const [ns, setNs] = useState<NotesState>(() => startNotes(item?.notes ?? ""));
-  const status = useSyncStatus(props.spaceId, props.userId);
+  const pendingIds = usePendingIds(props.spaceId, props.userId);
   const [error, setError] = useState("");
   const [moving, setMoving] = useState(false);
   // One ID per destination, so tapping it again after a failure finishes the same move.
@@ -64,8 +64,7 @@ export function ItemSheet(props: {
   const settled = settleNotes(ns, {
     typed: notes,
     saved: savedNotes,
-    pending: status.pendingIds,
-    refusedId: status.error?.commandId ?? null,
+    pending: pendingIds,
   });
   const choice = settled.choice;
   useEffect(() => {
@@ -119,10 +118,10 @@ export function ItemSheet(props: {
   // can't be left yet. Stays where it is, so a form being filled in is not thrown away.
   const readyToLeave = (): boolean => {
     if (!(mine && open)) return true;
-    const step = leaveStep(choice, notes, settled.state);
+    const step = leaveStep(choice);
     if (step === "go") return true;
     if (step === "save") return sendNotes();
-    setError(step === "ask" ? CHOOSE_NOTES : WAIT_NOTES);
+    setError(CHOOSE_NOTES);
     return false;
   };
   const close = () => {
@@ -179,7 +178,10 @@ export function ItemSheet(props: {
   if (mode === "move") {
     const others = (spaces ?? []).filter((sp) => sp.id !== props.spaceId);
     const moveTo = async (toSpaceId: string) => {
+      // The server moves what it has, so notes still on their way would be lost.
+      const notesOnTheWay = mine && open && (choice === "save" || choice === "wait");
       if (!readyToLeave()) return;
+      if (notesOnTheWay) return setError(WAIT_NOTES);
       setMoving(true);
       setError("");
       try {

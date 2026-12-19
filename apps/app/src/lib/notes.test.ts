@@ -10,13 +10,8 @@ import {
 } from "./notes";
 
 const none = new Set<string>();
-const settle = (
-  s: NotesState,
-  typed: string,
-  saved: string,
-  pending = none,
-  refusedId: string | null = null,
-) => settleNotes(s, { typed, saved, pending, refusedId });
+const settle = (s: NotesState, typed: string, saved: string, pending = none) =>
+  settleNotes(s, { typed, saved, pending });
 
 describe("notesChoice", () => {
   it("saves your typing when the saved notes are as they were", () => {
@@ -50,13 +45,13 @@ describe("the notes follow a save from start to finish", () => {
     expect(r.choice).toBe("wait");
     expect(r.state.base).toBe("old");
     // The server refuses: the view rolls back to the old text.
-    r = settle(r.state, "new words", "old", none, "c1");
+    r = settle(r.state, "new words", "old");
     expect(r.typed).toBe("new words");
     expect(r.choice).toBe("save");
     expect(r.state).toEqual({ base: "old", saving: null, notSaved: true });
     // Settled: asking again changes nothing, and leaving would first save again.
-    expect(settle(r.state, r.typed, "old", none, "c1").state).toEqual(r.state);
-    expect(leaveStep(r.choice, r.typed, r.state)).toBe("save");
+    expect(settle(r.state, r.typed, "old").state).toEqual(r.state);
+    expect(leaveStep(r.choice)).toBe("save");
   });
 
   it("a confirmed save followed by a change elsewhere simply appears", () => {
@@ -71,28 +66,39 @@ describe("the notes follow a save from start to finish", () => {
     expect(r.state.base).toBe("theirs");
   });
 
-  it("a change elsewhere right after the confirmation shows up even if it came in the same step", () => {
-    const s = startSave(startNotes("old"), "c1", "new words");
-    const r = settle(s, "new words", "theirs");
-    expect(r.choice).toBe("adopt");
-    expect(r.typed).toBe("theirs");
+  it("asks when the saved notes say something else once the save is done", () => {
+    // Taken and then changed elsewhere, or refused: they look alike here, so no words are dropped.
+    const r = settle(startSave(startNotes("old"), "c1", "new words"), "new words", "theirs");
+    expect(r.choice).toBe("conflict");
+    expect(r.typed).toBe("new words");
   });
 
-  it("more typing while the save waits is kept, and leaving asks to save it", () => {
-    const s = startSave(startNotes("old"), "c1", "new");
-    const r = settle(s, "new and more", "new", new Set(["c1"]));
+  it("never takes a save for done because nobody said it was refused", () => {
+    // Two refusals in one step, or a dismissed message: only the rolled back text gives it away.
+    const r = settle(startSave(startNotes("old"), "c1", "new words"), "new words", "old");
+    expect(r.typed).toBe("new words");
+    expect(r.state.notSaved).toBe(true);
+  });
+
+  it("more typing while a save waits can be saved and never blocks leaving", () => {
+    let s = startSave(startNotes("old"), "c1", "new");
+    let r = settle(s, "new", "new", new Set(["c1"]));
+    expect(leaveStep(r.choice)).toBe("go");
+    r = settle(s, "new and more", "new", new Set(["c1"]));
+    expect(leaveStep(r.choice)).toBe("save");
+    // Both wait in line, and the last one settles it.
+    s = startSave(r.state, "c2", "new and more");
+    r = settle(s, "new and more", "new and more", new Set(["c1", "c2"]));
     expect(r.choice).toBe("wait");
-    expect(leaveStep(r.choice, "new and more", r.state)).toBe("unsaved");
-    expect(leaveStep(r.choice, "new", r.state)).toBe("go");
-    const done = settle(r.state, "new and more", "new");
-    expect(done.choice).toBe("save");
+    r = settle(r.state, "new and more", "new and more");
+    expect(r.state).toEqual({ base: "new and more", saving: null, notSaved: false });
   });
 
   it("two versions wait for a choice and block leaving", () => {
     const r = settle(startNotes("old"), "mine", "theirs");
     expect(r.choice).toBe("conflict");
     expect(r.typed).toBe("mine");
-    expect(leaveStep(r.choice, r.typed, r.state)).toBe("ask");
+    expect(leaveStep(r.choice)).toBe("ask");
   });
 });
 
