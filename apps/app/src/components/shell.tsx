@@ -2,6 +2,7 @@ import { router } from "expo-router";
 import { type ReactNode, useMemo } from "react";
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { currentPageState } from "../lib/accessibility";
 import { authClient } from "../lib/auth";
 import { resetBlocks, useBlocked } from "../lib/blocks";
 import { resetSpaces, useSpaces, useSpaceViews } from "../lib/spaces";
@@ -158,7 +159,7 @@ function TabBar({ active }: { active: Section }) {
           <Pressable
             key={t.key}
             accessibilityRole="tab"
-            accessibilityState={{ selected: on }}
+            aria-selected={on}
             onPress={() => router.replace(t.href)}
             style={{
               flex: 1,
@@ -232,6 +233,7 @@ function Sidebar({ active }: { active: Section }) {
           <Pressable
             key={s.id}
             accessibilityRole="link"
+            {...currentPageState(activeSpace === s.id)}
             onPress={() => router.push({ pathname: "/spaces/[id]", params: { id: s.id } })}
             style={({ hovered }: HoverState) => ({
               flexDirection: "row",
@@ -267,6 +269,7 @@ function Sidebar({ active }: { active: Section }) {
         <Pressable
           onPress={() => router.push("/profile")}
           accessibilityRole="link"
+          {...currentPageState(active === "profile")}
           accessibilityLabel="Your profile"
           style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10 }}
         >
@@ -295,6 +298,7 @@ function NavRow({ icon, label, href, on }: { icon: IconName; label: string; href
   return (
     <Pressable
       accessibilityRole="link"
+      {...currentPageState(on)}
       onPress={() => router.replace(href)}
       style={({ hovered }: HoverState) => ({
         flexDirection: "row",

@@ -10,6 +10,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { pressedState } from "../lib/accessibility";
 import { SITE_URL } from "../lib/config";
 import { colors, radius, space, type } from "../lib/theme";
 
@@ -27,17 +28,20 @@ export function Button({
   kind = "primary",
   busy = false,
   disabled = false,
+  selected,
 }: {
   label: string;
   onPress: () => void;
   kind?: "primary" | "secondary" | "danger";
   busy?: boolean;
   disabled?: boolean;
+  selected?: boolean;
 }) {
   const primary = kind !== "secondary";
   return (
     <Pressable
       accessibilityRole="button"
+      {...pressedState(selected)}
       onPress={onPress}
       disabled={disabled || busy}
       style={({ pressed }) => [

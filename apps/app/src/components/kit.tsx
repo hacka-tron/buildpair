@@ -13,6 +13,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { pressedState } from "../lib/accessibility";
 import { dueLabel, repeatLabel } from "../lib/format";
 import { useSpaceSummary } from "../lib/spaces";
 import { colors, personColor, radius, space, spaceColor } from "../lib/theme";
@@ -201,7 +202,7 @@ export function SectionHeader({
       <Pressable
         onPress={onToggle}
         accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
+        aria-expanded={open}
         style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flex: 1, minWidth: 0 }}
       >
         <Icon name={open ? "chevron-down" : "chevron-right"} size={14} color={colors.faint} />
@@ -237,7 +238,8 @@ function Circle(props: {
       onPress={press}
       disabled={props.disabled}
       accessibilityRole="checkbox"
-      accessibilityState={{ checked: props.done, disabled: props.disabled }}
+      aria-checked={props.done}
+      aria-disabled={props.disabled}
       accessibilityLabel={props.label}
       hitSlop={11}
     >
@@ -330,7 +332,8 @@ export function ItemRow({
           onPress={selection?.onSelect}
           disabled={!canPick}
           accessibilityRole="checkbox"
-          accessibilityState={{ checked: picked, disabled: !canPick }}
+          aria-checked={picked}
+          aria-disabled={!canPick}
           accessibilityLabel={`Select ${item.title}`}
           hitSlop={8}
           style={{
@@ -361,6 +364,7 @@ export function ItemRow({
         delayLongPress={350}
         disabled={selecting ? !canPick : !onOpen && !canPick}
         accessibilityRole="button"
+        {...pressedState(selecting ? picked : undefined)}
         accessibilityLabel={selecting ? `Select ${item.title}` : `Open ${item.title}`}
         accessibilityHint={!selecting && canPick ? "Press and hold to select several" : undefined}
         style={{ flex: 1, minWidth: 0, gap: 2 }}
@@ -557,17 +561,19 @@ export function Chip({
   onPress,
   children,
   leading,
+  multiple = false,
 }: {
   on: boolean;
   onPress: () => void;
   children: string;
   leading?: ReactNode;
+  multiple?: boolean;
 }) {
   return (
     <Pressable
       onPress={onPress}
-      accessibilityRole="radio"
-      accessibilityState={{ selected: on }}
+      accessibilityRole={multiple ? "checkbox" : "radio"}
+      aria-checked={on}
       style={{
         flexDirection: "row",
         alignItems: "center",
