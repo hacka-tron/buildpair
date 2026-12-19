@@ -535,6 +535,33 @@ async function accountGoing(env: Env, id: string) {
 }
 
 /**
+ * Makes the list say what the room says about one person: a supporter row when they're in the room, none
+ * when they're not. Two requests can cross (an approval and a removal), and whichever finishes last calls
+ * this, so the last word is the room's. It checks the room again after writing and goes round at most
+ * three times, so it can't loop. An account that is going away is erased from the room instead.
+ */
+async function syncList(env: Env, spaceId: string, userId: string) {
+  const db = drizzle(env.DB);
+  const theirs = and(eq(memberships.spaceId, spaceId), eq(memberships.userId, userId));
+  for (let round = 0; round < 3; round++) {
+    const inRoom = await room(env, spaceId).isMember(userId);
+    if (!inRoom) {
+      await db.delete(memberships).where(and(theirs, eq(memberships.role, "supporter")));
+    } else if (await accountGoing(env, userId)) {
+      await room(env, spaceId).eraseMember(userId);
+      await db.delete(memberships).where(and(theirs, eq(memberships.role, "supporter")));
+    } else {
+      await db
+        .insert(memberships)
+        .values({ spaceId, userId, role: "supporter", joinedAt: new Date() })
+        .onConflictDoNothing()
+        .catch(() => undefined); // their account or the space is gone: the next look at the room decides
+    }
+    if ((await room(env, spaceId).isMember(userId)) === inRoom) return;
+  }
+}
+
+/**
  * Add someone to a space as a supporter, safely against account deletion running at the same moment: if
  * their account (or, given `ownerId`, the owner's) started going away meanwhile, the join is undone so
  * nothing of theirs stays behind. True when they're in. `deliberate` is the owner of the space letting
@@ -599,25 +626,33 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
   try {
     if (!(await joinAsSupporter(c.env, spaceId, userId, request.name, { deliberate: true })))
       return c.json({ ok: true });
-    // "Support each other": they suggested one of their spaces, so the owner joins it as a supporter. Only
-    // while they still own it, and not if either has blocked the other (sharing a space is a given here).
-    // Not deliberate: if they removed the owner from it after offering, that removal stands.
-    const me = c.get("userId");
-    const back = request.mutualSpaceId;
-    if (
-      options.supportBack &&
-      back &&
-      (await roleIn(c.env, back, userId)) === "owner" &&
-      (await shareASpace(c.env, me, userId))
-    ) {
-      await joinAsSupporter(c.env, back, me, c.get("userName"), { ownerId: userId });
-    }
+    // A removal that crossed this approval may have finished before the last step. The room decides.
+    await syncList(c.env, spaceId, userId);
   } catch {
     // The space couldn't be reached. Put the request back (unless the account is going away) so the
     // owner can approve again. Every step above is safe to repeat.
     if (!(await accountGoing(c.env, userId)))
       await db.insert(joinRequests).values(request).onConflictDoNothing();
     return c.json(err("unavailable", "Couldn't reach the space just now. Try approving again."), 503);
+  }
+  // "Support each other": they suggested one of their spaces, so the owner joins it as a supporter. Only
+  // while they still own it, and not if either has blocked the other (sharing a space is a given here).
+  // Not deliberate: if they removed the owner from it after offering, that removal stands. They are in
+  // already, so if this part fails the request stays answered and the answer says it was skipped.
+  const me = c.get("userId");
+  const back = request.mutualSpaceId;
+  if (
+    options.supportBack &&
+    back &&
+    (await roleIn(c.env, back, userId)) === "owner" &&
+    (await shareASpace(c.env, me, userId))
+  ) {
+    try {
+      await joinAsSupporter(c.env, back, me, c.get("userName"), { ownerId: userId });
+      await syncList(c.env, back, me);
+    } catch {
+      return c.json({ ok: true, supportBackJoined: false });
+    }
   }
   return c.json({ ok: true });
 });
@@ -638,21 +673,14 @@ app.post("/spaces/:id/members/:userId/remove", async (c) => {
   if (!(await isMember(c.env, spaceId, c.get("userId"))))
     return c.json(err("not_found", "Space not found."), 404);
   const db = drizzle(c.env.DB);
-  // Recorded first, so deleting their account later still reaches this room. Only a row made by this
-  // very request is undone below.
-  const recorded = await db
+  // Recorded first, so deleting their account later still reaches this room. It is never undone: a spare
+  // row only sends account deletion to a room that has nothing of theirs, which does nothing.
+  await db
     .insert(pastMemberships)
     .values({ spaceId, userId: target, leftAt: new Date() })
-    .onConflictDoNothing()
-    .returning();
+    .onConflictDoNothing();
   const result = await room(c.env, spaceId).removeMember(target, c.get("userId"));
-  if (!result.ok) {
-    if (recorded.length > 0)
-      await db
-        .delete(pastMemberships)
-        .where(and(eq(pastMemberships.spaceId, spaceId), eq(pastMemberships.userId, target)));
-    return c.json(err("rejected", result.reason), 409);
-  }
+  if (!result.ok) return c.json(err("rejected", result.reason), 409);
   await db
     .delete(memberships)
     .where(
@@ -662,16 +690,8 @@ app.post("/spaces/:id/members/:userId/remove", async (c) => {
         eq(memberships.role, "supporter"),
       ),
     );
-  // An approval that finished while this ran can have put them back in the room. It came later, so it
-  // wins: the list must say so too (unless their account is going away).
-  if (await room(c.env, spaceId).isMember(target)) {
-    if (await accountGoing(c.env, target)) await room(c.env, spaceId).eraseMember(target);
-    else
-      await db
-        .insert(memberships)
-        .values({ spaceId, userId: target, role: "supporter", joinedAt: new Date() })
-        .onConflictDoNothing();
-  }
+  // An approval may have finished while this ran, or another removal: the list follows the room.
+  await syncList(c.env, spaceId, target);
   return c.json({ ok: true });
 });
 
