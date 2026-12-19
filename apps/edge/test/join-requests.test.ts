@@ -587,6 +587,89 @@ describe("joining by request", () => {
       expect(await status(jordan, spaceId)).toBe(200);
       expect(await requests(maya, spaceId)).toEqual([]);
       expect(await status(maya, back)).toBe(404);
+      expect(await rows(back, await idOf(maya))).toBe(0);
+    });
+
+    it("drops the owner's list row for the other space even when it can't be reached at all", async () => {
+      const { maya, spaceId, token } = await setup();
+      const jordan = await signIn(`jordan-${newId()}@example.com`);
+      const jordanId = await idOf(jordan);
+      const { id: back } = (await (
+        await jordan.post("/spaces", { name: "Shipnote", purpose: "Logs" })
+      ).json()) as {
+        id: string;
+      };
+      await jordan.post(`/invites/${token}/accept`);
+      await env.DB.prepare("UPDATE join_requests SET mutual_space_id = ? WHERE space_id = ? AND user_id = ?")
+        .bind(back, spaceId, jordanId)
+        .run();
+      let down = false;
+      let calls = 0;
+      await withRoom(
+        {
+          addMember: async (room, ...args) => {
+            if (++calls === 2) {
+              down = true;
+              throw new Error("unreachable");
+            }
+            return real(room, "addMember", ...args);
+          },
+          isMember: async (room, ...args) => {
+            if (down) throw new Error("unreachable");
+            return real(room, "isMember", ...args);
+          },
+        },
+        async () => {
+          const res = await maya.post(`/spaces/${spaceId}/requests/${jordanId}/approve`, {
+            supportBack: true,
+          });
+          expect(res.status).toBe(200);
+        },
+      );
+      expect(await rows(back, await idOf(maya))).toBe(0);
+      expect(await status(jordan, spaceId)).toBe(200);
+    });
+
+    it("lets someone with a stale list row leave it, even when the room says they aren't in", async () => {
+      const { maya } = await setup();
+      const jordan = await signIn(`jordan-${newId()}@example.com`);
+      const { id: other } = (await (
+        await jordan.post("/spaces", { name: "Shipnote", purpose: "Logs" })
+      ).json()) as {
+        id: string;
+      };
+      const mayaId = await idOf(maya);
+      await env.DB.prepare(
+        "INSERT INTO memberships (space_id, user_id, role, joined_at) VALUES (?, ?, 'supporter', ?)",
+      )
+        .bind(other, mayaId, Date.now())
+        .run();
+      expect((await maya.post(`/spaces/${other}/members/${mayaId}/remove`)).status).toBe(409);
+      expect(await rows(other, mayaId)).toBe(0);
+    });
+
+    it("keeps the list and the room together when a Leave on one device crosses the link on another", async () => {
+      const { spaceId, token, jordan, jordanId } = await member();
+      let left = false;
+      // The link's repair has written its list row. A Leave on another device then runs whole, and only
+      // after that does the room take them in again.
+      await withRoom(
+        {
+          addMember: async (room, ...args) => {
+            if (!left) {
+              left = true;
+              expect((await jordan.post(`/spaces/${spaceId}/members/${jordanId}/remove`)).status).toBe(200);
+            }
+            return real(room, "addMember", ...args);
+          },
+        },
+        async () => {
+          await jordan.post(`/invites/${token}/accept`);
+        },
+      );
+      const inRoom = (await status(jordan, spaceId)) === 200;
+      expect(inRoom).toBe(true);
+      expect(await rows(spaceId, jordanId)).toBe(1);
     });
 
     it("keeps nothing about a removed person in the room after their account is deleted", async () => {

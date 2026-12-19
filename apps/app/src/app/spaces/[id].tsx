@@ -1497,9 +1497,11 @@ function InviteSheet(props: {
     setAnswering(who);
     setError("");
     try {
-      await answerRequest(props.spaceId, who, choice, supportBack);
+      const done = await answerRequest(props.spaceId, who, choice, supportBack);
       setRequests((r) => r.filter((x) => x.userId !== who));
       void refreshSpaces();
+      if (done.supportBackJoined === false)
+        setError("They're in. We couldn't add you to their space just now, so ask them for a link.");
     } catch (e) {
       setError((e as Error).message);
     } finally {

@@ -555,7 +555,15 @@ async function syncList(env: Env, spaceId: string, userId: string) {
         .insert(memberships)
         .values({ spaceId, userId, role: "supporter", joinedAt: new Date() })
         .onConflictDoNothing()
-        .catch(() => undefined); // their account or the space is gone: the next look at the room decides
+        .catch(async (e) => {
+          // Only if their account or the space is really gone. A passing database error is let through.
+          const spaceGone = !(await db
+            .select({ id: spaces.id })
+            .from(spaces)
+            .where(eq(spaces.id, spaceId))
+            .get());
+          if (!spaceGone && !(await accountGoing(env, userId))) throw e;
+        });
     }
     if ((await room(env, spaceId).isMember(userId)) === inRoom) return;
   }
@@ -574,6 +582,19 @@ async function joinAsSupporter(
   userId: string,
   name: string,
   options: { ownerId?: string; deliberate?: boolean } = {},
+) {
+  const joined = await joinSteps(env, spaceId, userId, name, options);
+  // Whatever else crossed this join (a removal, a Leave on another device), the list follows the room.
+  await syncList(env, spaceId, userId);
+  return joined;
+}
+
+async function joinSteps(
+  env: Env,
+  spaceId: string,
+  userId: string,
+  name: string,
+  options: { ownerId?: string; deliberate?: boolean },
 ) {
   const db = drizzle(env.DB);
   // Comes first, so a removal that lands while this finishes is the later word and wins below.
@@ -626,8 +647,6 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
   try {
     if (!(await joinAsSupporter(c.env, spaceId, userId, request.name, { deliberate: true })))
       return c.json({ ok: true });
-    // A removal that crossed this approval may have finished before the last step. The room decides.
-    await syncList(c.env, spaceId, userId);
   } catch {
     // The space couldn't be reached. Put the request back (unless the account is going away) so the
     // owner can approve again. Every step above is safe to repeat.
@@ -649,8 +668,15 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
   ) {
     try {
       await joinAsSupporter(c.env, back, me, c.get("userName"), { ownerId: userId });
-      await syncList(c.env, back, me);
     } catch {
+      // The space can't be reached, so the owner isn't in it: no list row for it either.
+      await syncList(c.env, back, me).catch(() =>
+        db
+          .delete(memberships)
+          .where(
+            and(eq(memberships.spaceId, back), eq(memberships.userId, me), eq(memberships.role, "supporter")),
+          ),
+      );
       return c.json({ ok: true, supportBackJoined: false });
     }
   }
@@ -680,7 +706,11 @@ app.post("/spaces/:id/members/:userId/remove", async (c) => {
     .values({ spaceId, userId: target, leftAt: new Date() })
     .onConflictDoNothing();
   const result = await room(c.env, spaceId).removeMember(target, c.get("userId"));
-  if (!result.ok) return c.json(err("rejected", result.reason), 409);
+  if (!result.ok) {
+    // A refused Leave still gives a stale list row a way out.
+    if (target === c.get("userId")) await syncList(c.env, spaceId, target).catch(() => undefined);
+    return c.json(err("rejected", result.reason), 409);
+  }
   await db
     .delete(memberships)
     .where(
