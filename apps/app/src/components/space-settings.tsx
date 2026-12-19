@@ -3,6 +3,7 @@ import type { Change } from "@buildpair/sync";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { setListing } from "../lib/api";
+import { colorPatch } from "../lib/space-settings";
 import { refreshSpaces } from "../lib/spaces";
 import { colors, SPACE_SHADES, space } from "../lib/theme";
 import { Chip, Icon, Sheet } from "./kit";
@@ -24,7 +25,8 @@ export function SpaceSettings(props: {
 }) {
   const [name, setName] = useState(props.name);
   const [purpose, setPurpose] = useState(props.purpose);
-  const [color, setColor] = useState<SpaceColor | null>(props.color);
+  const [chosenColor, setColor] = useState<SpaceColor | null>();
+  const color = chosenColor === undefined ? props.color : chosenColor;
   const [error, setError] = useState("");
   const [listed, setListed] = useState(props.listed);
   const [listing, setListingBusy] = useState(false);
@@ -45,7 +47,7 @@ export function SpaceSettings(props: {
     if (!name.trim() || !purpose.trim()) return;
     const problem = props.apply({
       type: "space.edit",
-      payload: { name: name.trim(), purpose: purpose.trim(), ...(color !== props.color ? { color } : {}) },
+      payload: { name: name.trim(), purpose: purpose.trim(), ...colorPatch(chosenColor, props.color) },
     });
     if (problem) return setError(problem);
     props.onSaved({ name: name.trim(), purpose: purpose.trim(), color });

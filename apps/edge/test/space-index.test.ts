@@ -1,4 +1,4 @@
-import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { env, evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
 import { describe, expect, it } from "vitest";
 import type { SpaceRoom } from "../src/space-room";
@@ -47,6 +47,52 @@ async function makeIndexDue(stub: DurableObjectStub<SpaceRoom>) {
 }
 
 describe("keeping the spaces list in step", () => {
+  it.each([
+    { version: 5, hasAlarm: true },
+    { version: 5, hasAlarm: false },
+    { version: 6, hasAlarm: false },
+  ])(
+    "restores a waiting move on wake from schema $version (alarm set: $hasAlarm)",
+    async ({ version, hasAlarm }) => {
+      const { mayaId, stub } = await setup();
+      const retryAt = Date.now() + 60_000;
+      await runInDurableObject(stub, async (_room, state) => {
+        const sql = state.storage.sql;
+        sql.exec(
+          "INSERT INTO outbox (move_id, item_id, to_space, actor_id, items, tries, retry_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          newId(),
+          newId(),
+          newId(),
+          mayaId,
+          "[]",
+          3,
+          retryAt,
+        );
+        if (version === 5) {
+          sql.exec("ALTER TABLE outbox DROP COLUMN retry_at");
+          sql.exec("UPDATE meta SET value = '5' WHERE key = 'schema_version'");
+        }
+        if (hasAlarm) await state.storage.setAlarm(retryAt);
+      });
+      await evictDurableObject(stub);
+      const before = Date.now();
+      await runInDurableObject(stub, async (_room, state) => {
+        const sql = state.storage.sql;
+        expect(sql.exec("SELECT value FROM meta WHERE key = 'schema_version'").one()).toEqual({ value: "6" });
+        const move = sql
+          .exec<{ tries: number; retry_at: number }>("SELECT tries, retry_at FROM outbox")
+          .one();
+        expect(move.tries).toBe(3);
+        if (hasAlarm || version === 6) expect(move.retry_at).toBe(retryAt);
+        else {
+          expect(move.retry_at).toBeGreaterThanOrEqual(before);
+          expect(move.retry_at).toBeLessThanOrEqual(Date.now());
+        }
+        expect(await state.storage.getAlarm()).toBe(move.retry_at);
+      });
+    },
+  );
+
   it("stores the pending edit and retries the failed D1 write by alarm", async () => {
     const { maya, home, stub } = await setup();
     const recover = await failWrites(home);
@@ -170,11 +216,16 @@ describe("keeping the spaces list in step", () => {
         await room.runCommand(command({ type: "space.edit", payload: { name: "Life" } }), mayaId);
         const firstIndex = pending(state.storage)!;
         expect(await state.storage.getAlarm()).toBe(moveAt);
+        sql.exec("UPDATE outbox SET retry_at = ?", Date.now());
         await room.alarm();
         expect(move().tries).toBe(1);
         expect(pending(state.storage)).toEqual(firstIndex);
         expect(await state.storage.getAlarm()).toBe(firstIndex.retryAt);
         const nextMove = move();
+        sql.exec(
+          "UPDATE meta SET value = json_set(value, '$.retryAt', ?) WHERE key = 'pending_index'",
+          Date.now(),
+        );
         await room.alarm();
         expect(move()).toEqual(nextMove);
         expect(attempts).toBe(2);
@@ -215,6 +266,52 @@ describe("keeping the spaces list in step", () => {
       expect(pending(state.storage)).toBeUndefined();
       expect(await state.storage.getAlarm()).toBeNull();
     });
+  });
+
+  it("doesn't recreate a space deleted while its D1 write is in flight", async () => {
+    const { maya, mayaId, home, stub } = await setup();
+    await runInDurableObject(stub, async (room, state) => {
+      let started: () => void = () => undefined;
+      const writing = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      let finish: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      let changes: number | undefined;
+      const db = {
+        prepare: (query: string) => ({
+          bind: (...values: unknown[]) => ({
+            run: async () => {
+              started();
+              await gate;
+              const result = await env.DB.prepare(query)
+                .bind(...values)
+                .run();
+              changes = result.meta.changes;
+              return result;
+            },
+          }),
+        }),
+      };
+      Object.defineProperty(room, "env", { value: { ...env, DB: db }, configurable: true });
+      const edit = room.runCommand(command({ type: "space.edit", payload: { name: "Life" } }), mayaId);
+      await writing;
+      try {
+        await room.destroy();
+        await env.DB.prepare("DELETE FROM spaces WHERE id = ?").bind(home).run();
+      } finally {
+        finish();
+        await edit;
+        Object.defineProperty(room, "env", { value: env });
+      }
+      expect(changes).toBe(0);
+      expect(pending(state.storage)).toBeUndefined();
+      expect(await room.isMember(mayaId)).toBe(false);
+      expect(await state.storage.getAlarm()).toBeNull();
+    });
+    expect(await list(maya)).toEqual([]);
   });
 
   it("clears a waiting update when the owner deletes their account", async () => {

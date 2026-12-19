@@ -106,12 +106,13 @@ export class SpaceRoom extends DurableObject<Env> {
     ctx.blockConcurrencyWhile(async () => {
       this.migrate();
       const sql = ctx.storage.sql;
-      // Moves queued before deadlines were stored already have an alarm.
+      // Moves queued before deadlines were stored use their old alarm, or are due now.
       if (sql.exec("SELECT 1 FROM outbox WHERE retry_at = 0").toArray().length)
         sql.exec(
           "UPDATE outbox SET retry_at = ? WHERE retry_at = 0",
           (await ctx.storage.getAlarm()) ?? Date.now(),
         );
+      await this.scheduleAlarm();
     });
   }
 
@@ -694,7 +695,7 @@ export class SpaceRoom extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
-    const dueBy = Math.max(Date.now(), (await this.ctx.storage.getAlarm()) ?? 0);
+    const dueBy = Date.now();
     const pending = this.pendingIndex();
     await Promise.all([
       this.deliver(dueBy),
