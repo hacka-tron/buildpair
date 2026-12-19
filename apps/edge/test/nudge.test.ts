@@ -84,7 +84,7 @@ describe("nudges and endings when someone goes", () => {
 
     const after = await log(jordan, id);
     expect(after).not.toContain("MAYAENDING");
-    expect(after).not.toContain(mayaId.length ? `"targetId":"${mayaId}"` : "");
+    expect(after).not.toContain(`"targetId":"${mayaId}"`);
     expect(after).not.toContain(`"authorId":"${mayaId}"`);
     // Sam's nudge to Jordan has nothing to do with Maya and stays.
     expect(after.match(/"kind":"nudge"/g)).toHaveLength(1);

@@ -1008,8 +1008,9 @@ function Chat(props: {
               nudge={
                 r.message.kind === "nudge" && r.message.targetId
                   ? nudgeLine({
-                      author: props.nameOf(r.message.authorId),
-                      target: r.message.targetId === props.userId ? "you" : props.nameOf(r.message.targetId),
+                      // Real names on every screen, so the ending ("and owes them a coffee") reads right.
+                      author: props.view.members[r.message.authorId]?.name ?? "Someone",
+                      target: props.view.members[r.message.targetId]?.name ?? "someone",
                       ending: props.view.endings[r.message.targetId],
                     })
                   : undefined

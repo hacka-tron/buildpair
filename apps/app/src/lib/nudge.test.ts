@@ -4,8 +4,6 @@ import { nudgeLine } from "./nudge";
 describe("nudgeLine", () => {
   it("names both people", () => {
     expect(nudgeLine({ author: "Jordan", target: "Maya" })).toBe("Jordan nudged Maya 👋");
-    expect(nudgeLine({ author: "You", target: "Maya" })).toBe("You nudged Maya 👋");
-    expect(nudgeLine({ author: "Jordan", target: "you" })).toBe("Jordan nudged you 👋");
   });
 
   it("adds the nudged person's ending, and ignores an empty one", () => {
