@@ -93,10 +93,16 @@ export function ItemSheet(props: {
     setNotesBase(live.notes);
   };
 
-  // Closing would drop typed notes that still wait for a choice, so every way out asks first.
+  // Leaving would drop typed notes that still wait for a choice, so every way out asks first, before it
+  // does anything. The choice is in the main view, so it goes back there.
+  const mustChoose = () => {
+    if (!(mine && open && choice === "conflict")) return false;
+    setMode(null);
+    setError(CHOOSE_NOTES);
+    return true;
+  };
   const close = () => {
-    if (mine && open && choice === "conflict") return setError(CHOOSE_NOTES);
-    props.onClose();
+    if (!mustChoose()) props.onClose();
   };
 
   // Deleted after the Undo notice, so a slip costs nothing. A goal takes its steps.
@@ -105,27 +111,29 @@ export function ItemSheet(props: {
     deleteLater(ids, live.kind === "goal" ? "Goal and its steps deleted" : "Deleted", () =>
       props.apply({ type: "item.delete", payload: { itemId: live.id } }),
     );
-    close();
+    props.onClose();
   };
 
   const confirm = () => {
+    if (mustChoose()) return;
     const reason = text.trim() || null;
     if (mode === "skip")
-      run({ type: "item.skip", payload: { itemId: live.id, on: props.today, reason } }, close);
-    if (mode === "wont") run({ type: "item.wont", payload: { itemId: live.id, reason } }, close);
+      run({ type: "item.skip", payload: { itemId: live.id, on: props.today, reason } }, props.onClose);
+    if (mode === "wont") run({ type: "item.wont", payload: { itemId: live.id, reason } }, props.onClose);
     if (mode === "update" && reason)
-      run({ type: "item.update", payload: { itemId: live.id, body: reason } }, close);
+      run({ type: "item.update", payload: { itemId: live.id, body: reason } }, props.onClose);
   };
 
   if (mode === "move") {
     const others = (spaces ?? []).filter((sp) => sp.id !== props.spaceId);
     const moveTo = async (toSpaceId: string) => {
+      if (mustChoose()) return;
       setMoving(true);
       setError("");
       try {
         moveIds.current[toSpaceId] ??= newId();
         await moveItem(props.spaceId, live.id, toSpaceId, moveIds.current[toSpaceId]);
-        close();
+        props.onClose();
       } catch (e) {
         // Refused for good: a new try needs a new move ID. Anything else retries with the same one.
         if (e instanceof ApiError && e.status === 409) delete moveIds.current[toSpaceId];
@@ -381,11 +389,11 @@ export function ItemSheet(props: {
             }
             kind={doneToday ? "secondary" : "primary"}
             onPress={() => {
-              if (choice === "conflict") return setError(CHOOSE_NOTES);
+              if (mustChoose()) return;
               saveNotes();
               const problem = toggle(live, props.today, props.apply);
               if (problem) setError(problem);
-              else close();
+              else props.onClose();
             }}
           />
           <View style={{ flexDirection: "row", gap: space.sm }}>
