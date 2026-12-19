@@ -21,6 +21,8 @@ export interface SpaceState {
   tickLines: Record<string, Record<string, string>>;
   /** itemId -> the day a repeating to-do was ticked -> the date it had before, so Undo can put it back. */
   rolledFrom: Record<string, Record<string, string>>;
+  /** userId -> the ending they set for nudges to them in this space (no entry: none). */
+  endings: Record<UserId, string>;
 }
 
 export function emptySpace(): SpaceState {
@@ -35,6 +37,7 @@ export function emptySpace(): SpaceState {
     reactions: {},
     tickLines: {},
     rolledFrom: {},
+    endings: {},
   };
 }
 
@@ -64,14 +67,21 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
     case "member.removed": {
       const { [event.payload.userId]: _, ...members } = state.members;
       next.members = members;
+      // Their ending goes with them, and so do nudges to them, which would have no name to show.
+      next.endings = withoutKey(state.endings, event.payload.userId);
+      next.messages = withoutNudgesTo(state.messages, event.payload.userId);
       break;
     }
     case "member.erased": {
       const gone = event.payload.userId;
       const { [gone]: _, ...members } = state.members;
       next.members = members;
+      next.endings = withoutKey(state.endings, gone);
       next.items = Object.fromEntries(Object.entries(state.items).filter(([, i]) => i.ownerId !== gone));
-      next.messages = state.messages.filter((m) => m.authorId !== gone);
+      next.messages = withoutNudgesTo(
+        state.messages.filter((m) => m.authorId !== gone),
+        gone,
+      );
       // Their reactions go, and so do reactions on their messages.
       const kept = new Set(next.messages.map((m) => m.id));
       next.reactions = Object.fromEntries(
@@ -220,6 +230,19 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
     case "message.posted":
       next.messages = [...state.messages, { ...event.payload.message, seq: event.seq }];
       break;
+    case "nudge.undone": {
+      next.messages = state.messages.filter((m) => m.id !== event.payload.messageId);
+      const { [event.payload.messageId]: _, ...reactions } = state.reactions;
+      next.reactions = reactions;
+      break;
+    }
+    case "nudge.ending": {
+      const { text } = event.payload;
+      next.endings = text
+        ? { ...state.endings, [event.actorId]: text }
+        : withoutKey(state.endings, event.actorId);
+      break;
+    }
     case "reaction.toggled": {
       const { messageId, emoji, userId, on } = event.payload;
       const forMessage = { ...(state.reactions[messageId] ?? {}) };
@@ -233,6 +256,12 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
   }
   return next;
 }
+
+const withoutKey = (record: Record<string, string>, key: string) =>
+  Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
+
+const withoutNudgesTo = (messages: Message[], userId: UserId) =>
+  messages.filter((m) => !(m.kind === "nudge" && m.targetId === userId));
 
 function withLine(state: SpaceState, itemId: string, day: string, line: string) {
   return { ...state.tickLines, [itemId]: { ...state.tickLines[itemId], [day]: line } };
@@ -260,6 +289,7 @@ export function normalizeSpace(state: SpaceState): SpaceState {
     color: state.color ?? null,
     tickLines: state.tickLines ?? {},
     rolledFrom: state.rolledFrom ?? {},
+    endings: state.endings ?? {},
     items: Object.fromEntries(Object.entries(state.items).map(([k, i]) => [k, normalizeItem(i)])),
   };
 }

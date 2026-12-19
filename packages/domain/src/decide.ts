@@ -3,6 +3,13 @@ import type { SpaceState } from "./state";
 
 export type Decision = { ok: true; events: UnsequencedEvent[] } | { ok: false; reason: string };
 
+/** How long a nudge can be taken back. The app's Undo notice stays as long. */
+export const NUDGE_UNDO_MS = 5000;
+/** The same person can be nudged again after this long. */
+export const NUDGE_SAME_PERSON_MS = 10 * 60_000;
+/** Nobody sends more than this many nudges in an hour (nudges they took back don't count). */
+export const NUDGES_PER_HOUR = 5;
+
 const reject = (reason: string): Decision => ({ ok: false, reason });
 
 /** A monthly repeat remembers its day of the month, so a short month doesn't move it for good. */
@@ -17,11 +24,26 @@ const withDay = (repeat: Repeat | null, dueOn: string | null | undefined): Repea
 export function decide(state: SpaceState, command: Command, actorId: UserId): Decision {
   if (!state.members[actorId]) return reject("You're not a member of this space.");
   const base = { actorId, commandId: command.id, at: command.at };
-  const chat = (kind: Message["kind"], body: string, itemId: string | null, messageId = command.id) => ({
+  const chat = (
+    kind: Message["kind"],
+    body: string,
+    itemId: string | null,
+    messageId = command.id,
+    targetId?: UserId,
+  ) => ({
     ...base,
     type: "message.posted" as const,
     payload: {
-      message: { id: messageId, seq: 0, authorId: actorId, kind, body, itemId, createdAt: command.at },
+      message: {
+        id: messageId,
+        seq: 0,
+        authorId: actorId,
+        kind,
+        body,
+        itemId,
+        ...(targetId ? { targetId } : {}),
+        createdAt: command.at,
+      },
     },
   });
   const ownItem = (itemId: string): Item | string => {
@@ -238,6 +260,34 @@ export function decide(state: SpaceState, command: Command, actorId: UserId): De
       // A chat message holds 4000 characters; quotes and line breaks take more room once saved.
       if (body.length > 4000) return reject("That reflection is a bit long. Shorten it a little so it fits.");
       return { ok: true, events: [chat("reflection", body, null, messageId)] };
+    }
+    case "nudge.send": {
+      const { messageId, targetId } = command.payload;
+      if (state.messages.some((m) => m.id === messageId)) return { ok: true, events: [] };
+      if (targetId === actorId) return reject("You can't nudge yourself.");
+      if (!state.members[targetId]) return reject("That person isn't in this space.");
+      // The limits read the chat itself, so they hold on the device and in the room alike.
+      const now = Date.parse(command.at);
+      const mine = state.messages.filter((m) => m.kind === "nudge" && m.authorId === actorId);
+      if (mine.some((m) => m.targetId === targetId && now - Date.parse(m.createdAt) < NUDGE_SAME_PERSON_MS))
+        return reject("You nudged them a moment ago. Give it a few minutes.");
+      if (mine.filter((m) => now - Date.parse(m.createdAt) < 3_600_000).length >= NUDGES_PER_HOUR)
+        return reject("That's a lot of nudges. Try again in a little while.");
+      return { ok: true, events: [chat("nudge", "", null, messageId, targetId)] };
+    }
+    case "nudge.undo": {
+      const line = state.messages.find((m) => m.id === command.payload.messageId && m.kind === "nudge");
+      // Already gone (undone on another device): nothing left to do.
+      if (!line) return { ok: true, events: [] };
+      if (line.authorId !== actorId) return reject("Only the person who sent a nudge can take it back.");
+      if (Date.parse(command.at) - Date.parse(line.createdAt) > NUDGE_UNDO_MS)
+        return reject("It's too late to take that nudge back.");
+      return { ok: true, events: [{ ...base, type: "nudge.undone", payload: { messageId: line.id } }] };
+    }
+    case "nudge.ending": {
+      const { text } = command.payload;
+      if (text === (state.endings[actorId] ?? "")) return { ok: true, events: [] };
+      return { ok: true, events: [{ ...base, type: "nudge.ending", payload: { text } }] };
     }
     case "reaction.toggle": {
       const { messageId, emoji } = command.payload;

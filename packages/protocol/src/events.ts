@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { LocalDate, TimeOfDay, Timestamp, Ulid, UserId } from "./ids";
-import { Item, Member, Message, Repeat, SpaceColor, Visibility } from "./model";
+import { Item, Member, Message, NUDGE_ENDING_MAX, Repeat, SpaceColor, Visibility } from "./model";
 
 const ev = <T extends string, P extends z.ZodType>(type: T, payload: P) =>
   z.object({
@@ -97,6 +97,11 @@ export const ReactionToggled = ev(
   z.object({ messageId: Ulid, emoji: z.string(), userId: UserId, on: z.boolean() }),
 );
 
+/** A nudge taken back within its few seconds. The line (posted as a message) goes. */
+export const NudgeUndone = ev("nudge.undone", z.object({ messageId: Ulid }));
+/** What the actor wants shown after nudges to them in this space. Empty means none. */
+export const NudgeEndingSet = ev("nudge.ending", z.object({ text: z.string().max(NUDGE_ENDING_MAX) }));
+
 export const SpaceEvent = z.discriminatedUnion("type", [
   SpaceCreated,
   SpaceEdited,
@@ -115,6 +120,8 @@ export const SpaceEvent = z.discriminatedUnion("type", [
   ItemDeleted,
   MessagePosted,
   ReactionToggled,
+  NudgeUndone,
+  NudgeEndingSet,
 ]);
 export type SpaceEvent = z.infer<typeof SpaceEvent>;
 export type SpaceEventType = SpaceEvent["type"];

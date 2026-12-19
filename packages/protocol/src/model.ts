@@ -53,8 +53,12 @@ export const Item = z.object({
 });
 export type Item = z.infer<typeof Item>;
 
-/** "reflection": a weekly look back; its body is JSON with `wins`, `blockers` and `next` (see Reflection). */
-export const MessageKind = z.enum(["text", "update", "completion", "skip", "reflection"]);
+/**
+ * "reflection": a weekly look back; its body is JSON with `wins`, `blockers` and `next` (see Reflection).
+ * "nudge": the author nudged `targetId`; it has no text, because the ending shown is the nudged person's
+ * own, read when the line is drawn.
+ */
+export const MessageKind = z.enum(["text", "update", "completion", "skip", "reflection", "nudge"]);
 export type MessageKind = z.infer<typeof MessageKind>;
 
 export const Reflection = z.object({
@@ -72,6 +76,8 @@ export const Message = z.object({
   kind: MessageKind,
   body: z.string().max(4000),
   itemId: Ulid.nullable(),
+  /** Nudges only: who was nudged. Every other line, and lines saved before nudges existed, has none. */
+  targetId: UserId.optional(),
   createdAt: Timestamp,
 });
 export type Message = z.infer<typeof Message>;
@@ -81,3 +87,6 @@ export type Role = z.infer<typeof Role>;
 
 export const Member = z.object({ userId: UserId, role: Role, name: z.string().max(80) });
 export type Member = z.infer<typeof Member>;
+
+/** The longest ending a person can set for nudges ("and owes them a coffee"). */
+export const NUDGE_ENDING_MAX = 40;
