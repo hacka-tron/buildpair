@@ -1,6 +1,6 @@
 import { applyEvents, emptySpace } from "@buildpair/domain";
 import type { Message } from "@buildpair/protocol";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const stored = new Map<string, string>();
 vi.mock("./storage", () => ({
@@ -26,6 +26,8 @@ const view = (authors: string[]) => ({
 });
 
 describe("unread", () => {
+  afterEach(() => vi.useRealTimers());
+
   it("lights up for someone else's newer message only", () => {
     const v = view(["sam", "me", "sam", "me"]);
     expect(latestFromOthers(v, "me", new Set())).toBe(3);
@@ -58,12 +60,15 @@ describe("unread", () => {
     expect(sent).toEqual([{ t: "read", reads: { a: 3 }, all: true }]);
     mergeReads("me", { a: 2, b: 6 }, true);
     startReading("quiet", 7);
+    vi.useFakeTimers();
     markRead("a", 4);
+    vi.advanceTimersByTime(1000);
     expect(sent.at(-1)).toEqual({ t: "read", reads: { a: 4 } });
     expect(JSON.stringify(sent)).not.toContain("quiet");
     // The furthest position wins, from either side.
     mergeReads("me", { b: 9 });
     markRead("b", 8);
+    vi.advanceTimersByTime(1000);
     expect(sent).toHaveLength(2);
   });
 
@@ -86,5 +91,49 @@ describe("unread", () => {
     expect(JSON.parse(stored.get("read-unsent:me") ?? "")).toEqual({});
     expect(sent[0]?.all).toBe(true);
     expect(sent.slice(1).every((m) => !m.all)).toBe(true);
+  });
+
+  it("gathers positions for a second and always sends the last one", () => {
+    vi.useFakeTimers();
+    const sent: { reads: Record<string, number> }[] = [];
+    connectReads("me", (msg) => (sent.push(msg as never), true));
+    sent.length = 0;
+    for (let i = 1; i <= 30; i++) {
+      markRead("busy", 1000 + i);
+      vi.advanceTimersByTime(30);
+    }
+    // 900ms of scrolling: nothing yet.
+    expect(sent).toEqual([]);
+    markRead("busy", 2000);
+    vi.advanceTimersByTime(100);
+    expect(sent).toEqual([{ t: "read", reads: { busy: 2000 } }]);
+    // Quiet again: nothing more goes.
+    vi.advanceTimersByTime(5000);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("keeps a position read while offline or before closing, and sends it at the next connection", async () => {
+    vi.useFakeTimers();
+    const sent: unknown[] = [];
+    connectReads("me", () => false);
+    markRead("late", 77);
+    vi.advanceTimersByTime(1000);
+    // The send failed, so it is still waiting, and saved for a restart.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(JSON.parse(stored.get("read-unsent:me") ?? "{}")).toMatchObject({ late: 77 });
+    connectReads("me", (msg) => (sent.push(msg), true));
+    expect(JSON.stringify(sent)).toContain('"late":77');
+  });
+
+  it("drops the timer when another person signs in", () => {
+    vi.useFakeTimers();
+    const sent: unknown[] = [];
+    connectReads("me", (msg) => (sent.push(msg), true));
+    sent.length = 0;
+    markRead("mine", 5);
+    mergeReads("someone-else", {});
+    vi.advanceTimersByTime(2000);
+    expect(JSON.stringify(sent)).not.toContain("mine");
+    mergeReads("me", {});
   });
 });
