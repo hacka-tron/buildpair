@@ -4,6 +4,7 @@ import type { Change } from "@buildpair/sync";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AppState,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -14,7 +15,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { HeartBurst, PopIn, stillMotion, TypingDots } from "../../components/chat-fx";
+import { HeartBurst, PopIn, Rain, stillMotion, TypingDots } from "../../components/chat-fx";
 import { ItemSheet } from "../../components/item-sheet";
 import { Avatar, Card, Faces, Icon, ItemRow, SectionHeader, Sheet, SpaceTile } from "../../components/kit";
 import { ProfileSummary } from "../../components/profile-summary";
@@ -36,6 +37,7 @@ import {
 import { authClient } from "../../lib/auth";
 import { isBigEmoji } from "../../lib/big-emoji";
 import { block, unblock, useBlocked } from "../../lib/blocks";
+import { effectFor } from "../../lib/celebrate";
 import { runs } from "../../lib/chat";
 import { ago, dueLabel, localToday, peopleLine } from "../../lib/format";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
@@ -155,6 +157,7 @@ export default function SpaceScreen() {
       spaceName={name}
       header={wide ? undefined : itemsPanel}
       blocked={blocked}
+      connected={connected}
       typing={typing}
       onReport={(m) => setPerson({ userId: m.authorId, messageId: m.id })}
       onReact={(messageId, emoji) => run({ type: "reaction.toggle", payload: { messageId, emoji } })}
@@ -839,6 +842,8 @@ function Chat(props: {
   header?: React.ReactElement;
   /** People this person blocked: their messages and reactions don't show. */
   blocked: ReadonlySet<string>;
+  /** Whether the space's socket is open (lines that come in just after it opens are catch-up, not news). */
+  connected: boolean;
   /** Other people typing now. */
   typing: readonly string[];
   onReport: (message: Message) => void;
@@ -873,6 +878,42 @@ function Chat(props: {
   // Messages already here when the chat opened stay still; ones that arrive or are sent pop in.
   const seen = useRef<Set<string> | null>(null);
   if (seen.current === null) seen.current = new Set(props.view.messages.map((m) => m.id));
+  // Celebrations: emoji falling for a line with the right words, confetti for a finished goal. One at a
+  // time, once per line, and only for lines that arrive live. Every line already here when the chat opened,
+  // or that comes in while offline or just after reconnecting (catch-up), is marked handled without playing.
+  const [fx, setFx] = useState<{ key: string; emoji: string | null } | null>(null);
+  const [area, setArea] = useState(0);
+  const handled = useRef<Set<string> | null>(null);
+  if (handled.current === null) handled.current = new Set(props.view.messages.map((m) => m.id));
+  const liveSince = useRef<number | null>(props.connected ? Date.now() : null);
+  useEffect(() => {
+    liveSince.current = props.connected ? Date.now() : null;
+  }, [props.connected]);
+  useEffect(() => {
+    const done = handled.current as Set<string>;
+    for (const m of props.view.messages) {
+      if (done.has(m.id)) continue;
+      done.add(m.id);
+      const mine = m.authorId === props.userId;
+      // Your own line counts when you just sent it here (its time is the moment of the tap). Someone else's
+      // counts when it's recent and the connection has been open a few seconds, so catch-up doesn't count.
+      const age = Date.now() - Date.parse(m.createdAt);
+      const live = mine
+        ? age < 5000
+        : liveSince.current !== null && Date.now() - liveSince.current > 3000 && age < 30_000;
+      if (!live) continue;
+      if (props.blocked.has(m.authorId) || stillMotion() || AppState.currentState !== "active") continue;
+      if (Platform.OS === "web" && typeof document !== "undefined" && document.hidden) continue;
+      // Only what a person wrote has words; the room's own lines never do.
+      let emoji: string | null | undefined;
+      if (m.kind === "text" || m.kind === "update") emoji = effectFor(m.body);
+      else if (m.kind === "completion" && m.itemId && props.view.items[m.itemId]?.kind === "goal")
+        emoji = null;
+      if (emoji === undefined || (emoji === null && m.kind !== "completion")) continue;
+      // Already one going: skip this one rather than stack.
+      setFx((cur) => cur ?? { key: m.id, emoji });
+    }
+  }, [props.view.messages, props.view.items, props.userId, props.blocked]);
   // Names over other people's runs only matter when there's more than one other person.
   const showNames = Object.keys(props.view.members).length > 2;
   const send = () => {
@@ -885,7 +926,7 @@ function Chat(props: {
     }
   };
   return (
-    <View style={{ flex: 1, minWidth: 0 }}>
+    <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setArea(e.nativeEvent.layout.height)}>
       <FlatList
         inverted
         data={rows}
@@ -950,6 +991,7 @@ function Chat(props: {
         }
       />
       {typers.length ? <TypingDots names={typers} /> : null}
+      {fx ? <Rain key={fx.key} emoji={fx.emoji} height={area} onDone={() => setFx(null)} /> : null}
       {nudge && !nudgeHidden && !draft ? (
         <View style={{ gap: space.sm, paddingHorizontal: space.md, paddingTop: space.md }}>
           <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -1199,10 +1241,95 @@ function MessageRow(props: {
     );
   }
 
+  // A finished item: a bright, compact card with a one-tap high five (a 🙌 reaction; tapping again takes it back).
+  if (m.kind === "completion") {
+    const fived = Boolean(props.reactions["🙌"]?.includes(props.userId));
+    return (
+      <Pressable
+        onLongPress={props.onPick}
+        onPress={props.picking ? props.onPick : undefined}
+        style={{
+          paddingHorizontal: space.lg,
+          paddingVertical: 4,
+          opacity: props.pending ? 0.6 : 1,
+        }}
+      >
+        <View
+          onPointerEnter={hoverIn}
+          onPointerLeave={hoverOut}
+          style={{ alignSelf: "flex-start", maxWidth: 560, zIndex: lifted }}
+        >
+          {bar}
+          <PopIn animate={props.animate} from="left">
+            <View
+              style={{
+                flexDirection: "row",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: space.sm,
+                backgroundColor: colors.tint,
+                borderWidth: 1.5,
+                borderColor: colors.blue,
+                borderRadius: radius.card,
+                paddingVertical: 6,
+                paddingLeft: 8,
+                paddingRight: 8,
+              }}
+            >
+              <View
+                style={{
+                  width: 24,
+                  height: 24,
+                  borderRadius: 12,
+                  backgroundColor: colors.blue,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Icon name="check" size={14} color={colors.bg} />
+              </View>
+              <Text style={{ flexShrink: 1, fontSize: 14, color: colors.noteInk, lineHeight: 20 }}>
+                {props.author} completed{" "}
+                <Text style={{ fontWeight: "700" }}>{props.itemTitle ?? m.body}</Text>
+                <Text style={{ fontSize: 12, color: colors.sub }}> {time}</Text>
+              </Text>
+              <Pressable
+                onPress={() => props.onReact("🙌")}
+                accessibilityRole="button"
+                accessibilityState={{ selected: fived }}
+                accessibilityLabel={fived ? "Take back your high five" : "High five"}
+                style={{
+                  borderRadius: 999,
+                  borderWidth: 1.5,
+                  borderColor: colors.blue,
+                  backgroundColor: fived ? colors.blue : colors.card,
+                  paddingHorizontal: 10,
+                  paddingVertical: 3,
+                }}
+              >
+                <Text style={{ fontSize: 13, fontWeight: "600", color: fived ? colors.bg : colors.ink }}>
+                  {fived ? "🙌 High fived" : "🙌 High five"}
+                </Text>
+              </Pressable>
+            </View>
+          </PopIn>
+        </View>
+        <View style={{ marginTop: 6 }}>
+          <ReactionSummary
+            reactions={props.reactions}
+            userId={props.userId}
+            nameOf={props.nameOf}
+            align="flex-start"
+            onReact={props.onReact}
+          />
+        </View>
+      </Pressable>
+    );
+  }
+
   if (m.kind !== "text") {
-    const verb =
-      m.kind === "completion" ? "completed" : m.kind === "skip" ? "skipped" : "posted an update on";
-    const icon = m.kind === "completion" ? "check" : m.kind === "skip" ? "minus" : "edit-2";
+    const verb = m.kind === "skip" ? "skipped" : "posted an update on";
+    const icon = m.kind === "skip" ? "minus" : "edit-2";
     return (
       <Pressable
         onLongPress={props.onPick}
@@ -1220,14 +1347,14 @@ function MessageRow(props: {
             width: 28,
             height: 28,
             borderRadius: 14,
-            backgroundColor: m.kind === "completion" ? colors.blue : colors.card,
-            borderWidth: m.kind === "completion" ? 0 : 1.5,
+            backgroundColor: colors.card,
+            borderWidth: 1.5,
             borderColor: colors.faint,
             alignItems: "center",
             justifyContent: "center",
           }}
         >
-          <Icon name={icon} size={14} color={m.kind === "completion" ? "#fff" : colors.sub} />
+          <Icon name={icon} size={14} color={colors.sub} />
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
           <View
@@ -1241,7 +1368,7 @@ function MessageRow(props: {
               <Text style={{ fontSize: 12, color: colors.faint }}> {time}</Text>
             </Text>
           </View>
-          {m.kind !== "completion" && m.body ? (
+          {m.body ? (
             <View
               style={{
                 backgroundColor: colors.surface,
@@ -1255,7 +1382,7 @@ function MessageRow(props: {
               <Text style={{ fontSize: 15, color: colors.ink }}>{m.body}</Text>
             </View>
           ) : null}
-          {m.kind !== "completion" && m.body ? reactions : <View style={{ marginTop: 6 }}>{reactions}</View>}
+          {m.body ? reactions : <View style={{ marginTop: 6 }}>{reactions}</View>}
         </View>
       </Pressable>
     );
