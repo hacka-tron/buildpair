@@ -669,14 +669,20 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
     try {
       await joinAsSupporter(c.env, back, me, c.get("userName"), { ownerId: userId });
     } catch {
-      // The space can't be reached, so the owner isn't in it: no list row for it either.
-      await syncList(c.env, back, me).catch(() =>
-        db
+      // The list follows the room. If the room can't be asked, the row goes, so the owner isn't left with a
+      // space that may not open. The room may have taken them in and only its answer got lost, so a past
+      // membership is recorded first: deleting their account then still reaches that room.
+      await syncList(c.env, back, me).catch(async () => {
+        await db
+          .insert(pastMemberships)
+          .values({ spaceId: back, userId: me, leftAt: new Date() })
+          .onConflictDoNothing();
+        await db
           .delete(memberships)
           .where(
             and(eq(memberships.spaceId, back), eq(memberships.userId, me), eq(memberships.role, "supporter")),
-          ),
-      );
+          );
+      });
       return c.json({ ok: true, supportBackJoined: false });
     }
   }
@@ -707,8 +713,9 @@ app.post("/spaces/:id/members/:userId/remove", async (c) => {
     .onConflictDoNothing();
   const result = await room(c.env, spaceId).removeMember(target, c.get("userId"));
   if (!result.ok) {
-    // A refused Leave still gives a stale list row a way out.
-    if (target === c.get("userId")) await syncList(c.env, spaceId, target).catch(() => undefined);
+    // A refused Leave still gives a stale list row a way out. Never for an owner, who can't leave.
+    if (target === c.get("userId") && (await roleIn(c.env, spaceId, target)) === "supporter")
+      await syncList(c.env, spaceId, target).catch(() => undefined);
     return c.json(err("rejected", result.reason), 409);
   }
   await db

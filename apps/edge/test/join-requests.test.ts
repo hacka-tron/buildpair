@@ -630,6 +630,56 @@ describe("joining by request", () => {
       expect(await status(jordan, spaceId)).toBe(200);
     });
 
+    it("still clears the owner from the other space on account deletion when its answer was lost", async () => {
+      const { maya, spaceId, token } = await setup();
+      const mayaId = await idOf(maya);
+      const jordan = await signIn(`jordan-${newId()}@example.com`);
+      const jordanId = await idOf(jordan);
+      const { id: back } = (await (
+        await jordan.post("/spaces", { name: "Shipnote", purpose: "Logs" })
+      ).json()) as {
+        id: string;
+      };
+      await jordan.post(`/invites/${token}/accept`);
+      await env.DB.prepare("UPDATE join_requests SET mutual_space_id = ? WHERE space_id = ? AND user_id = ?")
+        .bind(back, spaceId, jordanId)
+        .run();
+      let down = false;
+      let calls = 0;
+      // The other space does take the owner in, and then nobody hears from it.
+      await withRoom(
+        {
+          addMember: async (room, ...args) => {
+            const result = await real(room, "addMember", ...args);
+            if (++calls === 2) {
+              down = true;
+              throw new Error("answer lost");
+            }
+            return result;
+          },
+          isMember: async (room, ...args) => {
+            if (down) throw new Error("unreachable");
+            return real(room, "isMember", ...args);
+          },
+        },
+        async () => {
+          const res = await maya.post(`/spaces/${spaceId}/requests/${jordanId}/approve`, {
+            supportBack: true,
+          });
+          expect(res.status).toBe(200);
+        },
+      );
+      const seen = async () => {
+        const { events } = (await (await jordan.get(`/spaces/${back}/events?after=0`)).json()) as {
+          events: { actorId: string; type: string }[];
+        };
+        return events.filter((e) => e.actorId === mayaId && e.type !== "member.erased").length;
+      };
+      expect(await seen()).toBeGreaterThan(0);
+      expect((await maya.post("/api/auth/delete-user", { password: PASSWORD })).status).toBe(200);
+      expect(await seen()).toBe(0);
+    });
+
     it("lets someone with a stale list row leave it, even when the room says they aren't in", async () => {
       const { maya } = await setup();
       const jordan = await signIn(`jordan-${newId()}@example.com`);
