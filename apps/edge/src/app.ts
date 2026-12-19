@@ -145,7 +145,7 @@ async function accountEmail(c: Context<App>): Promise<string | null> {
 /**
  * Limits password tries per account, whatever address they come from (the per-address limit above can't stop
  * someone using many addresses). The limit is Cloudflare's rate limit binding, which is approximate: it counts per
- * location, in fixed windows, and bursts can pass it. It slows guessing a lot but promises no ceiling.
+ * location, and bursts can pass it. It slows guessing a lot but promises no ceiling.
  * - Sign-in tries count on the account's shared bucket, keyed by a keyed hash of the email. A device that has
  *   signed in to this account before (see rememberDevice) counts on its own bucket instead, so strangers using up
  *   the shared one don't stop the owner's own devices.
@@ -178,14 +178,15 @@ async function withinPasswordLimit(
 
 // A device cookie (OWASP, "Slow Down Online Guessing Attacks with Device Cookies"): a signed cookie that shows this
 // device has signed in to this account, so it can be counted apart from strangers. It is only given after a success
-// (a sign-in, a completed reset by email, or a confirmed address), so guessing can't collect new buckets, and
-// signing out leaves it. It holds a random id and an expiry and is signed with a keyed hash that also covers the
+// (a sign-in, a completed reset by email, or a confirmed address), so a stranger can't collect new buckets by
+// guessing. Signing out leaves it in a browser, but the phone app forgets it then. It holds a random id and an expiry and is signed with a keyed hash that also covers the
 // keyed hash of the email, so it holds no email and works for one account only. The name carries the start of that
 // hash, so one device can have one per account. It starts with "better-auth." so the phone app, which keeps only
 // cookies with that start, stores it and sends it back. A missing, forged, expired or other account's cookie is ignored.
 //
 // What it does not cover: a new device has no cookie, so while someone keeps guessing at an account from the same
-// location, its owner on a new device can be held off. A reset by email works there, and sets the cookie.
+// location, its owner on a new device can be held off. A reset by email usually gets them in, and sets the cookie.
+// Someone who once had the password can hold a few cookies from then, and so a few more tries a minute.
 const DEVICE_DAYS = 90;
 const deviceName = (emailKey: string) => `better-auth.device_${emailKey.slice(0, 12)}`;
 
