@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
+import { pressedState } from "../lib/accessibility";
 import { type ComplimentTag, getProfile, type PersonProfile, setCompliment } from "../lib/api";
 import { colors, space } from "../lib/theme";
 import { Tag } from "./kit";
@@ -112,7 +113,7 @@ export function ProfileSummary({ userId, self }: { userId: string; self: boolean
                   key={tag}
                   onPress={() => void toggle(tag)}
                   accessibilityRole="button"
-                  accessibilityState={{ selected: mine }}
+                  {...pressedState(mine)}
                   accessibilityLabel={`${COMPLIMENT_LABELS[tag]}${mine ? ", from you" : ""}`}
                   style={{
                     borderWidth: 1,

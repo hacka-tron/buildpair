@@ -70,7 +70,7 @@ export function SpaceSettings(props: {
           onPress={toggleListing}
           disabled={listing}
           accessibilityRole="switch"
-          accessibilityState={{ checked: listed }}
+          aria-checked={listed}
           accessibilityLabel="Show on Discover"
           style={{
             width: 46,
@@ -97,7 +97,7 @@ export function SpaceSettings(props: {
                 key={c}
                 onPress={() => setColor(c)}
                 accessibilityRole="radio"
-                accessibilityState={{ selected: on }}
+                aria-checked={on}
                 accessibilityLabel={c}
                 style={{
                   width: 36,

@@ -25,6 +25,7 @@ import { SelectionBar, useSelection } from "../../components/selection";
 import { Shell, useWide } from "../../components/shell";
 import { SpaceSettings } from "../../components/space-settings";
 import { Button, ErrorText } from "../../components/ui";
+import { pressedState } from "../../lib/accessibility";
 import {
   answerRequest,
   createInvite,
@@ -780,6 +781,7 @@ function PersonSheet(props: {
               key={r.value}
               label={r.label}
               kind={reason === r.value ? "primary" : "secondary"}
+              selected={reason === r.value}
               onPress={() => setReason(r.value)}
             />
           ))}
@@ -1420,7 +1422,7 @@ function MessageRow(props: {
                 <Pressable
                   onPress={() => props.onReact("🙌")}
                   accessibilityRole="button"
-                  accessibilityState={{ selected: fived }}
+                  {...pressedState(fived)}
                   accessibilityLabel={fived ? "Take back your high five" : "High five"}
                   style={{
                     borderRadius: 999,

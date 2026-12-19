@@ -2,6 +2,7 @@ import { firstRepeat, parseTime } from "@buildpair/domain";
 import type { Repeat } from "@buildpair/protocol";
 import { useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
+import { pressedState } from "../lib/accessibility";
 import { daysBetween, dueLabel, localToday, repeatLabel, timeLabel } from "../lib/format";
 import { colors, radius, space } from "../lib/theme";
 import { Chip, ChipRow, Icon } from "./kit";
@@ -193,7 +194,7 @@ export function SchedulePanel(props: {
               {value.repeat?.kind === "week" ? (
                 <ChipRow label="On">
                   {[1, 2, 3, 4, 5, 6, 0].map((d, i) => (
-                    <Chip key={d} on={weekDays.includes(d)} onPress={() => toggleDay(d)}>
+                    <Chip key={d} multiple on={weekDays.includes(d)} onPress={() => toggleDay(d)}>
                       {WEEKDAYS[i]}
                     </Chip>
                   ))}
@@ -205,7 +206,7 @@ export function SchedulePanel(props: {
             <Pressable
               onPress={() => set({ deadline: !value.deadline, dueTime: null, repeat: null })}
               accessibilityRole="switch"
-              accessibilityState={{ checked: value.deadline }}
+              aria-checked={value.deadline}
               style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}
             >
               <View
@@ -323,7 +324,8 @@ function Calendar(props: {
                 day: "numeric",
                 timeZone: "UTC",
               })}
-              accessibilityState={{ selected: on, disabled: past }}
+              {...pressedState(on)}
+              aria-disabled={past}
               style={{ width: `${100 / 7}%`, height: 34, alignItems: "center", justifyContent: "center" }}
             >
               <View
