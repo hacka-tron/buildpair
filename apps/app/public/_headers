@@ -1,5 +1,5 @@
 # Keep staging and previews out of search results. The real app at app.buildpair.app is not listed here.
 https://app-staging.buildpair.app/*
   X-Robots-Tag: noindex
-https://*.workers.dev/*
+https://:worker.:subdomain.workers.dev/*
   X-Robots-Tag: noindex
