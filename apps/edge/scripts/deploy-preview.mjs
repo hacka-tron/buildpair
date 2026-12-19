@@ -1,7 +1,7 @@
 // Deploy a full preview API for one pull request: its own Worker, Durable Objects and D1 database.
 // Usage: node scripts/deploy-preview.mjs <pr-number>
 import { appendFileSync } from "node:fs";
-import { names, readBaseConfig, wrangler, writeConfig } from "./preview-config.mjs";
+import { names, previewRateLimits, readBaseConfig, wrangler, writeConfig } from "./preview-config.mjs";
 
 const pr = process.argv[2];
 if (!/^\d+$/.test(pr ?? "")) throw new Error("Usage: deploy-preview.mjs <pr-number>");
@@ -29,6 +29,7 @@ const config = {
   ...base,
   env: undefined,
   name: worker,
+  ratelimits: previewRateLimits(pr, base.ratelimits),
   d1_databases: [{ binding: "DB", database_name: db, database_id: databaseId, migrations_dir: "migrations" }],
   vars: {
     ...base.vars,
