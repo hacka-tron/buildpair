@@ -18,7 +18,7 @@
     "@buildpair/protocol": "workspace:*",
     "better-auth": "1.7.14",
     "drizzle-orm": "0.45.4",
-    "hono": "4.13.27",
+    "hono": "5.0.3",
     "zod": "4.6.7"
   },
   "devDependencies": {
