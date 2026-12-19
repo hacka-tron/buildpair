@@ -213,9 +213,9 @@ const TRY_AGAIN = "We couldn't check your tries just now. Wait a minute, then tr
 // hash, so one device can have one per account. It starts with "better-auth." so the phone app, which keeps only
 // cookies with that start, stores it and sends it back. A missing, forged, expired or other account's cookie is ignored.
 //
-// What it does not cover: a new device has no cookie, so while someone keeps guessing at the account, its owner on
-// a new device can be held off until the window (10 minutes from the first try) ends. A reset by email gets them in:
-// it isn't counted, and it gives the device a cookie with a new id, so the shared counter doesn't apply to it.
+// What it does not cover: a new device has no cookie, so its owner there can be held off for as long as someone
+// keeps guessing at the account. A reset by email usually gets them in: it isn't counted here, and it gives the
+// device a cookie with a new id, so the shared counter doesn't apply to it.
 // Someone who once had the password can keep cookies from then, and each one has its own 10 tries.
 const DEVICE_DAYS = 90;
 const deviceName = (emailKey: string) => `better-auth.device_${emailKey.slice(0, 12)}`;

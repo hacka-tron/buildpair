@@ -316,6 +316,7 @@ describe("guessing one account's password from many addresses", () => {
     const id = (c: string) => /better-auth\.device_\w+=([^.]+)\./.exec(c)?.[1];
     const again = await signInAs(to, PASSWORD, owner.cookie);
     expect(again.status).toBe(200);
+    expect(id(owner.cookie)).toBeTruthy();
     expect(id(deviceCookieOf(again))).toBe(id(owner.cookie));
   });
 
