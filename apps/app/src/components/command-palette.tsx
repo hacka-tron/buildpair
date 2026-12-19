@@ -1,5 +1,5 @@
 import { router } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Modal, Pressable, Text, TextInput, View } from "react-native";
 import { authClient } from "../lib/auth";
 import { useSpaces, useSpaceViews } from "../lib/spaces";
@@ -23,7 +23,6 @@ export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
-  const input = useRef<TextInput>(null);
   const { data: session } = authClient.useSession();
   const userId = session?.user.id ?? "";
   const { spaces } = useSpaces();
@@ -138,7 +137,6 @@ export function CommandPalette() {
           >
             <Icon name="search" size={18} color={colors.sub} />
             <TextInput
-              ref={input}
               autoFocus
               value={query}
               onChangeText={(t) => {
