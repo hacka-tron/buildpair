@@ -10,6 +10,8 @@ export interface Env {
   DB: D1Database;
   /** Sign-in, sign-up and email codes, per network address. */
   AUTH_LIMIT?: Limiter;
+  /** Password tries, per account (see withinPasswordLimit in app.ts). */
+  PASSWORD_LIMIT?: Limiter;
   /** Changes, per signed-in person (HTTP and socket). */
   WRITE_LIMIT?: Limiter;
   SPACE_ROOM: DurableObjectNamespace<SpaceRoom>;

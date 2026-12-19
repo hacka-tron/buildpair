@@ -4,6 +4,7 @@ import { APIError } from "better-auth/api";
 import { and, count, desc, eq, gt, inArray, isNotNull, isNull, like, lt, notInArray, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { type Context, Hono, type Next } from "hono";
+import { getCookie, setCookie } from "hono/cookie";
 import { cors } from "hono/cors";
 import { z } from "zod";
 import { createAuth, NOT_INVITED, USE_PASSWORD } from "./auth";
@@ -68,10 +69,154 @@ app.post("/api/auth/*", async (c, next) => {
     return c.json(err("UNSUPPORTED_BODY", "Send this as JSON."), 415);
   // Cloudflare always sets the caller's address; without it (tests, some local runs) there's nothing to key on.
   const ip = c.req.header("cf-connecting-ip");
-  if (ip && !(await withinLimit(c.env.AUTH_LIMIT, `auth:${addressKey(ip)}`)))
-    return c.json(err("TOO_MANY_REQUESTS", SLOW_DOWN), 429);
-  return next();
+  if (ip && !(await withinLimit(c.env.AUTH_LIMIT, `auth:${addressKey(ip)}`))) return slowDown(c);
+  const route = authRoute(c.req.url);
+  const kind = PASSWORD_ROUTES[route];
+  // Read before the handlers use the body up.
+  const email = kind === "sign-in" || REMEMBERS.has(route) ? await accountEmail(c) : null;
+  if (kind && !(await withinPasswordLimit(c, kind, email))) return slowDown(c);
+  await next();
+  if (email && REMEMBERS.has(route) && c.res.ok) await rememberDevice(c, email);
 });
+
+// The sign-in screen shows `message`, so every refusal carries it as well as `code`.
+const slowDown = (c: Context<App>) =>
+  c.json({ ...err("TOO_MANY_REQUESTS", SLOW_DOWN), message: SLOW_DOWN }, 429);
+
+/** The path with case, repeated or trailing slashes and percent-encoding cleaned up, so every spelling of a route matches. */
+function authRoute(url: string): string {
+  let path = new URL(url).pathname;
+  try {
+    path = decodeURIComponent(path);
+  } catch {}
+  return path.toLowerCase().replace(/\/+/g, "/").replace(/\/$/, "");
+}
+
+/**
+ * Routes where Better Auth checks a password for an account, as of 1.7.30: signing in, and the current password
+ * asked for by changing it and by deleting the account. The check in `verify-password` is switched off in auth.ts
+ * (Better Auth serves it to anyone signed in, whatever its metadata says). A test lists every route Better Auth and
+ * our plugins register, so a new one that checks a password gets noticed. Resetting a password by email checks a
+ * code, not a password, so it is not limited here. Matching more than Better Auth would is safe: it only makes
+ * the limit apply.
+ */
+const PASSWORD_ROUTES: Record<string, "sign-in" | "session" | undefined> = {
+  "/api/auth/sign-in/email": "sign-in",
+  "/api/auth/change-password": "session",
+  "/api/auth/delete-user": "session",
+};
+/** Routes that, when they succeed, show this device has been in the account. */
+const REMEMBERS = new Set([
+  "/api/auth/sign-in/email",
+  "/api/auth/email-otp/reset-password",
+  "/api/auth/email-otp/verify-email",
+]);
+
+/** A keyed hash (HMAC-SHA256 with a secret the Worker already has), so a key never holds or reveals an email. */
+async function keyed(env: Env, label: string, value: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(env.BETTER_AUTH_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign("HMAC", key, enc.encode(`password-limit:${label}:${value}`));
+  return [...new Uint8Array(mac)]
+    .slice(0, 16)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * The email in the body, written the way sign-in reads it (trimmed, lower case). Null when there is none, and for
+ * the shared test account, which is exempt from all of this: its password is public and our own checks sign in
+ * to it several times in a row.
+ */
+async function accountEmail(c: Context<App>): Promise<string | null> {
+  const body = await jsonBody(c);
+  if (typeof body?.email !== "string") return null;
+  const email = body.email.trim().toLowerCase();
+  const login = testLogin(c.env);
+  return login && (email === login.name || email === login.email) ? null : email;
+}
+
+/**
+ * Limits password tries per account, whatever address they come from (the per-address limit above can't stop
+ * someone using many addresses). The limit is Cloudflare's rate limit binding, which is approximate: it counts per
+ * location, and bursts can pass it. It slows guessing a lot but promises no ceiling.
+ * - Sign-in tries count on the account's shared bucket, keyed by a keyed hash of the email. A device that has
+ *   signed in to this account before (see rememberDevice) counts on its own bucket instead, so strangers using up
+ *   the shared one don't stop the owner's own devices.
+ * - Changing the password or deleting the account need a session, and count per signed-in person, apart from
+ *   signing in, so being signed in is never affected by tries at the sign-in screen.
+ * - Unknown addresses count exactly the same, so the answer doesn't show whether an account exists.
+ */
+async function withinPasswordLimit(
+  c: Context<App>,
+  kind: "sign-in" | "session",
+  email: string | null,
+): Promise<boolean> {
+  const env = c.env;
+  if (!env.PASSWORD_LIMIT) return true;
+  if (kind === "session") {
+    const session = await createAuth(env)
+      .api.getSession({ headers: c.req.raw.headers })
+      .catch(() => null);
+    return (
+      !session || withinLimit(env.PASSWORD_LIMIT, `session:${await keyed(env, "user", session.user.id)}`)
+    );
+  }
+  if (!email) return true;
+  const device = (await readDevice(c, email))?.id;
+  return withinLimit(
+    env.PASSWORD_LIMIT,
+    device ? `device:${device}` : `account:${await keyed(env, "email", email)}`,
+  );
+}
+
+// A device cookie (OWASP, "Slow Down Online Guessing Attacks with Device Cookies"): a signed cookie that shows this
+// device has signed in to this account, so it can be counted apart from strangers. It is only given after a success
+// (a sign-in, a completed reset by email, or a confirmed address), so a stranger can't collect new buckets by
+// guessing. Signing out leaves it in a browser, but the phone app forgets it then. It holds a random id and an expiry and is signed with a keyed hash that also covers the
+// keyed hash of the email, so it holds no email and works for one account only. The name carries the start of that
+// hash, so one device can have one per account. It starts with "better-auth." so the phone app, which keeps only
+// cookies with that start, stores it and sends it back. A missing, forged, expired or other account's cookie is ignored.
+//
+// What it does not cover: a new device has no cookie, so while someone keeps guessing at an account from the same
+// location, its owner on a new device can be held off. A reset by email usually gets them in, and sets the cookie.
+// Someone who once had the password can hold a few cookies from then, and so a few more tries a minute.
+const DEVICE_DAYS = 90;
+const deviceName = (emailKey: string) => `better-auth.device_${emailKey.slice(0, 12)}`;
+
+async function readDevice(c: Context<App>, email: string): Promise<{ id: string } | null> {
+  const emailKey = await keyed(c.env, "email", email);
+  const [id, exp, sig] = (getCookie(c, deviceName(emailKey)) ?? "").split(".");
+  if (!id || !exp || !sig || !(Number(exp) > Date.now() / 1000)) return null;
+  const expected = await keyed(c.env, "device", `${id}.${exp}.${emailKey}`);
+  let diff = expected.length ^ sig.length;
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ (sig.charCodeAt(i) || 0);
+  return diff === 0 ? { id } : null;
+}
+
+async function rememberDevice(c: Context<App>, email: string): Promise<void> {
+  const emailKey = await keyed(c.env, "email", email);
+  const id =
+    (await readDevice(c, email))?.id ??
+    [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const exp = Math.floor(Date.now() / 1000) + DEVICE_DAYS * 86400;
+  const sig = await keyed(c.env, "device", `${id}.${exp}.${emailKey}`);
+  const shared = new URL(c.env.BETTER_AUTH_URL).hostname.endsWith("buildpair.app");
+  setCookie(c, deviceName(emailKey), `${id}.${exp}.${sig}`, {
+    path: "/",
+    maxAge: DEVICE_DAYS * 86400,
+    httpOnly: true,
+    sameSite: "Lax",
+    secure: c.env.BETTER_AUTH_URL.startsWith("https:"),
+    ...(shared ? { domain: "buildpair.app" } : {}),
+  });
+}
 
 /**
  * What a limit counts by: the whole IPv4 address, or the first 64 bits of an IPv6 one (one connection
@@ -190,7 +335,18 @@ app.post("/api/auth/email-otp/verify-email", async (c) => {
   if (!checked.ok) return checked;
   // Hash before reading the account, so what we read is as fresh as the write that follows.
   const hash = await ctx.password.hash(password);
-  const found = await ctx.internalAdapter.findUserByEmail(email, { includeAccounts: true });
+  let found: Awaited<ReturnType<typeof ctx.internalAdapter.findUserByEmail>>;
+  try {
+    found = await ctx.internalAdapter.findUserByEmail(email, { includeAccounts: true });
+  } catch {
+    // The database error would carry the email, so say only that it happened. The code isn't used up yet.
+    console.error("Looking up an account while confirming an email failed");
+    return fail(
+      "PASSWORD_NOT_SAVED",
+      "We couldn't save your password, and your code is still good. Try again in a moment.",
+      500,
+    );
+  }
   if (found) {
     // Someone else with the same code confirmed it while we were hashing. That password is theirs now, and a
     // confirmed account is never changed from here. Answer as for a code that's no longer good.
