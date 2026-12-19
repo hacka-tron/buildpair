@@ -23,6 +23,11 @@ export interface SpaceState {
   rolledFrom: Record<string, Record<string, string>>;
   /** userId -> the ending they set for nudges to them in this space (no entry: none). */
   endings: Record<UserId, string>;
+  /**
+   * userId -> when they took back a nudge in the last hour. Only so that nudge and undo in a loop still hits
+   * the hourly limit. Older entries are dropped as new ones arrive.
+   */
+  undone: Record<UserId, string[]>;
 }
 
 export function emptySpace(): SpaceState {
@@ -38,6 +43,7 @@ export function emptySpace(): SpaceState {
     tickLines: {},
     rolledFrom: {},
     endings: {},
+    undone: {},
   };
 }
 
@@ -77,6 +83,7 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       const { [gone]: _, ...members } = state.members;
       next.members = members;
       next.endings = withoutKey(state.endings, gone);
+      next.undone = Object.fromEntries(Object.entries(state.undone).filter(([k]) => k !== gone));
       next.items = Object.fromEntries(Object.entries(state.items).filter(([, i]) => i.ownerId !== gone));
       next.messages = withoutNudgesTo(
         state.messages.filter((m) => m.authorId !== gone),
@@ -232,6 +239,9 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       break;
     case "nudge.undone": {
       next.messages = state.messages.filter((m) => m.id !== event.payload.messageId);
+      const hourAgo = Date.parse(event.at) - 3_600_000;
+      const kept = (state.undone[event.actorId] ?? []).filter((t) => Date.parse(t) > hourAgo);
+      next.undone = { ...state.undone, [event.actorId]: [...kept, event.at] };
       const { [event.payload.messageId]: _, ...reactions } = state.reactions;
       next.reactions = reactions;
       break;
@@ -290,6 +300,7 @@ export function normalizeSpace(state: SpaceState): SpaceState {
     tickLines: state.tickLines ?? {},
     rolledFrom: state.rolledFrom ?? {},
     endings: state.endings ?? {},
+    undone: state.undone ?? {},
     items: Object.fromEntries(Object.entries(state.items).map(([k, i]) => [k, normalizeItem(i)])),
   };
 }

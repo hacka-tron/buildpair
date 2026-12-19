@@ -1,7 +1,7 @@
-import { NUDGE_ENDING_MAX } from "@buildpair/protocol";
+import { endingLength, NUDGE_ENDING_MAX } from "@buildpair/protocol";
 import { useRef, useState } from "react";
 import { Platform, Pressable, Text, TextInput, View } from "react-native";
-import { DOUBLE_TAP_MS } from "../lib/nudge";
+import { clipEnding, DOUBLE_TAP_MS } from "../lib/nudge";
 import { colors, radius, space } from "../lib/theme";
 import { stillMotion } from "./chat-fx";
 import { Avatar } from "./kit";
@@ -54,10 +54,9 @@ export function EndingEditor(props: { ending: string; onSave: (text: string) => 
       </Text>
       <TextInput
         value={text}
-        onChangeText={setText}
+        onChangeText={(t) => setText(clipEnding(t))}
         placeholder="No ending"
         placeholderTextColor={colors.faint}
-        maxLength={NUDGE_ENDING_MAX}
         accessibilityLabel="Your nudge ending"
         returnKeyType="done"
         onSubmitEditing={() => changed && props.onSave(text.trim())}
@@ -96,7 +95,7 @@ export function EndingEditor(props: { ending: string; onSave: (text: string) => 
         ) : null}
       </View>
       <Text style={{ fontSize: 12, color: colors.faint }}>
-        {text.length} of {NUDGE_ENDING_MAX}
+        {endingLength(text)} of {NUDGE_ENDING_MAX}
       </Text>
     </View>
   );

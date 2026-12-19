@@ -88,5 +88,28 @@ export type Role = z.infer<typeof Role>;
 export const Member = z.object({ userId: UserId, role: Role, name: z.string().max(80) });
 export type Member = z.infer<typeof Member>;
 
-/** The longest ending a person can set for nudges ("and owes them a coffee"). */
+/** The longest ending a person can set for nudges ("and owes them a coffee"), in characters as people count them. */
 export const NUDGE_ENDING_MAX = 40;
+
+/** Code points, not UTF-16 units, so an emoji counts once. The app's counter and the server's cap both use this. */
+export const endingLength = (text: string) => [...text].length;
+
+/** Control characters (line breaks, tabs, U+0085), line and paragraph separators, and direction marks and overrides. */
+const HIDDEN_FORMATTING = /[\p{Cc}\u2028\u2029\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
+/** A character someone can see: not a space, a control or format character (joiners, zero-width), or a blank filler. */
+const SEEN = /[^\p{White_Space}\p{Cc}\p{Cf}\u2800\u3164\uFFA0\u115F\u1160\u180E]/u;
+
+const endingRules = <T extends z.ZodType<string>>(text: T) =>
+  text
+    .refine(
+      (t) => endingLength(t) <= NUDGE_ENDING_MAX,
+      `An ending is at most ${NUDGE_ENDING_MAX} characters.`,
+    )
+    .refine((t) => !HIDDEN_FORMATTING.test(t), "An ending is one plain line.")
+    // Empty clears it. Anything else needs something to see.
+    .refine((t) => t === "" || SEEN.test(t), "An ending needs some visible text.");
+
+/** An ending as typed: trimmed, and empty means none. */
+export const Ending = endingRules(z.string().trim());
+/** An ending as stored in an event. */
+export const StoredEnding = endingRules(z.string());

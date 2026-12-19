@@ -5,9 +5,14 @@ export type Decision = { ok: true; events: UnsequencedEvent[] } | { ok: false; r
 
 /** How long a nudge can be taken back. The app's Undo notice stays as long. */
 export const NUDGE_UNDO_MS = 5000;
+/**
+ * Extra time on top of that, for a slow network. The room judges an undo by its own clock, so a tap at 4.9 s
+ * that arrives at 6 s still works.
+ */
+export const NUDGE_UNDO_GRACE_MS = 3000;
 /** The same person can be nudged again after this long. */
 export const NUDGE_SAME_PERSON_MS = 10 * 60_000;
-/** Nobody sends more than this many nudges in an hour (nudges they took back don't count). */
+/** Nobody sends more than this many nudges in an hour. Ones they took back still count, so nudge and undo in a loop stops too. */
 export const NUDGES_PER_HOUR = 5;
 
 const reject = (reason: string): Decision => ({ ok: false, reason });
@@ -271,8 +276,10 @@ export function decide(state: SpaceState, command: Command, actorId: UserId): De
       const mine = state.messages.filter((m) => m.kind === "nudge" && m.authorId === actorId);
       if (mine.some((m) => m.targetId === targetId && now - Date.parse(m.createdAt) < NUDGE_SAME_PERSON_MS))
         return reject("You nudged them a moment ago. Give it a few minutes.");
-      if (mine.filter((m) => now - Date.parse(m.createdAt) < 3_600_000).length >= NUDGES_PER_HOUR)
-        return reject("That's a lot of nudges. Try again in a little while.");
+      const recent =
+        mine.filter((m) => now - Date.parse(m.createdAt) < 3_600_000).length +
+        (state.undone[actorId] ?? []).filter((t) => now - Date.parse(t) < 3_600_000).length;
+      if (recent >= NUDGES_PER_HOUR) return reject("That's a lot of nudges. Try again in a little while.");
       return { ok: true, events: [chat("nudge", "", null, messageId, targetId)] };
     }
     case "nudge.undo": {
@@ -280,7 +287,7 @@ export function decide(state: SpaceState, command: Command, actorId: UserId): De
       // Already gone (undone on another device): nothing left to do.
       if (!line) return { ok: true, events: [] };
       if (line.authorId !== actorId) return reject("Only the person who sent a nudge can take it back.");
-      if (Date.parse(command.at) - Date.parse(line.createdAt) > NUDGE_UNDO_MS)
+      if (Date.parse(command.at) - Date.parse(line.createdAt) > NUDGE_UNDO_MS + NUDGE_UNDO_GRACE_MS)
         return reject("It's too late to take that nudge back.");
       return { ok: true, events: [{ ...base, type: "nudge.undone", payload: { messageId: line.id } }] };
     }
@@ -293,6 +300,7 @@ export function decide(state: SpaceState, command: Command, actorId: UserId): De
       const { messageId, emoji } = command.payload;
       const message = state.messages.find((m) => m.id === messageId);
       const about = message?.itemId ? state.items[message.itemId] : undefined;
+      if (message?.kind === "nudge") return reject("A nudge is just a wave, so there's nothing to react to.");
       // A line about someone else's private item is hidden from this person, so it doesn't exist for them.
       if (!message || (about && about.visibility === "owner" && about.ownerId !== actorId))
         return reject("That message no longer exists.");

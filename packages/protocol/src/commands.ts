@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { LocalDate, TimeOfDay, Timestamp, Ulid, UserId } from "./ids";
-import { ItemKind, NUDGE_ENDING_MAX, Reflection, Repeat, SpaceColor, Visibility } from "./model";
+import { Ending, ItemKind, Reflection, Repeat, SpaceColor, Visibility } from "./model";
 
 const cmd = <T extends string, P extends z.ZodType>(type: T, payload: P) =>
   z.object({ id: Ulid, type: z.literal(type), at: Timestamp, payload });
@@ -88,16 +88,7 @@ export const SendNudge = cmd("nudge.send", z.object({ messageId: Ulid, targetId:
 /** Take your own nudge back. Only works for a few seconds, and takes the line away for everyone. */
 export const UndoNudge = cmd("nudge.undo", z.object({ messageId: Ulid }));
 /** Your own ending for nudges in this space. An empty one clears it. */
-export const SetNudgeEnding = cmd(
-  "nudge.ending",
-  z.object({
-    text: z
-      .string()
-      .trim()
-      .max(NUDGE_ENDING_MAX)
-      .regex(/^[^\r\n]*$/, "An ending is one line."),
-  }),
-);
+export const SetNudgeEnding = cmd("nudge.ending", z.object({ text: Ending }));
 
 export const Command = z.discriminatedUnion("type", [
   CreateItem,

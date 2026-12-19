@@ -7,6 +7,7 @@ import {
   decideRemove,
   emptySpace,
   NUDGE_SAME_PERSON_MS,
+  NUDGE_UNDO_GRACE_MS,
   NUDGE_UNDO_MS,
   NUDGES_PER_HOUR,
   newId,
@@ -110,11 +111,47 @@ describe("the limits", () => {
     expect(decide(s, nudge("maya", 61 * 60_000), "jordan").ok).toBe(true);
   });
 
-  it("does not count a nudge that was taken back", () => {
+  it("lets you nudge the same person again right after taking one back", () => {
     const id = newId();
     let s = run(space(), nudge("maya", 0, id), "jordan").state;
     s = run(s, cmd({ type: "nudge.undo", payload: { messageId: id } }, 1000), "jordan").state;
     expect(decide(s, nudge("maya", 2000), "jordan").ok).toBe(true);
+  });
+
+  it("never lets nudge and undo in a loop get past the hourly number", () => {
+    let s = space();
+    for (let i = 0; i < NUDGES_PER_HOUR; i++) {
+      const id = newId();
+      s = run(s, nudge("maya", i * 2000, id), "jordan").state;
+      s = run(s, cmd({ type: "nudge.undo", payload: { messageId: id } }, i * 2000 + 500), "jordan").state;
+    }
+    expect(nudges(s)).toHaveLength(0);
+    expect(decide(s, nudge("maya", 20_000), "jordan").ok).toBe(false);
+    // The hour passes and it frees up.
+    expect(decide(s, nudge("maya", 3_600_000 + 20_000), "jordan").ok).toBe(true);
+  });
+
+  it("keeps the memory of taken-back nudges to the hour, and forgets it when the person goes", () => {
+    const id = newId();
+    let s = run(space(), nudge("maya", 0, id), "jordan").state;
+    s = run(s, cmd({ type: "nudge.undo", payload: { messageId: id } }, 500), "jordan").state;
+    expect(s.undone.jordan).toHaveLength(1);
+    // A later undo drops entries older than an hour.
+    const id2 = newId();
+    s = run(s, nudge("sam", 3_700_000, id2), "jordan").state;
+    s = run(s, cmd({ type: "nudge.undo", payload: { messageId: id2 } }, 3_700_500), "jordan").state;
+    expect(s.undone.jordan).toHaveLength(1);
+    const gone = applyEvents(s, [
+      {
+        seq: s.seq + 1,
+        type: "member.erased",
+        actorId: "jordan",
+        commandId: null,
+        at: iso(0),
+        payload: { userId: "jordan" },
+      },
+    ]);
+    expect(gone.undone).toEqual({});
   });
 
   it("counts only the sender's own nudges", () => {
@@ -139,11 +176,13 @@ describe("taking a nudge back", () => {
       expect(canSee(undone.state, who, undone.events[0]!)).toBe(true);
   });
 
-  it("never works after five seconds", () => {
+  it("works a little past five seconds for a slow network, and never after that", () => {
     const id = newId();
     const s = run(space(), nudge("maya", 0, id), "jordan").state;
-    const d = decide(s, cmd({ type: "nudge.undo", payload: { messageId: id } }, NUDGE_UNDO_MS + 1), "jordan");
-    expect(d.ok).toBe(false);
+    const undo = (afterMs: number) =>
+      decide(s, cmd({ type: "nudge.undo", payload: { messageId: id } }, afterMs), "jordan");
+    expect(undo(NUDGE_UNDO_MS + NUDGE_UNDO_GRACE_MS).ok).toBe(true);
+    expect(undo(NUDGE_UNDO_MS + NUDGE_UNDO_GRACE_MS + 1).ok).toBe(false);
   });
 
   it("only works for the person who sent it, even the owner can't", () => {
@@ -184,12 +223,47 @@ describe("endings", () => {
     expect(s.endings).toEqual({ maya: "one", jordan: "two" });
   });
 
-  it("never accepts more than the cap, or a line break", () => {
-    const text = (t: string) =>
-      Command.safeParse({ id: newId(), at: iso(0), type: "nudge.ending", payload: { text: t } });
+  const text = (t: string) =>
+    Command.safeParse({ id: newId(), at: iso(0), type: "nudge.ending", payload: { text: t } });
+
+  it("never accepts more than the cap, counted in characters people see", () => {
     expect(text("a".repeat(40)).success).toBe(true);
     expect(text("a".repeat(41)).success).toBe(false);
-    expect(text("two\nlines").success).toBe(false);
+    // An emoji is two UTF-16 units but one character.
+    expect(text("😀".repeat(40)).success).toBe(true);
+    expect(text("😀".repeat(41)).success).toBe(false);
+  });
+
+  it("never accepts anything but one visible line", () => {
+    for (const bad of [
+      "two\nlines",
+      "tab\there",
+      "a\u2028b",
+      "a\u2029b",
+      "a\u0085b",
+      "a\u0000b",
+      "left\u200Emark",
+      "right\u200Fmark",
+      "over\u202Eride",
+      "iso\u2066late",
+      "arabic\u061Cmark",
+      "\u200B",
+      "\u200D",
+      "\u2800",
+    ])
+      expect(text(bad).success, JSON.stringify(bad)).toBe(false);
+  });
+
+  it("still takes accented, Arabic, Hebrew, CJK and joined emoji text, and an empty one to clear", () => {
+    for (const good of [
+      "café au lait",
+      "وقهوة على حسابي",
+      "וקפה על חשבוני",
+      "コーヒーをおごる",
+      "👨‍👩‍👧 and cake",
+      "",
+    ])
+      expect(text(good).success, good).toBe(true);
   });
 
   it("says nothing when nothing changes", () => {
@@ -213,6 +287,15 @@ describe("endings", () => {
   it("goes to every member, so everyone can draw the line the same way", () => {
     const r = set(space(), "maya", "hi");
     for (const who of ["maya", "jordan", "sam"]) expect(canSee(r.state, who, r.events[0]!)).toBe(true);
+  });
+});
+
+describe("reactions", () => {
+  it("never lets anyone react to a nudge line", () => {
+    const id = newId();
+    const s = run(space(), nudge("maya", 0, id), "jordan").state;
+    const d = decide(s, cmd({ type: "reaction.toggle", payload: { messageId: id, emoji: "👍" } }), "maya");
+    expect(d.ok).toBe(false);
   });
 });
 

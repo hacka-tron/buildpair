@@ -1015,6 +1015,7 @@ function Chat(props: {
                       author: props.view.members[r.message.authorId]?.name ?? "Someone",
                       target: props.view.members[r.message.targetId]?.name ?? "someone",
                       ending: props.view.endings[r.message.targetId],
+                      targetBlocked: props.blocked.has(r.message.targetId),
                     })
                   : undefined
               }
