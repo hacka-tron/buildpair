@@ -29,7 +29,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { listings, profileStats, spaces, user } from "./db/schema";
 import { type Env, SLOW_DOWN, withinLimit } from "./env";
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 /** A move whose space can't be reached is tried this many times (about a day in all), then comes back. */
 export const MOVE_MAX_TRIES = 30;
 /** 30 seconds, doubling, at most an hour. */
@@ -51,6 +51,12 @@ interface SocketInfo {
   userId: string;
   // Kept on the socket so hibernation does not reset its allowance.
   typing?: { start: number; count: number };
+}
+
+interface PendingIndex {
+  seq: number;
+  tries: number;
+  retryAt: number;
 }
 
 /** Echo a close, mapping reserved codes (1005 "no status", 1006 "abnormal") that can't be sent back. */
@@ -97,7 +103,17 @@ export class SpaceRoom extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    ctx.blockConcurrencyWhile(async () => this.migrate());
+    ctx.blockConcurrencyWhile(async () => {
+      this.migrate();
+      const sql = ctx.storage.sql;
+      // Moves queued before deadlines were stored use their old alarm, or are due now.
+      if (sql.exec("SELECT 1 FROM outbox WHERE retry_at = 0").toArray().length)
+        sql.exec(
+          "UPDATE outbox SET retry_at = ? WHERE retry_at = 0",
+          (await ctx.storage.getAlarm()) ?? Date.now(),
+        );
+      await this.scheduleAlarm();
+    });
   }
 
   private migrate() {
@@ -152,6 +168,9 @@ export class SpaceRoom extends DurableObject<Env> {
       // People the owner removed. Only an approval (`allowBack`) lets one back in, so a stale invite
       // link or a half-finished join can't. Nothing else is kept about them.
       sql.exec("CREATE TABLE IF NOT EXISTS removed (user_id TEXT PRIMARY KEY)");
+    }
+    if (version < 6) {
+      sql.exec("ALTER TABLE outbox ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0");
     }
     sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)", String(SCHEMA_VERSION));
   }
@@ -401,6 +420,7 @@ export class SpaceRoom extends DurableObject<Env> {
     this.dropSnapshot();
     this.state = null;
     this.publish([left!]);
+    await this.scheduleAlarm();
   }
 
   /** The owner deleted their account: close every connection and delete everything the space stored. */
@@ -482,16 +502,23 @@ export class SpaceRoom extends DurableObject<Env> {
     // A delete rewrites the log in the same transaction, so a private item's history can't outlive it.
     const events = this.commit(decision.events, command.id, (stored) => {
       let changed = false;
-      for (const e of stored)
+      for (const e of stored) {
         if (e.type === "item.deleted") {
           this.forget(new Set(e.payload.itemIds), e.payload.visibility === "space", e.seq);
           changed = true;
         }
+        if (e.type === "space.edited")
+          this.savePendingIndex({ seq: e.seq, tries: 0, retryAt: Date.now() + moveRetryDelay(1) });
+      }
       return changed;
     });
     // The list of spaces is updated before anyone hears about the change, so a sidebar that refreshes
     // on the news already sees it.
-    for (const e of events) if (e.type === "space.edited") await this.updateIndex(e.payload.changes);
+    const edited = events.find((e) => e.type === "space.edited");
+    if (edited) {
+      await this.scheduleAlarm();
+      await this.updateIndex(edited.seq);
+    }
     this.publish(events);
     return { ok: true, seq: this.load().seq };
   }
@@ -560,16 +587,19 @@ export class SpaceRoom extends DurableObject<Env> {
         actorId,
       );
       sql.exec(
-        "INSERT INTO outbox (move_id, item_id, to_space, actor_id, items) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO outbox (move_id, item_id, to_space, actor_id, items, retry_at) VALUES (?, ?, ?, ?, ?, ?)",
         moveId,
         itemId,
         toSpaceId,
         actorId,
         JSON.stringify(d.items),
+        Date.now() + moveRetryDelay(1),
       );
       return true;
     });
+    const scheduled = this.scheduleAlarm();
     this.publish([moved!]);
+    await scheduled;
     return this.answer(moveId, await this.deliver());
   }
 
@@ -610,15 +640,15 @@ export class SpaceRoom extends DurableObject<Env> {
    * later, more slowly each time, and after about a day the items come back too. Only the alarm's tries
    * count, so resending a move doesn't use them up.
    */
-  private async deliver(byAlarm = false): Promise<{ waiting: boolean; refused: Set<string> }> {
+  private async deliver(dueBy?: number): Promise<{ waiting: boolean; refused: Set<string> }> {
     const sql = this.ctx.storage.sql;
     const rows = sql
       .exec<{ move_id: string; to_space: string; actor_id: string; items: string; tries: number }>(
-        "SELECT move_id, to_space, actor_id, items, tries FROM outbox",
+        "SELECT move_id, to_space, actor_id, items, tries FROM outbox WHERE retry_at <= ?",
+        dueBy ?? Number.MAX_SAFE_INTEGER,
       )
       .toArray();
     const refused = new Set<string>();
-    let nextTry = Infinity;
     for (const row of rows) {
       const items = JSON.parse(row.items) as Item[];
       let result: { ok: true } | { ok: false; reason: string };
@@ -626,10 +656,16 @@ export class SpaceRoom extends DurableObject<Env> {
         const there = this.env.SPACE_ROOM.get(this.env.SPACE_ROOM.idFromName(row.to_space));
         result = await there.receiveItems(row.move_id, this.spaceId(), items, row.actor_id);
       } catch {
-        const tries = byAlarm ? row.tries + 1 : row.tries;
+        const tries = dueBy !== undefined ? row.tries + 1 : row.tries;
         if (tries < MOVE_MAX_TRIES) {
-          sql.exec("UPDATE outbox SET tries = ? WHERE move_id = ?", tries, row.move_id);
-          nextTry = Math.min(nextTry, moveRetryDelay(tries + 1));
+          if (dueBy !== undefined)
+            sql.exec(
+              "UPDATE outbox SET tries = ?, retry_at = ? WHERE move_id = ? AND tries = ?",
+              tries,
+              Date.now() + moveRetryDelay(tries + 1),
+              row.move_id,
+              row.tries,
+            );
           continue;
         }
         result = { ok: false, reason: "unreachable" };
@@ -643,13 +679,8 @@ export class SpaceRoom extends DurableObject<Env> {
       }
       sql.exec("DELETE FROM outbox WHERE move_id = ?", row.move_id);
     }
-    const waiting = nextTry < Infinity;
-    if (waiting) {
-      // A resend never pushes back a sooner alarm, so the tries still run out on time.
-      const at = Date.now() + nextTry;
-      const set = await this.ctx.storage.getAlarm();
-      if (byAlarm || set === null || set > at) await this.ctx.storage.setAlarm(at);
-    }
+    const waiting = sql.exec("SELECT 1 FROM outbox LIMIT 1").toArray().length > 0;
+    await this.scheduleAlarm();
     return { waiting, refused };
   }
 
@@ -664,7 +695,22 @@ export class SpaceRoom extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
-    await this.deliver(true);
+    const dueBy = Date.now();
+    const pending = this.pendingIndex();
+    await Promise.all([
+      this.deliver(dueBy),
+      pending && pending.retryAt <= dueBy ? this.updateIndex(pending.seq, dueBy) : undefined,
+    ]);
+    await this.scheduleAlarm();
+  }
+
+  /** Each kind of work keeps its own deadline; either can wake the room. */
+  private scheduleAlarm(): Promise<void> {
+    const move = this.ctx.storage.sql
+      .exec<{ at: number | null }>("SELECT MIN(retry_at) AS at FROM outbox")
+      .toArray()[0]?.at;
+    const at = Math.min(move ?? Infinity, this.pendingIndex()?.retryAt ?? Infinity);
+    return at < Infinity ? this.ctx.storage.setAlarm(at) : this.ctx.storage.deleteAlarm();
   }
 
   /** Everything after `afterSeq` that this person may see. */
@@ -780,17 +826,50 @@ export class SpaceRoom extends DurableObject<Env> {
     for (const s of sockets) this.send(s, { t: "presence", online });
   }
 
-  /**
-   * Keep the global list of spaces (D1) in step with a rename or new color, so sidebars and the
-   * Spaces tab show it. The room's log stays the source of truth; a failed write here only leaves
-   * the list stale until the next edit.
-   */
-  private async updateIndex(changes: { name?: string; purpose?: string; color?: string }) {
+  private pendingIndex(): PendingIndex | undefined {
+    const row = this.ctx.storage.sql
+      .exec<{ value: string }>("SELECT value FROM meta WHERE key = 'pending_index'")
+      .toArray()[0];
+    return row ? (JSON.parse(row.value) as PendingIndex) : undefined;
+  }
+
+  private savePendingIndex(pending: PendingIndex) {
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO meta (key, value) VALUES ('pending_index', ?)",
+      JSON.stringify(pending),
+    );
+  }
+
+  private indexQueue: Promise<unknown> = Promise.resolve();
+
+  /** Write in order, so an older edit can't overwrite a newer one while D1 is answering. */
+  private updateIndex(seq: number, dueBy = Infinity): Promise<void> {
+    const run = this.indexQueue.then(() => this.writeIndex(seq, dueBy));
+    this.indexQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async writeIndex(seq: number, dueBy: number) {
+    const pending = this.pendingIndex();
+    if (!pending || pending.seq !== seq || pending.retryAt > dueBy) return;
+    // Leave another alarm waiting even if the room stops during the write.
+    const tries = pending.tries + 1;
+    this.savePendingIndex({ seq, tries, retryAt: Date.now() + moveRetryDelay(tries) });
+    await this.scheduleAlarm();
+    if (this.pendingIndex()?.seq !== seq) return;
+    const { name, purpose, color } = this.load();
     try {
-      await drizzle(this.env.DB).update(spaces).set(changes).where(eq(spaces.id, this.spaceId()));
+      await drizzle(this.env.DB)
+        .update(spaces)
+        .set({ name, purpose, color })
+        .where(eq(spaces.id, this.spaceId()));
+      // A later edit or a deleted space may have changed the pending record during the write.
+      if (this.pendingIndex()?.seq === seq)
+        this.ctx.storage.sql.exec("DELETE FROM meta WHERE key = 'pending_index'");
     } catch {
       console.error("space index update failed", { spaceId: this.spaceId() });
     }
+    await this.scheduleAlarm();
   }
 
   private listed(): boolean {

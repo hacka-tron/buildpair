@@ -41,7 +41,7 @@ export const EditSpace = cmd(
   z.object({
     name: z.string().trim().min(1).max(60).optional(),
     purpose: z.string().trim().min(1).max(280).optional(),
-    color: SpaceColor.optional(),
+    color: SpaceColor.nullable().optional(),
   }),
 );
 

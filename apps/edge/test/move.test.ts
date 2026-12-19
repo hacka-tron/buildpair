@@ -228,12 +228,14 @@ describe("moving an item to another space", () => {
       expect(await room.moveOut(newId(), itemId, work, mayaId)).toEqual({ ok: true, delivered: false });
       seen.push(triesNow());
       const before = Date.now();
+      sql.exec("UPDATE outbox SET retry_at = ?", before);
       await room.alarm();
       seen.push(triesNow());
       const wait = (await state.storage.getAlarm())! - before;
       expect(wait).toBeGreaterThanOrEqual(55_000);
       expect(wait).toBeLessThanOrEqual(65_000);
       sql.exec("UPDATE outbox SET tries = ?", MOVE_MAX_TRIES - 1);
+      sql.exec("UPDATE outbox SET retry_at = ?", Date.now());
       await room.alarm();
       seen.push(triesNow());
       return seen;
