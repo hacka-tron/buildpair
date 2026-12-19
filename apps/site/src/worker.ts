@@ -36,6 +36,8 @@ export default {
     headers.set("x-content-type-options", "nosniff");
     headers.set("referrer-policy", "strict-origin-when-cross-origin");
     headers.set("x-frame-options", "DENY");
+    // Only the real site belongs in search results, not staging or local copies.
+    if (url.hostname !== "buildpair.app") headers.set("x-robots-tag", "noindex");
     return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
   },
 } satisfies ExportedHandler<Env>;
