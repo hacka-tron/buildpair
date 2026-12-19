@@ -1,6 +1,6 @@
 import { env, SELF } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
 import { createAuth, TEST_OTP } from "../src/auth";
 import { PASSWORD, signIn } from "./helpers";
@@ -52,8 +52,7 @@ const KNOWN_ROUTES = [
 const WRONG = "definitely not the password";
 
 // Every call comes from a new address, as someone using many addresses would, so only a limit on the
-// account itself can stop them. (The limit counts in fixed one-minute windows, so within two windows at most
-// twice the allowance passes: 12 tries always reach it.)
+// account itself can stop them.
 let n = 0;
 const nextIp = () => `10.${(n >> 8) & 255}.${n++ & 255}.7`;
 
@@ -84,6 +83,13 @@ async function guessUntilStopped(email: string, tries = 12): Promise<Response[]>
 
 describe("guessing one account's password from many addresses", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  // The simulated limit starts a new count on every full minute of the clock. A test that crosses one gets extra
+  // tries, so wait for the next minute when little of this one is left.
+  beforeEach(async () => {
+    const left = 60_000 - (Date.now() % 60_000);
+    if (left < 25_000) await new Promise((done) => setTimeout(done, left + 100));
+  }, 40_000);
 
   it("stops, and then refuses even the right password for a while", async () => {
     const to = address();
