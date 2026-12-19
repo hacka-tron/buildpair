@@ -88,7 +88,7 @@ export type Role = z.infer<typeof Role>;
 export const Member = z.object({ userId: UserId, role: Role, name: z.string().max(80) });
 export type Member = z.infer<typeof Member>;
 
-/** The longest ending a person can set for nudges ("and owes them a coffee"), in characters as people count them. */
+/** The longest ending a person can set for nudges ("and owes them a coffee"), counted in code points (see endingLength). */
 export const NUDGE_ENDING_MAX = 40;
 
 /** Code points, not UTF-16 units, so an emoji counts once. The app's counter and the server's cap both use this. */
@@ -98,6 +98,10 @@ export const endingLength = (text: string) => [...text].length;
 const HIDDEN_FORMATTING = /[\p{Cc}\u2028\u2029\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
 /** A character someone can see: not a space, a control or format character (joiners, zero-width), or a blank filler. */
 const SEEN = /[^\p{White_Space}\p{Cc}\p{Cf}\u2800\u3164\uFFA0\u115F\u1160\u180E]/u;
+
+/** The same text without the characters an ending can't have. A line break or tab becomes a space. */
+export const plainEnding = (text: string) =>
+  text.replace(/[\t\r\n\u0085\u2028\u2029]+/g, " ").replace(new RegExp(HIDDEN_FORMATTING, "gu"), "");
 
 const endingRules = <T extends z.ZodType<string>>(text: T) =>
   text

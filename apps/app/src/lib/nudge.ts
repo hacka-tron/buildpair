@@ -1,4 +1,4 @@
-import { NUDGE_ENDING_MAX } from "@buildpair/protocol";
+import { Ending, NUDGE_ENDING_MAX, plainEnding } from "@buildpair/protocol";
 
 /**
  * The line a nudge shows: "Jordan nudged Maya 👋", with the nudged person's own ending after it, if they set one.
@@ -17,7 +17,16 @@ export function nudgeLine(who: {
 /** Two taps this close together are a double tap. Matches the heart on a message. */
 export const DOUBLE_TAP_MS = 300;
 
-/** The most of `text` that fits an ending, counting characters the way the room does. */
+/**
+ * What the field keeps of typed or pasted text: no invisible characters (Hebrew and Arabic text often carries
+ * direction marks), and only as much as fits, counted the way the room does.
+ */
 export function clipEnding(text: string): string {
-  return [...text].slice(0, NUDGE_ENDING_MAX).join("");
+  return [...plainEnding(text)].slice(0, NUDGE_ENDING_MAX).join("");
+}
+
+/** The ending to save for what's in the field. Text with nothing to see is no ending. */
+export function endingToSave(text: string): string {
+  const ending = Ending.safeParse(text);
+  return ending.success ? ending.data : "";
 }

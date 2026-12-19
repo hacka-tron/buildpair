@@ -1,7 +1,7 @@
 import { endingLength, NUDGE_ENDING_MAX } from "@buildpair/protocol";
 import { useRef, useState } from "react";
 import { Platform, Pressable, Text, TextInput, View } from "react-native";
-import { clipEnding, DOUBLE_TAP_MS } from "../lib/nudge";
+import { clipEnding, DOUBLE_TAP_MS, endingToSave } from "../lib/nudge";
 import { colors, radius, space } from "../lib/theme";
 import { stillMotion } from "./chat-fx";
 import { Avatar } from "./kit";
@@ -45,7 +45,8 @@ export function NudgeAvatar(props: { id: string; name: string; onNudge: () => vo
 /** Your own ending for nudges to you in this space. Saving an empty one clears it. */
 export function EndingEditor(props: { ending: string; onSave: (text: string) => boolean }) {
   const [text, setText] = useState(props.ending);
-  const changed = text.trim() !== props.ending;
+  const ending = endingToSave(text);
+  const changed = ending !== props.ending;
   return (
     <View style={{ gap: space.sm }}>
       <Text style={{ fontSize: 13, fontWeight: "700", color: colors.ink }}>Your nudge ending</Text>
@@ -59,7 +60,7 @@ export function EndingEditor(props: { ending: string; onSave: (text: string) => 
         placeholderTextColor={colors.faint}
         accessibilityLabel="Your nudge ending"
         returnKeyType="done"
-        onSubmitEditing={() => changed && props.onSave(text.trim())}
+        onSubmitEditing={() => changed && props.onSave(ending)}
         style={{
           borderWidth: 1,
           borderColor: colors.line,
@@ -77,8 +78,7 @@ export function EndingEditor(props: { ending: string; onSave: (text: string) => 
             label="Save ending"
             disabled={!changed}
             onPress={() => {
-              const ok = props.onSave(text.trim());
-              if (ok && !text.trim()) setText("");
+              if (props.onSave(ending) && !ending) setText("");
             }}
           />
         </View>
