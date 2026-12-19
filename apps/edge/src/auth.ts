@@ -37,6 +37,9 @@ export function createAuth(env: Env) {
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
     database: drizzleAdapter(drizzle(env.DB, { schema }), { provider: "sqlite", schema }),
+    // Better Auth serves this to anyone signed in, whatever its metadata says, and it answers wrong passwords
+    // without limit. Nothing of ours uses it.
+    disabledPaths: ["/verify-password"],
     trustedOrigins: [...origins, "buildpair://"],
     socialProviders: google,
     // Profile fields people set themselves. app.ts checks their length and shape before Better Auth sees them.

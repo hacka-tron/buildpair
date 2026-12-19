@@ -2,11 +2,53 @@ import { env, SELF } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
-import { TEST_OTP } from "../src/auth";
+import { createAuth, TEST_OTP } from "../src/auth";
 import { PASSWORD, signIn } from "./helpers";
 
 const BASE = "http://localhost:8787";
 const ORIGIN = "http://localhost:8081";
+const KNOWN_ROUTES = [
+  "/account-info",
+  "/callback/:id",
+  "/change-email",
+  "/change-password",
+  "/delete-user",
+  "/delete-user/callback",
+  "/email-otp/change-email",
+  "/email-otp/check-verification-otp",
+  "/email-otp/request-email-change",
+  "/email-otp/request-password-reset",
+  "/email-otp/reset-password",
+  "/email-otp/send-verification-otp",
+  "/email-otp/verify-email",
+  "/error",
+  "/expo-authorization-proxy",
+  "/forget-password/email-otp",
+  "/get-access-token",
+  "/get-session",
+  "/link-social",
+  "/list-accounts",
+  "/list-sessions",
+  "/ok",
+  "/refresh-token",
+  "/request-password-reset",
+  "/reset-password",
+  "/reset-password/:token",
+  "/revoke-other-sessions",
+  "/revoke-session",
+  "/revoke-sessions",
+  "/send-verification-email",
+  "/sign-in/email",
+  "/sign-in/email-otp",
+  "/sign-in/social",
+  "/sign-out",
+  "/sign-up/email",
+  "/unlink-account",
+  "/update-session",
+  "/update-user",
+  "/verify-email",
+  "/verify-password",
+];
 const WRONG = "definitely not the password";
 
 // Every call comes from a new address, as someone using many addresses would, so only a limit on the
@@ -22,7 +64,16 @@ function send(path: string, body: unknown, extra: Record<string, string> = {}) {
     body: JSON.stringify(body),
   });
 }
-const signInAs = (email: string, password: string) => send("/api/auth/sign-in/email", { email, password });
+const signInAs = (email: string, password: string, cookie?: string) =>
+  send("/api/auth/sign-in/email", { email, password }, cookie ? { cookie } : {});
+/** What a browser or the phone app would send back from these answers. */
+const cookiesOf = (res: Response) =>
+  res.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0])
+    .join("; ");
+const deviceCookieOf = (res: Response) =>
+  res.headers.getSetCookie().find((c) => c.startsWith("better-auth.device_")) ?? "";
 const address = () => `maya-${newId()}@example.com`;
 
 async function guessUntilStopped(email: string, tries = 12): Promise<Response[]> {
@@ -133,13 +184,23 @@ describe("guessing one account's password from many addresses", () => {
     expect(res.status).toBe(200);
   });
 
-  it("lets the owner reset the password by email while it's stopped, and sign in with the new one", async () => {
+  it("lets a device that has been in the account sign in while strangers are stopped, and after a reset", async () => {
     const to = address();
     const owner = await signIn(to);
+    expect(owner.cookie).toContain("better-auth.device_");
     await guessUntilStopped(to);
     expect((await signInAs(to, PASSWORD)).status).toBe(429);
     // Someone signed in already is not affected.
     expect((await owner.get("/api/auth/get-session")).status).toBe(200);
+    // The same device, with its cookie, counts on its own.
+    expect((await signInAs(to, PASSWORD, owner.cookie)).status).toBe(200);
+  });
+
+  it("lets the owner reset by email on a new device while the attack goes on, and then sign in there", async () => {
+    const to = address();
+    await signIn(to);
+    await guessUntilStopped(to);
+    expect((await signInAs(to, PASSWORD)).status).toBe(429);
     const ask = await send("/api/auth/email-otp/request-password-reset", { email: to });
     expect(ask.status).toBe(200);
     const fresh = "a whole new password";
@@ -149,7 +210,95 @@ describe("guessing one account's password from many addresses", () => {
       password: fresh,
     });
     expect(reset.status).toBe(200);
-    expect((await signInAs(to, fresh)).status).toBe(200);
+    const device = cookiesOf(reset);
+    expect(device).toContain("better-auth.device_");
+    // The stranger keeps going, and this device, without its cookie, would still be held off.
+    expect((await guessUntilStopped(to)).map((r) => r.status)).toContain(429);
+    expect((await signInAs(to, fresh)).status).toBe(429);
+    expect((await signInAs(to, fresh, device)).status).toBe(200);
+  });
+
+  it("gives a device cookie only after a success, and signing out doesn't take it away", async () => {
+    const to = address();
+    const owner = await signIn(to);
+    expect(deviceCookieOf(await signInAs(to, WRONG))).toBe("");
+    const ok = await signInAs(to, PASSWORD, owner.cookie);
+    const cookie = deviceCookieOf(ok);
+    expect(cookie).toMatch(/HttpOnly/i);
+    expect(cookie).toMatch(/SameSite=Lax/i);
+    expect(cookie).toMatch(/Max-Age=\d+/i);
+    expect(cookie.toLowerCase()).not.toContain(to.split("@")[0] as string);
+    const out = await send("/api/auth/sign-out", {}, { cookie: cookiesOf(ok) });
+    expect(out.headers.getSetCookie().join("\n")).not.toContain("better-auth.device_");
+  });
+
+  it("sets the cookie for the whole site on staging and production", async () => {
+    const to = address();
+    await signIn(to);
+    const res = await app.fetch(
+      new Request(`${BASE}/api/auth/sign-in/email`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: ORIGIN },
+        body: JSON.stringify({ email: to, password: PASSWORD }),
+      }),
+      { ...env, BETTER_AUTH_URL: "https://api.buildpair.app" },
+    );
+    const cookie = deviceCookieOf(res);
+    expect(cookie).toMatch(/Domain=buildpair\.app/i);
+    expect(cookie).toMatch(/Secure/i);
+  });
+
+  it("ignores a cookie from another account, a forged one, and one moved to another account's name", async () => {
+    const victim = address();
+    const owner = await signIn(victim);
+    const other = await signIn(address());
+    await guessUntilStopped(victim);
+    expect((await signInAs(victim, PASSWORD, other.cookie)).status).toBe(429);
+    const device = (c: string) => c.split("; ").find((x) => x.startsWith("better-auth.device_")) as string;
+    const [name] = device(owner.cookie).split("=") as [string];
+    const [, id, exp] = device(owner.cookie).match(/=([^.]+)\.(\d+)\./) as string[];
+    // The victim's own cookie name, with another account's value, a made-up signature, or junk.
+    const theirs = device(other.cookie).split("=")[1];
+    expect((await signInAs(victim, PASSWORD, `${name}=${theirs}`)).status).toBe(429);
+    expect((await signInAs(victim, PASSWORD, `${name}=${id}.${exp}.${"0".repeat(32)}`)).status).toBe(429);
+    expect((await signInAs(victim, PASSWORD, `${name}=${id}.1.${"0".repeat(32)}`)).status).toBe(429);
+    expect((await signInAs(victim, PASSWORD, `${name}=garbage`)).status).toBe(429);
+    // And the real one still works.
+    expect((await signInAs(victim, PASSWORD, owner.cookie)).status).toBe(200);
+  });
+
+  it("stops a device with a cookie after its own tries", async () => {
+    const to = address();
+    const owner = await signIn(to);
+    const statuses: number[] = [];
+    for (let i = 0; i < 12; i++) statuses.push((await signInAs(to, WRONG, owner.cookie)).status);
+    expect(statuses).toContain(429);
+    expect((await signInAs(to, PASSWORD, owner.cookie)).status).toBe(429);
+    // Strangers' tries count somewhere else, so they are not stopped by this device's tries (and vice versa).
+    expect((await signInAs(to, WRONG)).status).toBe(401);
+  });
+
+  it("refuses verify-password, which Better Auth would otherwise serve to a signed-in person", async () => {
+    const me = await signIn(address());
+    for (const path of [
+      "/api/auth/verify-password",
+      "/api/auth/verify-password/",
+      "/api/auth//verify-password",
+    ]) {
+      const res = await me.post(path, { password: WRONG });
+      expect(res.status, path).toBe(404);
+    }
+  });
+
+  it("serves only the routes we have looked at, so a new one that checks a password is noticed", async () => {
+    const api = createAuth(env).api as unknown as Record<string, { path?: string }>;
+    const paths = Object.values(api)
+      .map((e) => e.path)
+      .filter(Boolean)
+      .sort();
+    // Password checks among them: /sign-in/email, /change-password and /delete-user (limited in app.ts),
+    // and /verify-password (switched off in auth.ts). Anything new here needs the same look.
+    expect(paths).toEqual(KNOWN_ROUTES);
   });
 
   it("doesn't touch the shared test account, which our checks sign in to several times in a row", async () => {
