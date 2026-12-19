@@ -14,7 +14,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { PopIn } from "../../components/chat-fx";
+import { PopIn, TypingDots } from "../../components/chat-fx";
 import { ItemSheet } from "../../components/item-sheet";
 import { Avatar, Card, Faces, Icon, ItemRow, SectionHeader, Sheet, SpaceTile } from "../../components/kit";
 import { ProfileSummary } from "../../components/profile-summary";
@@ -50,7 +50,7 @@ export default function SpaceScreen() {
   const today = localToday();
   const { data: session } = authClient.useSession();
   const userId = session?.user.id ?? "";
-  const { sync, view, pendingIds, connected, online, error } = useSpace(id, userId);
+  const { sync, view, pendingIds, connected, online, typing, error } = useSpace(id, userId);
   const { spaces, gone } = useSpaces();
   const summary = spaces?.find((s) => s.id === id);
   const name = view.name || summary?.name || "";
@@ -154,6 +154,7 @@ export default function SpaceScreen() {
       spaceName={name}
       header={wide ? undefined : itemsPanel}
       blocked={blocked}
+      typing={typing}
       onReport={(m) => setPerson({ userId: m.authorId, messageId: m.id })}
       onReact={(messageId, emoji) => run({ type: "reaction.toggle", payload: { messageId, emoji } })}
       onSend={(body) => run({ type: "message.send", payload: { messageId: newId(), body } })}
@@ -837,6 +838,8 @@ function Chat(props: {
   header?: React.ReactElement;
   /** People this person blocked: their messages and reactions don't show. */
   blocked: ReadonlySet<string>;
+  /** Other people typing now. */
+  typing: readonly string[];
   onReport: (message: Message) => void;
   onReact: (messageId: string, emoji: string) => void;
   /** Returns false when the message didn't go through, so the draft stays. */
@@ -848,6 +851,10 @@ function Chat(props: {
   const nudge = useMemo(() => nudgeFor(props.view, props.userId), [props.view, props.userId]);
   const [nudgeHidden, setNudgeHidden] = useState(false);
   const lastTyping = useRef(0);
+  // Never yourself, never someone you blocked, and only people still in the space.
+  const typers = props.typing
+    .filter((u) => u !== props.userId && !props.blocked.has(u) && props.view.members[u])
+    .map((u) => props.nameOf(u));
   const rows = useMemo(() => {
     const out: Row[] = [];
     let lastDay = "";
@@ -870,7 +877,11 @@ function Chat(props: {
   const send = () => {
     const body = draft.trim();
     if (!body) return;
-    if (props.onSend(body)) setDraft("");
+    if (props.onSend(body)) {
+      setDraft("");
+      // The next message's first keystroke tells people again.
+      lastTyping.current = 0;
+    }
   };
   return (
     <View style={{ flex: 1, minWidth: 0 }}>
@@ -937,6 +948,7 @@ function Chat(props: {
           )
         }
       />
+      {typers.length ? <TypingDots names={typers} /> : null}
       {nudge && !nudgeHidden && !draft ? (
         <View style={{ gap: space.sm, paddingHorizontal: space.md, paddingTop: space.md }}>
           <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -995,7 +1007,7 @@ function Chat(props: {
           value={draft}
           onChangeText={(t) => {
             setDraft(t);
-            if (Date.now() - lastTyping.current > 3000) {
+            if (t.trim() && Date.now() - lastTyping.current > 3000) {
               lastTyping.current = Date.now();
               props.onTyping();
             }
