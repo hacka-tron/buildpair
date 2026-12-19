@@ -50,7 +50,9 @@ Create an Expo account and project (`npx eas-cli@latest init` in `apps/app`), th
 
 Put the secrets on each environment (`preview`, `staging`, `production`). Every deploy copies them onto that environment's Worker, so nothing is set in Cloudflare by hand. `RESEND_API_KEY` is required for staging and production (one repository secret covers all environments) and optional for previews, which print sign-in codes to the logs without it.
 
-Also turn on: branch protection for `main` (require the CI checks), secret scanning and push protection, and Dependabot alerts.
+Also turn on secret scanning and push protection, and Dependabot alerts.
+
+Protect `main` (Settings → Branches), for administrators too. Require the checks `Lint, typecheck, test`, `End-to-end (sign-up, two people, live chat)`, `Secret scan`, `analyze` and `preview`, with no required reviewers. A renamed check has to be renamed there too, or every pull request waits for the old name. On since 2026-12-18.
 
 ## 5. Google sign-in (when you add it)
 
