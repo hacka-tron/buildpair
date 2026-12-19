@@ -1,12 +1,10 @@
-# Buildpair: working notes for agents
+# Buildpair project instructions
 
-Start with [BACKLOG.md](BACKLOG.md) (where work stands, what's next) and update it when something finishes. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing structure, and [docs/PRODUCT.md](docs/PRODUCT.md) for what the product is. Design mockups: `docs/design/`.
+Buildpair (formerly GoalBuddy) is a social, accountable to-do and goals app for builders: one Expo app for iPhone, Android and the web, on Cloudflare Workers. It is live on staging. Production has never been released. The old `goalbuddy` repo is history only. The code was rebuilt here from scratch.
 
-## Who decides
+## Architecture map
 
-Autonomy: autonomous. Since 2026-10-16 the agent drives the project to completion and the owner reviews later. Pick the next work from BACKLOG, make product, design and technical decisions yourself, and keep going without asking. Log each real decision in BACKLOG "Decisions" marked "Claude's call" with the date, so the owner can review and roll it back. Still stop and ask for: releasing to production (the approval click), anything that costs money or needs a new account or terms, new permissions, deleting data, and things only the owner can do (phones, DNS, store accounts). Leave those as "Owner:" steps in BACKLOG and keep working on everything else.
-
-## Map
+Read this before exploring, and update it in the same commit when a top-level part is added, moved or renamed.
 
 | Path | Owns |
 |---|---|
@@ -22,12 +20,25 @@ Autonomy: autonomous. Since 2026-10-16 the agent drives the project to completio
 | `apps/app/src/app` | Expo Router screens: Today (`index`), Spaces (`spaces/index`), a space (`spaces/[id]`), Supporting, Activity, profile, sign-in, invite join. |
 | `apps/app/src/components` | `shell.tsx` (sidebar on wide screens, tab bar on phones), `kit.tsx` (avatars, tiles, item rows, sheets, chips), `item-sheet.tsx` (an item's details, goal steps, done / skip / won't do / update), `ui.tsx` (buttons, fields). |
 | `apps/app/src/lib` | API client, auth, socket transport, local storage, `spaces.ts` (your spaces list and live views of several spaces), `supporting.ts` (check-ins, the Supporting list and Activity), `blocks.ts`, `format.ts` (dates and names). |
+| `e2e` | Browser tests against running servers: landing sign-up, two people chatting. |
+| `.github/workflows` | `ci.yml` checks, `preview.yml` an environment per PR, `deploy.yml` staging on merge and production on a published release. |
 
-## Domains
+Data flow: a tap makes a command → `decide` applies it on the device → `SpaceSync` sends it → the space's room runs the same `decide`, numbers the events and stores them → every member's device applies them.
+Tests: `packages/*/test`, `apps/edge/test` (the real Workers runtime, `@cloudflare/vitest-plugin`), `apps/site/test`, `*.test.ts` beside the code in `apps/app/src`, and `e2e`.
 
-`buildpair.app` landing and sign-up, `app.buildpair.app` the web app, `api.buildpair.app` the API (staging: `staging.`, `app-staging.`, `api-staging.`). Sessions are cookies shared across `buildpair.app` subdomains. Invite links are `buildpair.app/join/<token>`.
+Domains: `buildpair.app` landing and sign-up, `app.buildpair.app` the web app, `api.buildpair.app` the API (staging: `staging.`, `app-staging.`, `api-staging.`). Sessions are cookies shared across `buildpair.app` subdomains. Invite links are `buildpair.app/join/<token>`.
 
-## Rules
+## Commands
+
+| What | Command |
+|---|---|
+| All checks, before every commit | `pnpm check` (lint, typecheck, tests) |
+| Format | `pnpm format` |
+| Run locally | `pnpm --filter @buildpair/edge dev` (API, 8787) and `pnpm --filter @buildpair/app web` (web app, 8081) |
+| Browser tests | `pnpm --filter @buildpair/e2e smoke` and `signup` (setup in `docs/DECISIONS.md`, Working notes) |
+| D1 migration after a schema change | `pnpm --filter @buildpair/edge db:generate` |
+
+## Hard rules
 
 - Every change to a space is a command handled by `decide`; never write space data any other way.
 - Durable Objects: no `setTimeout`/`setInterval` (use alarms) so rooms can hibernate; schema changes bump `SCHEMA_VERSION` in `space-room.ts` and migrate on wake.
@@ -35,10 +46,37 @@ Autonomy: autonomous. Since 2026-10-16 the agent drives the project to completio
 - Events about "only visible to me" items go to their owner only (`canSee`). Test privacy for every new event type.
 - Never log message text, item titles or emails in production code paths.
 - Errors shown to people say what happened and what to do, in plain words.
-- Expo: read `apps/app/AGENTS.md`; use `npx expo install` for Expo packages.
+- This repository and its issues are public. Never put secrets, personal addresses or details of an unfixed serious security hole in a card, PR or commit. Use a draft card on the private board for those.
 
-## Commands
+## Who decides
 
-- `pnpm check`: lint, typecheck, all tests. Run before every commit.
-- `pnpm format`: apply Biome formatting.
-- Workers tests run in the real runtime (`@cloudflare/vitest-plugin`).
+Autonomy: autonomous. Since 2026-10-16 the agent drives the project to completion and the owner reviews later. Make product, design and technical decisions yourself and keep going. Log each real decision in `docs/DECISIONS.md` marked "Claude's call" with the date, so the owner can roll it back.
+
+Ask the owner first for: releasing to production (the approval click), anything that costs money or needs a new account or terms, new permissions, deleting data, and things only the owner can do (phones, DNS, store accounts). Put those on a card in **Needs owner**, then carry on with other work.
+
+Build one feature at a time (owner, 2026-10-17): build it, check it in the browser at desktop and phone width, merge it, then start the next. The owner tries things on staging and sends short feedback. Act on that first.
+
+## Board and session memory
+
+- Board https://github.com/users/hacka-tron/projects/5 holds all work, finished work included (`kanban-board` skill, `python3 ~/.claude/template/core/skills/kanban-board/board.py next`). There is no BACKLOG file. The In progress and Needs owner columns and each card's State section are the resume point.
+- Claim a card before any code, keep its State current, and put `Closes #N` in the PR. New work found on the way becomes a new card.
+- Rank orders Ready and Backlog cards (1 is first). Give a new card a Rank: the owner's feedback first, then Priority, then what unblocks other cards. A card never ranks above its open blocker.
+- A Needs owner card starts with the exact question or action, and has no Rank.
+- `docs/DECISIONS.md` holds owner decisions, accepted limitations and working notes.
+
+## Review and merge
+
+- Work on a branch and open a pull request into `main` with the template filled in. Merge with a squash once every check is green (`gh pr checks N`), without asking. A merge deploys staging, so check the Deploy run afterwards.
+- `review-gate` is required for changes to sign-in, access to spaces, privacy, protocol or stored data, the sync layer, and anything that handles user input, files or outside services. Put the verdict in the PR body. Other changes skip it, and the PR says so.
+- Deployed to staging is not released. Production goes out only through a published GitHub release and the owner's approval.
+
+## Before you touch X, read Y
+
+| Before you touch... | Read |
+|---|---|
+| Structure, rooms, sync | `docs/ARCHITECTURE.md` |
+| What the product does, wording, brand | `docs/PRODUCT.md` |
+| Chat or to-dos | `docs/design/chat-study.md`, `docs/design/todo-study.md` |
+| A new screen or visual redesign | The mockups in `docs/design/`, then a Claude Design canvas first (owner overlay) |
+| Anything in `apps/app` | `apps/app/AGENTS.md`. Use `npx expo install` for Expo packages. |
+| Deploys, secrets, environments | `docs/SETUP.md` |
