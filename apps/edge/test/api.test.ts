@@ -1,6 +1,6 @@
 import { SELF } from "cloudflare:test";
-import { newId } from "@buildpair/domain";
-import { MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, type SpaceEvent } from "@buildpair/protocol";
+import { applyEvents, emptySpace, newId } from "@buildpair/domain";
+import { MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, SpaceEvent } from "@buildpair/protocol";
 import { describe, expect, it } from "vitest";
 import { command, join, openSocket, signIn } from "./helpers";
 
@@ -43,6 +43,30 @@ describe("API", () => {
       spaces: { id: string; name: string; color: string | null }[];
     };
     expect(spaces[0]).toMatchObject({ id: spaceId, name: "Home", color: "teal" });
+  });
+
+  it("keeps the color when renamed, then returns to automatic and can pick again", async () => {
+    const { maya, spaceId } = await makeSpace();
+    for (const [payload, expected] of [
+      [{ color: "teal" }, { name: "Life", color: "teal" }],
+      [{ name: "Home" }, { name: "Home", color: "teal" }],
+      [{ color: null }, { name: "Home", color: null }],
+      [{ color: "pink" }, { name: "Home", color: "pink" }],
+    ] as const) {
+      const res = await maya.post(`/spaces/${spaceId}/commands`, {
+        commands: [command({ type: "space.edit", payload })],
+      });
+      expect(await res.json()).toMatchObject({ results: [{ ok: true }] });
+      const { spaces } = (await (await maya.get("/spaces")).json()) as { spaces: unknown[] };
+      expect(spaces[0]).toMatchObject(expected);
+      const batch = (await (await maya.get(`/spaces/${spaceId}/events?after=0`)).json()) as Batch;
+      expect(
+        applyEvents(
+          emptySpace(),
+          batch.events.map((event) => SpaceEvent.parse(event)),
+        ),
+      ).toMatchObject(expected);
+    }
   });
 
   it("won't let a supporter change a space's details", async () => {

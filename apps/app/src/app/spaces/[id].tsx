@@ -61,6 +61,7 @@ export default function SpaceScreen() {
   const summary = spaces?.find((s) => s.id === id);
   const name = view.name || summary?.name || "";
   const purpose = view.purpose || summary?.purpose || "";
+  const color = view.seq > 0 ? view.color : (summary?.color ?? null);
   const [inviting, setInviting] = useState(false);
   const [settings, setSettings] = useState(false);
   const isOwner = view.members[userId]?.role === "owner";
@@ -271,7 +272,7 @@ export default function SpaceScreen() {
           spaceId={id}
           name={name}
           purpose={purpose}
-          color={view.color ?? summary?.color ?? null}
+          color={color}
           listed={Boolean(summary?.listed)}
           wide={wide}
           onClose={() => setSettings(false)}
@@ -344,7 +345,7 @@ export default function SpaceScreen() {
             borderColor: colors.line,
           }}
         >
-          <SpaceTile id={id} name={name || "?"} size={40} color={view.color ?? summary?.color} />
+          <SpaceTile id={id} name={name || "?"} size={40} color={color} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
               <Text
