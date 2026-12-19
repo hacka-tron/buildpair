@@ -185,3 +185,41 @@ describe("quick add: leaves unclear words alone", () => {
     expect(parseQuickAdd("dentist friday 3pm", TODAY).understood).toEqual(["friday", "3pm"]);
   });
 });
+
+describe("quick add: odd wordings (card 126)", () => {
+  // A short day name in capitals right before a time is an acronym, not a day. Lower and title case
+  // still read, so a quick "sat 3pm dentist" works.
+  it("reads 'SAT 3pm prep' as the exam, with only the time taken", () => {
+    expect(read("SAT 3pm prep")).toEqual(todo("SAT prep", TODAY, "15:00"));
+  });
+
+  it.each([
+    ["sat 3pm dentist", todo("dentist", "2026-10-17", "15:00")],
+    ["Sat 3pm dentist", todo("dentist", "2026-10-17", "15:00")],
+    ["call mom friday", todo("call mom", "2026-10-16")],
+    ["dentist 2 jan 3pm", todo("dentist", "2027-01-02", "15:00")],
+    ["pay rent on jan 2", todo("pay rent", "2027-01-02")],
+    ["SATURDAY 3pm dentist", todo("dentist", "2026-10-17", "15:00")],
+    ["dentist on SAT", todo("dentist", "2026-10-17")],
+  ])("near miss still reads: %s", (text, expected) => expect(read(text)).toEqual(expected));
+
+  // Kept on purpose: "Friday Night Lights" and "order 2 jan prints" can't be told apart from "call mom
+  // friday" or "20 nov dinner" by a small rule, and the add box shows what was read, so one tap undoes it.
+  it("keeps reading a weekday inside 'watch Friday Night Lights' (undo is one tap)", () => {
+    expect(read("watch Friday Night Lights")).toMatchObject({
+      title: "watch Night Lights",
+      dueOn: "2026-10-16",
+    });
+  });
+
+  it("keeps reading '2 jan' inside 'order 2 jan prints' (undo is one tap)", () => {
+    expect(read("order 2 jan prints")).toMatchObject({ title: "order prints", dueOn: "2027-01-02" });
+  });
+
+  // Kept on purpose: "at 7:30" could be morning or evening, so it is never read alone. Another time
+  // that was read does not change that; the stray one stays in the words rather than being guessed.
+  it("leaves 'at 7:30' in the words when another time was read", () => {
+    expect(read("dentist at 3pm at 7:30")).toEqual(todo("dentist at 7:30", TODAY, "15:00"));
+    expect(read("call at 7:30 tomorrow")).toEqual(todo("call at 7:30", "2026-10-16"));
+  });
+});

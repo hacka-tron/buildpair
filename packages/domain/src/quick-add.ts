@@ -258,6 +258,8 @@ const DATES: Rule[] = [
       "i",
     ),
     read: (m, t) => {
+      // A bare short name typed in capitals ("SAT 3pm prep") is the exam or an acronym, not a day.
+      if (m[5] && m[5] === m[5].toUpperCase()) return null;
       const cue = (m[1] ?? m[3])?.toLowerCase();
       const name = (m[2] ?? m[4] ?? m[5])!.toLowerCase();
       const target = DAYS[name] ?? SHORT_DAYS[name]!;
