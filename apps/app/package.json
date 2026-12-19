@@ -13,12 +13,12 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@better-auth/expo": "1.7.14",
+    "@better-auth/expo": "1.7.30",
     "@buildpair/domain": "workspace:*",
     "@buildpair/protocol": "workspace:*",
     "@buildpair/sync": "workspace:*",
     "@expo/vector-icons": "^15.1.1",
-    "better-auth": "1.7.14",
+    "better-auth": "1.7.30",
     "expo": "~57.0.27",
     "expo-constants": "~57.0.21",
     "expo-device": "~57.0.2",
