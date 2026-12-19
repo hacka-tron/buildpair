@@ -126,6 +126,58 @@ describe("password sign-in", () => {
     expect(short.status).toBe(400);
   });
 
+  it("refuses a password that's too short or too long without using up the code", async () => {
+    const to = address();
+    await post("/api/auth/sign-up/email", { name: "Maya", email: to, password: PASSWORD });
+    for (const [password, code] of [
+      ["short", "PASSWORD_TOO_SHORT"],
+      ["x".repeat(129), "PASSWORD_TOO_LONG"],
+    ] as const) {
+      const res = await post("/api/auth/email-otp/verify-email", { email: to, otp: TEST_OTP, password });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ code });
+      expect(res.headers.getSetCookie()).toEqual([]);
+    }
+    const edge = "x".repeat(128);
+    const ok = await post("/api/auth/email-otp/verify-email", { email: to, otp: TEST_OTP, password: edge });
+    expect(ok.status).toBe(200);
+    expect((await post("/api/auth/sign-in/email", { email: to, password: edge })).status).toBe(200);
+  });
+
+  it("doesn't confirm the email when saving the password fails, and works when tried again", async () => {
+    const to = address();
+    await post("/api/auth/sign-up/email", { name: "Not Maya", email: to, password: "someone else's" });
+    await env.DB.prepare(
+      "CREATE TRIGGER IF NOT EXISTS no_password BEFORE UPDATE OF password ON account BEGIN SELECT RAISE(ABORT, 'down'); END",
+    ).run();
+    try {
+      const failed = await post("/api/auth/email-otp/verify-email", {
+        email: to,
+        otp: TEST_OTP,
+        password: PASSWORD,
+      });
+      expect(failed.status).toBe(500);
+      expect(failed.headers.getSetCookie()).toEqual([]);
+    } finally {
+      await env.DB.prepare("DROP TRIGGER IF EXISTS no_password").run();
+    }
+    // Still waiting to be confirmed, so the old password gets nobody in.
+    const early = await post("/api/auth/sign-in/email", { email: to, password: "someone else's" });
+    expect(early.status).toBe(403);
+    expect(early.headers.getSetCookie()).toEqual([]);
+    // The same code still works.
+    const again = await post("/api/auth/email-otp/verify-email", {
+      email: to,
+      otp: TEST_OTP,
+      password: PASSWORD,
+    });
+    expect(again.status).toBe(200);
+    expect((await post("/api/auth/sign-in/email", { email: to, password: "someone else's" })).status).toBe(
+      401,
+    );
+    expect((await post("/api/auth/sign-in/email", { email: to, password: PASSWORD })).status).toBe(200);
+  });
+
   it("drops the unsent code when a confirmed account asks for one", async () => {
     const to = address();
     await signIn(to);

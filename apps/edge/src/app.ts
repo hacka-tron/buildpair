@@ -6,7 +6,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { type Context, Hono, type Next } from "hono";
 import { cors } from "hono/cors";
 import { z } from "zod";
-import { createAuth, MIN_PASSWORD, NOT_INVITED, USE_PASSWORD } from "./auth";
+import { createAuth, NOT_INVITED, USE_PASSWORD } from "./auth";
 import {
   accountErasures,
   blocks,
@@ -150,37 +150,63 @@ async function ensureTestAccount(ctx: AuthContext, login: { name: string; email:
 
 // Confirming an email takes the password too, and that password becomes the account's. Otherwise someone
 // could sign up first with another person's email and their own password, wait for the real owner to
-// confirm it, and keep a way in. Unconfirmed accounts can't sign in, so there are no other sessions to end.
+// confirm it, and keep a way in. The order is what keeps that true when something fails: check the password's
+// length and the code (without using it up), save the password, and only then let Better Auth use the code,
+// confirm the email and sign the person in. A failure before that last step leaves the account unconfirmed
+// (so nobody can sign in) and the code unused, so trying again works.
 app.post("/api/auth/email-otp/verify-email", async (c) => {
   const body = await jsonBody(c);
   const password = body?.password;
-  if (typeof body?.email !== "string" || typeof password !== "string" || !password)
+  const otp = body?.otp;
+  if (typeof body?.email !== "string" || typeof otp !== "string" || typeof password !== "string" || !password)
     return c.json(err("PASSWORD_REQUIRED", "Enter your password with the code."), 400);
-  if (password.length < MIN_PASSWORD)
+  const auth = createAuth(c.env);
+  const ctx = await auth.$context;
+  const { minPasswordLength, maxPasswordLength } = ctx.password.config;
+  if (password.length < minPasswordLength)
     return c.json(
-      err("PASSWORD_TOO_SHORT", `Use at least ${MIN_PASSWORD} characters for your password.`),
+      err("PASSWORD_TOO_SHORT", `Use at least ${minPasswordLength} characters for your password.`),
       400,
     );
-  const auth = createAuth(c.env);
-  const res = await auth.handler(c.req.raw);
-  if (!res.ok) return res;
-  const ctx = await auth.$context;
-  const found = await ctx.internalAdapter.findUserByEmail(body.email.trim().toLowerCase(), {
-    includeAccounts: true,
+  if (password.length > maxPasswordLength)
+    return c.json(
+      err("PASSWORD_TOO_LONG", `Use at most ${maxPasswordLength} characters for your password.`),
+      400,
+    );
+  const email = body.email.trim().toLowerCase();
+  const checked = await auth.api.checkVerificationOTP({
+    body: { email, type: "email-verification", otp },
+    asResponse: true,
   });
+  if (!checked.ok) return checked;
+  const found = await ctx.internalAdapter.findUserByEmail(email, { includeAccounts: true });
   if (found) {
     const hash = await ctx.password.hash(password);
-    if (found.accounts.some((a) => a.providerId === "credential"))
-      await ctx.internalAdapter.updatePassword(found.user.id, hash);
-    else
-      await ctx.internalAdapter.linkAccount({
-        userId: found.user.id,
-        providerId: "credential",
-        accountId: found.user.id,
-        password: hash,
-      });
+    try {
+      // Sessions made with the old password end here, whatever state the account was in.
+      await ctx.internalAdapter.deleteUserSessions(found.user.id);
+      if (found.accounts.some((a) => a.providerId === "credential"))
+        await ctx.internalAdapter.updatePassword(found.user.id, hash);
+      else
+        await ctx.internalAdapter.linkAccount({
+          userId: found.user.id,
+          providerId: "credential",
+          accountId: found.user.id,
+          password: hash,
+        });
+    } catch {
+      // The database error would carry the saved password hash, so say only that it happened.
+      console.error("Saving a password while confirming an email failed");
+      return c.json(
+        err(
+          "PASSWORD_NOT_SAVED",
+          "We couldn't save your password, and your code is still good. Try again in a moment.",
+        ),
+        500,
+      );
+    }
   }
-  return res;
+  return auth.handler(c.req.raw);
 });
 
 export const PROFILE_LIMITS = { name: 80, building: 140, image: 500 } as const;
