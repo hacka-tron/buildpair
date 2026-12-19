@@ -293,6 +293,45 @@ describe("guessing one account's password from many addresses", () => {
     expect((await signInAs(to, fresh, device)).status).toBe(200);
   });
 
+  it("gives a device that used up its own tries a fresh counter when the owner resets by email", async () => {
+    const to = address();
+    const owner = await signIn(to);
+    for (let i = 0; i < 11; i++) await signInAs(to, WRONG, owner.cookie);
+    expect((await signInAs(to, PASSWORD, owner.cookie)).status).toBe(429);
+    const fresh = "a whole new password";
+    await send("/api/auth/email-otp/request-password-reset", { email: to }, { cookie: owner.cookie });
+    const reset = await send(
+      "/api/auth/email-otp/reset-password",
+      { email: to, otp: TEST_OTP, password: fresh },
+      { cookie: owner.cookie },
+    );
+    expect(reset.status).toBe(200);
+    const after = (await signInAs(to, fresh, cookiesOf(reset))).status;
+    expect(after).toBe(200);
+  });
+
+  it("keeps the device id through an ordinary sign-in, so a success never hands out a fresh counter", async () => {
+    const to = address();
+    const owner = await signIn(to);
+    const id = (c: string) => /better-auth\.device_\w+=([^.]+)\./.exec(c)?.[1];
+    const again = await signInAs(to, PASSWORD, owner.cookie);
+    expect(again.status).toBe(200);
+    expect(id(deviceCookieOf(again))).toBe(id(owner.cookie));
+  });
+
+  it("doesn't tell someone changing their password or deleting their account to reset it by email", async () => {
+    const me = await signIn(address());
+    const answers = [];
+    for (let i = 0; i < 12; i++)
+      answers.push(
+        await me.post("/api/auth/change-password", { currentPassword: WRONG, newPassword: "x".repeat(12) }),
+      );
+    const stopped = answers.find((r) => r.status === 429);
+    const body = (await stopped?.json()) as { message: string };
+    expect(body.message).toMatch(/Wait \d+ minutes?, then try again\./);
+    expect(body.message).not.toMatch(/reset/i);
+  });
+
   it("gives a device cookie only after a success, and signing out doesn't take it away", async () => {
     const to = address();
     const owner = await signIn(to);

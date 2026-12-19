@@ -77,7 +77,8 @@ app.post("/api/auth/*", async (c, next) => {
   const refused = kind ? await passwordRefusal(c, kind, email) : null;
   if (refused) return refused;
   await next();
-  if (email && REMEMBERS.has(route) && c.res.ok) await rememberDevice(c, email);
+  if (email && REMEMBERS.has(route) && c.res.ok)
+    await rememberDevice(c, email, route === "/api/auth/email-otp/reset-password");
 });
 
 // The sign-in screen shows `message`, so every refusal carries it as well as `code`.
@@ -197,7 +198,8 @@ async function passwordRefusal(
     );
   if (wait <= 0) return null;
   const minutes = Math.max(1, Math.ceil(wait / 60_000));
-  const message = `Too many password tries on this account. Wait ${minutes} ${minutes === 1 ? "minute" : "minutes"}, then try again. Forgot it? Reset your password by email.`;
+  // Changing a password or deleting an account has no reset to choose, so only sign-in suggests one.
+  const message = `Too many password tries on this account. Wait ${minutes} ${minutes === 1 ? "minute" : "minutes"}, then try again.${kind === "sign-in" ? " Forgot it? Reset your password by email." : ""}`;
   c.header("retry-after", String(Math.ceil(wait / 1000)));
   return c.json({ ...err("TOO_MANY_PASSWORD_TRIES", message), message }, 429);
 }
@@ -211,9 +213,10 @@ const TRY_AGAIN = "We couldn't check your tries just now. Wait a minute, then tr
 // hash, so one device can have one per account. It starts with "better-auth." so the phone app, which keeps only
 // cookies with that start, stores it and sends it back. A missing, forged, expired or other account's cookie is ignored.
 //
-// What it does not cover: a new device has no cookie, so while someone keeps guessing at an account from the same
-// location, its owner on a new device can be held off. A reset by email usually gets them in, and sets the cookie.
-// Someone who once had the password can hold a few cookies from then, and so a few more tries a minute.
+// What it does not cover: a new device has no cookie, so while someone keeps guessing at the account, its owner on
+// a new device can be held off until the window (10 minutes from the first try) ends. A reset by email gets them in:
+// it isn't counted, and it gives the device a cookie with a new id, so the shared counter doesn't apply to it.
+// Someone who once had the password can keep cookies from then, and each one has its own 10 tries.
 const DEVICE_DAYS = 90;
 const deviceName = (emailKey: string) => `better-auth.device_${emailKey.slice(0, 12)}`;
 
@@ -227,10 +230,14 @@ async function readDevice(c: Context<App>, email: string): Promise<{ id: string 
   return diff === 0 ? { id } : null;
 }
 
-async function rememberDevice(c: Context<App>, email: string): Promise<void> {
+/**
+ * Keeps the device's id, so a success never hands out a fresh counter, except after a reset by email: the owner has
+ * just shown they hold the inbox, so that device gets a new id and its used-up counter doesn't refuse the new password.
+ */
+async function rememberDevice(c: Context<App>, email: string, afterReset: boolean): Promise<void> {
   const emailKey = await keyed(c.env, "email", email);
   const id =
-    (await readDevice(c, email))?.id ??
+    (afterReset ? null : (await readDevice(c, email))?.id) ??
     [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
   const exp = Math.floor(Date.now() / 1000) + DEVICE_DAYS * 86400;
   const sig = await keyed(c.env, "device", `${id}.${exp}.${emailKey}`);
