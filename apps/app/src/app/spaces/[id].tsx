@@ -46,12 +46,16 @@ import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from
 import { sparkFor, sparkLabel } from "../../lib/spark";
 import { nudgeFor } from "../../lib/supporting";
 import { colors, radius, space } from "../../lib/theme";
-import { notify, toggle, useHeld, useHidden } from "../../lib/ticks";
+import { deleteItem, notify, toggle, useHeld, useHidden } from "../../lib/ticks";
 import { markRead, useReadPositions } from "../../lib/unread";
 import { useSpace } from "../../lib/use-space";
 
 export default function SpaceScreen() {
-  const { id, item: itemParam } = useLocalSearchParams<{ id: string; item?: string }>();
+  const {
+    id,
+    item: itemParam,
+    edit: editParam,
+  } = useLocalSearchParams<{ id: string; item?: string; edit?: string }>();
   const wide = useWide();
   const today = localToday();
   const { data: session } = authClient.useSession();
@@ -80,6 +84,8 @@ export default function SpaceScreen() {
       patchSpace(id, { name: view.name, purpose: view.purpose, color });
   }, [id, summary, connected, view.name, view.purpose, view.color]);
   const [opened, setOpened] = useState<Item | null>(null);
+  // Set when a swipe's Reschedule sent us here: the item opens on its Edit form.
+  const [openInEdit, setOpenInEdit] = useState(false);
   // Opened from Upcoming or ⌘K with an item in mind: show it once the space has loaded.
   const pendingItem = useRef(itemParam);
   useEffect(() => {
@@ -87,6 +93,7 @@ export default function SpaceScreen() {
     if (want && view.items[want]) {
       pendingItem.current = undefined;
       setOpened(view.items[want]!);
+      setOpenInEdit(editParam === "1");
     }
   }, [view.items]);
   const blocked = useBlocked();
@@ -163,6 +170,14 @@ export default function SpaceScreen() {
       view={view}
       onToggle={complete}
       onOpen={setOpened}
+      swipeFor={(item) => ({
+        userId,
+        onReschedule: () => {
+          setOpened(item);
+          setOpenInEdit(true);
+        },
+        onDelete: () => deleteItem(item, view.items, userId, (c) => applyChange(id, userId, c)),
+      })}
       onAdd={add}
       wide={wide}
       selectionFor={(item) => selection.rowProps(item, id, userId)}
@@ -217,13 +232,17 @@ export default function SpaceScreen() {
     <>
       <ItemSheet
         key={opened?.id ?? "none"}
+        startInEdit={openInEdit}
         item={opened}
         spaceId={id}
         view={view}
         userId={userId}
         today={today}
         wide={wide}
-        onClose={() => setOpened(null)}
+        onClose={() => {
+          setOpened(null);
+          setOpenInEdit(false);
+        }}
         apply={(change) => applyChange(id, userId, change)}
       />
       {inviteSheet}
@@ -534,6 +553,8 @@ function ItemsPanel(props: {
   view: SpaceState;
   onToggle: (item: Item) => void;
   onOpen: (item: Item) => void;
+  /** What a swipe on one of your rows does besides finishing it. */
+  swipeFor: (item: Item) => { userId: string; onReschedule: () => void; onDelete: () => void };
   /** Returns false when the change didn't go through, so the text stays for another try. */
   onAdd: (title: string) => boolean;
   wide: boolean;
@@ -560,6 +581,7 @@ function ItemsPanel(props: {
           today={props.today}
           onToggle={() => props.onToggle(item)}
           onOpen={() => props.onOpen(item)}
+          swipe={{ ...props.swipeFor(item), background: props.wide ? colors.bg : colors.card }}
           meta={itemMeta(item, props.today, props.view)}
           selection={props.selectionFor(item)}
         />
@@ -578,6 +600,7 @@ function ItemsPanel(props: {
                   last={i === props.finished.length - 1}
                   onToggle={() => props.onToggle(item)}
                   onOpen={() => props.onOpen(item)}
+                  swipe={{ ...props.swipeFor(item), background: props.wide ? colors.bg : colors.card }}
                   meta={finishedMeta(item, props.today)}
                 />
               ))

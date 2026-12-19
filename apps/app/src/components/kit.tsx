@@ -15,7 +15,9 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { dueLabel, repeatLabel } from "../lib/format";
 import { useSpaceSummary } from "../lib/spaces";
+import { swipeActions } from "../lib/swipe";
 import { colors, personColor, radius, space, spaceColor } from "../lib/theme";
+import { SwipeRow } from "./swipe-row";
 
 /** react-native-web adds `hovered` to Pressable's style callback; the native types leave it out. */
 export type HoverState = { pressed: boolean; hovered?: boolean };
@@ -278,6 +280,7 @@ export function ItemRow({
   readOnly,
   selection,
   quietToday,
+  swipe,
 }: {
   item: Item;
   onToggle: () => void;
@@ -295,6 +298,17 @@ export function ItemRow({
    * instead of opening. Leave out `onSelect` for items that can't be selected.
    */
   selection?: { active: boolean; selected: boolean; onSelect?: () => void };
+  /**
+   * Lets a touch screen swipe the row: right finishes it (like the circle), left shows Reschedule and
+   * Delete. Leave out where the sheet isn't reachable, or for rows that aren't yours to change.
+   */
+  swipe?: {
+    userId: string;
+    onReschedule: () => void;
+    onDelete: () => void;
+    /** What the row sits on, if not the page (it needs an opaque background while it slides). */
+    background?: string;
+  };
 }) {
   // A habit counts as done for the day once it's checked off today.
   // Habits and repeating to-dos count as done for the day once they're ticked today.
@@ -310,7 +324,10 @@ export function ItemRow({
   const selecting = selection?.active ?? false;
   const picked = selection?.selected ?? false;
   const canPick = Boolean(selection?.onSelect);
-  return (
+  const swipeOffer = swipe
+    ? swipeActions({ item, userId: swipe.userId, today, selecting, readOnly: Boolean(readOnly) })
+    : null;
+  const row = (
     <View
       style={{
         flexDirection: "row",
@@ -406,6 +423,20 @@ export function ItemRow({
         </Text>
       ) : null}
     </View>
+  );
+  return swipe && swipeOffer ? (
+    <SwipeRow
+      actions={swipeOffer}
+      label={item.title}
+      onFinish={onToggle}
+      onReschedule={swipe.onReschedule}
+      onDelete={swipe.onDelete}
+      background={swipe.background}
+    >
+      {row}
+    </SwipeRow>
+  ) : (
+    row
   );
 }
 

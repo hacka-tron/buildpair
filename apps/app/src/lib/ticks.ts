@@ -132,6 +132,24 @@ export function deleteLater(itemIds: string[], text: string, send: () => string 
   });
 }
 
+/**
+ * Delete one of your own items the way the item sheet does: after the Undo notice, and a goal takes the
+ * steps that are yours. `items` is the space's items, to find those steps.
+ */
+export function deleteItem(
+  item: Item,
+  items: Record<string, Item> | undefined,
+  userId: string,
+  apply: (change: Change) => string | null,
+) {
+  const steps = Object.values(items ?? {}).filter((i) => i.parentId === item.id && i.ownerId === userId);
+  deleteLater(
+    [item.id, ...steps.map((s) => s.id)],
+    item.kind === "goal" ? "Goal and its steps deleted" : "Deleted",
+    () => apply({ type: "item.delete", payload: { itemId: item.id } }),
+  );
+}
+
 /** Send every waiting delete now (the page is closing, or the person is signing out). */
 export function flushDeletes() {
   for (const { timer, send } of [...pending.values()]) {

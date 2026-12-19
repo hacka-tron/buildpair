@@ -28,7 +28,7 @@ import { useShortcuts } from "../lib/shortcuts";
 import { applyChange, useSpaces, useSpaceViews } from "../lib/spaces";
 import { TEMPLATES, type Template } from "../lib/templates";
 import { colors, radius, space } from "../lib/theme";
-import { isTicked, notify, toggle, useHeld, useHidden } from "../lib/ticks";
+import { deleteItem, isTicked, notify, toggle, useHeld, useHidden } from "../lib/ticks";
 
 /**
  * What's on today: anything open that's due today or earlier, habits, top-level things without a
@@ -97,7 +97,13 @@ export default function Today() {
     setToOpen(null);
   }, [toOpen, views]);
   const [problem, setProblem] = useState("");
-  const [opened, setOpened] = useState<{ spaceId: string; item: Item } | null>(null);
+  const [opened, setOpened] = useState<{ spaceId: string; item: Item; edit?: boolean } | null>(null);
+  // What a swipe on a row does besides finishing it: Reschedule opens the sheet on its Edit form.
+  const swipeFor = (item: Item, spaceId: string, view: SpaceState | undefined) => ({
+    userId,
+    onReschedule: () => setOpened({ spaceId, item, edit: true }),
+    onDelete: () => deleteItem(item, view?.items, userId, (c) => applyChange(spaceId, userId, c)),
+  });
   // Q adds something from anywhere on Today (on the web, when you're not typing).
   useShortcuts({ q: () => setAdding(true) }, !adding);
 
@@ -155,6 +161,7 @@ export default function Today() {
         .filter(Boolean)
         .join(" · ")}
       selection={selection.rowProps(item, s.id, userId)}
+      swipe={swipeFor(item, s.id, view)}
       onOpen={() => setOpened({ spaceId: s.id, item })}
       onToggle={() => setProblem(toggle(item, today, (c) => applyChange(s.id, userId, c)) ?? "")}
       quietToday
@@ -350,6 +357,7 @@ export default function Today() {
                     last={i === upcoming.length - 1}
                     meta={[s.name, metaFor(item, today, view)].filter(Boolean).join(" · ")}
                     selection={selection.rowProps(item, s.id, userId)}
+                    swipe={swipeFor(item, s.id, view)}
                     onOpen={() => setOpened({ spaceId: s.id, item })}
                     onToggle={() =>
                       setProblem(toggle(item, today, (c) => applyChange(s.id, userId, c)) ?? "")
@@ -420,6 +428,7 @@ export default function Today() {
       />
       <ItemSheet
         key={opened?.item.id ?? "none"}
+        startInEdit={opened?.edit}
         item={opened?.item ?? null}
         spaceId={opened?.spaceId ?? ""}
         view={opened ? views[opened.spaceId] : undefined}

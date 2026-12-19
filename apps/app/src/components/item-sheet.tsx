@@ -8,7 +8,7 @@ import { dueLabel } from "../lib/format";
 import { leaveStep, NOTES_MAX, type NotesState, settleNotes, startNotes, startSave } from "../lib/notes";
 import { dispatchChange, useSpaces } from "../lib/spaces";
 import { colors, radius, space } from "../lib/theme";
-import { deleteLater, toggle } from "../lib/ticks";
+import { deleteItem, toggle } from "../lib/ticks";
 import { usePendingIds } from "../lib/use-space";
 import { ItemRow, Sheet, Tag } from "./kit";
 import { type Schedule, SchedulePanel } from "./schedule";
@@ -41,11 +41,13 @@ export function ItemSheet(props: {
   today: string;
   wide: boolean;
   onClose: () => void;
+  /** Open straight on the Edit form (a swipe's Reschedule). Only for your own open items. */
+  startInEdit?: boolean;
   /** Applies a change; returns why it didn't happen, or null. */
   apply: (change: Change) => string | null;
 }) {
   const { item, view } = props;
-  const [mode, setMode] = useState<Mode>(null);
+  const [mode, setMode] = useState<Mode>(props.startInEdit ? "edit" : null);
   const [text, setText] = useState("");
   const [step, setStep] = useState("");
   const [notes, setNotes] = useState(item?.notes ?? "");
@@ -158,10 +160,7 @@ export function ItemSheet(props: {
 
   // Deleted after the Undo notice, so a slip costs nothing. A goal takes its steps.
   const remove = () => {
-    const ids = [live.id, ...steps.filter((st) => st.ownerId === props.userId).map((st) => st.id)];
-    deleteLater(ids, live.kind === "goal" ? "Goal and its steps deleted" : "Deleted", () =>
-      props.apply({ type: "item.delete", payload: { itemId: live.id } }),
-    );
+    deleteItem(live, view?.items, props.userId, props.apply);
     props.onClose();
   };
 
