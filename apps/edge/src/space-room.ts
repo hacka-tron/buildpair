@@ -348,10 +348,18 @@ export class SpaceRoom extends DurableObject<Env> {
         userId,
       )
       .toArray();
+    // Other people's nudges that name them hold their ID, so those go too.
+    const nudgedThem = sql
+      .exec<{ seq: number }>(
+        "SELECT seq FROM events WHERE type = 'message.posted' AND payload LIKE ? AND payload LIKE ?",
+        '%"kind":"nudge"%',
+        `%"targetId":"${userId}"%`,
+      )
+      .toArray();
     // Their other devices may still be connected. They hear nothing more from this space.
     for (const ws of this.ctx.getWebSockets(userId))
       closeQuietly(ws, 4003, "You're no longer in this space.");
-    if (!this.load().members[userId] && theirs.length === 0) return;
+    if (!this.load().members[userId] && theirs.length === 0 && nudgedThem.length === 0) return;
     const [left] = this.commit([
       {
         type: "member.erased",
@@ -363,6 +371,7 @@ export class SpaceRoom extends DurableObject<Env> {
     ]);
     this.ctx.storage.transactionSync(() => {
       sql.exec("DELETE FROM events WHERE actor_id = ? AND type != 'member.erased'", userId);
+      for (const { seq } of nudgedThem) sql.exec("DELETE FROM events WHERE seq = ?", seq);
       // Copies of their items waiting to move elsewhere go too.
       sql.exec("DELETE FROM outbox WHERE actor_id = ?", userId);
       // Sharing an item copies its chat lines and reactions into someone else's event. Take theirs out too.
