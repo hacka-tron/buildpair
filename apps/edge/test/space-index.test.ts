@@ -88,7 +88,13 @@ describe("keeping the spaces list in step", () => {
           expect(move.retry_at).toBeGreaterThanOrEqual(before);
           expect(move.retry_at).toBeLessThanOrEqual(Date.now());
         }
-        expect(await state.storage.getAlarm()).toBe(move.retry_at);
+        const alarm = await state.storage.getAlarm();
+        if (hasAlarm || version === 6) expect(alarm).toBe(retryAt);
+        else {
+          // An alarm that is already due is set to the moment it was asked for, maybe a little later.
+          expect(alarm).toBeGreaterThanOrEqual(move.retry_at);
+          expect(alarm).toBeLessThanOrEqual(Date.now());
+        }
       });
     },
   );
