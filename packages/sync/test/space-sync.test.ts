@@ -217,4 +217,45 @@ describe("SpaceSync", () => {
       SpaceSync.retryMs = before;
     }
   });
+
+  it("shows who's typing, and stops once their message arrives or they go quiet", async () => {
+    const room = new FakeRoom(["maya", "jordan"]);
+    const maya = device(room, "maya");
+    const jordan = device(room, "jordan");
+    await maya.sync.start();
+    await jordan.sync.start();
+    await settle();
+    const before = SpaceSync.typingMs;
+    SpaceSync.typingMs = 200;
+    try {
+      // Never yourself.
+      maya.transport.socket?.deliver({ t: "typing", userId: "jordan" });
+      maya.transport.socket?.deliver({ t: "typing", userId: "maya" });
+      await settle();
+      expect(maya.sync.getSnapshot().typing).toEqual(["jordan"]);
+      // Their message arriving clears it.
+      jordan.sync.dispatch({ type: "message.send", payload: { messageId: newId(), body: "hey" } });
+      await settle();
+      expect(maya.sync.getSnapshot().typing).toEqual([]);
+      // Going quiet clears it, and another notice keeps it up.
+      maya.transport.socket?.deliver({ t: "typing", userId: "jordan" });
+      await new Promise((r) => setTimeout(r, 120));
+      maya.transport.socket?.deliver({ t: "typing", userId: "jordan" });
+      await new Promise((r) => setTimeout(r, 120));
+      expect(maya.sync.getSnapshot().typing).toEqual(["jordan"]);
+      await new Promise((r) => setTimeout(r, 150));
+      expect(maya.sync.getSnapshot().typing).toEqual([]);
+      // Stopping the sync drops the timer too.
+      maya.transport.socket?.deliver({ t: "typing", userId: "jordan" });
+      await settle();
+      let changes = 0;
+      maya.sync.subscribe(() => changes++);
+      maya.sync.stop();
+      changes = 0;
+      await new Promise((r) => setTimeout(r, 250));
+      expect(changes).toBe(0);
+    } finally {
+      SpaceSync.typingMs = before;
+    }
+  });
 });
