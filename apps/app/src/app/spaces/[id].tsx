@@ -1242,6 +1242,7 @@ function MessageRow(props: {
   }
 
   // A finished item: a bright, compact card with a one-tap high five (a 🙌 reaction; tapping again takes it back).
+  // Your own finished items have no button: a high five takes someone else.
   if (m.kind === "completion") {
     const fived = Boolean(props.reactions["🙌"]?.includes(props.userId));
     return (
@@ -1293,24 +1294,26 @@ function MessageRow(props: {
                 <Text style={{ fontWeight: "700" }}>{props.itemTitle ?? m.body}</Text>
                 <Text style={{ fontSize: 12, color: colors.sub }}> {time}</Text>
               </Text>
-              <Pressable
-                onPress={() => props.onReact("🙌")}
-                accessibilityRole="button"
-                accessibilityState={{ selected: fived }}
-                accessibilityLabel={fived ? "Take back your high five" : "High five"}
-                style={{
-                  borderRadius: 999,
-                  borderWidth: 1.5,
-                  borderColor: colors.blue,
-                  backgroundColor: fived ? colors.blue : colors.card,
-                  paddingHorizontal: 10,
-                  paddingVertical: 3,
-                }}
-              >
-                <Text style={{ fontSize: 13, fontWeight: "600", color: fived ? colors.bg : colors.ink }}>
-                  {fived ? "🙌 High fived" : "🙌 High five"}
-                </Text>
-              </Pressable>
+              {mine ? null : (
+                <Pressable
+                  onPress={() => props.onReact("🙌")}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: fived }}
+                  accessibilityLabel={fived ? "Take back your high five" : "High five"}
+                  style={{
+                    borderRadius: 999,
+                    borderWidth: 1.5,
+                    borderColor: colors.blue,
+                    backgroundColor: fived ? colors.blue : colors.card,
+                    paddingHorizontal: 10,
+                    paddingVertical: 3,
+                  }}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: "600", color: fived ? colors.bg : colors.ink }}>
+                    {fived ? "🙌 High fived" : "🙌 High five"}
+                  </Text>
+                </Pressable>
+              )}
             </View>
           </PopIn>
         </View>
