@@ -50,6 +50,7 @@ Add each real decision here with its date. Mark one the agent made as "Claude's 
 - **A move to a space that can't be reached waits.** The item shows in neither space until it lands or comes back, after about a day.
 - **Removals made before 2026-12-18 are not remembered by the room** (Claude's call, 2026-12-18). Only staging has any. Someone removed earlier and whose list update failed can still be put back by an old invite link. Removals from now on stick.
 - **No repository license** (all rights reserved).
+- **Notes can be lost if their save is refused after the item was closed on screen** (Claude's call, 2026-12-18). Notes are saved when you leave the field or close the item. If the item was finished, deleted or moved on another device in that moment, the save is refused and only the error bar says so. Long notes can no longer cause it, because the field stops at the limit.
 
 ## Working notes
 

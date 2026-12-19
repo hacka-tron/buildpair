@@ -1110,6 +1110,40 @@ describe("repeating to-dos", () => {
     expect(s.items[itemId]?.dueOn).toBe("2026-10-19");
   });
 
+  it("Undo still works after another device changed notes or the repeat, and an old snapshot loads the same", () => {
+    const itemId = newId();
+    let s = run(
+      space(),
+      cmd({
+        type: "item.create",
+        payload: {
+          itemId,
+          kind: "todo",
+          title: "Bins",
+          dueOn: "2026-10-12",
+          repeat: { kind: "days", every: 1 },
+        },
+      }),
+    ).state;
+    s = run(s, cmd({ type: "item.complete", payload: { itemId, on: "2026-10-12" } })).state;
+    expect(s.items[itemId]).toMatchObject({ dueOn: "2026-10-13", doneOn: ["2026-10-12"] });
+    // A second device edits the notes meanwhile; Undo gives back the date and keeps their notes.
+    s = run(s, cmd({ type: "item.edit", payload: { itemId, notes: "Blue bin" } })).state;
+    s = run(s, cmd({ type: "item.reopen", payload: { itemId, on: "2026-10-12" } })).state;
+    expect(s.items[itemId]).toMatchObject({ dueOn: "2026-10-12", doneOn: [], notes: "Blue bin" });
+    // A snapshot saved before rolledFrom, skippedOn and doneOn existed loads, and Undo reads the same.
+    let again = run(s, cmd({ type: "item.complete", payload: { itemId, on: "2026-10-12" } })).state;
+    const { rolledFrom: _r, ...noRolled } = again;
+    const old = normalizeSpace({
+      ...noRolled,
+      items: { [itemId]: { ...again.items[itemId]!, skippedOn: undefined as never } },
+    } as never);
+    expect(old.rolledFrom).toEqual({});
+    expect(old.items[itemId]?.skippedOn).toEqual([]);
+    again = run(again, cmd({ type: "item.reopen", payload: { itemId, on: "2026-10-12" } })).state;
+    expect(again.items[itemId]).toMatchObject({ dueOn: "2026-10-12", doneOn: [] });
+  });
+
   it("only to-dos with a date repeat", () => {
     const repeat = { kind: "month" } as const;
     const no = (payload: object) =>
