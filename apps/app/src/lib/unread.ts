@@ -17,6 +17,9 @@ let synced = false;
 let unsent: ReadPositions = {};
 /** The hub takes this many positions per message. */
 const CHUNK = 200;
+/** Positions are gathered for this long and sent together, so scrolling a busy chat sends about one a second. */
+const SEND_AFTER_MS = 1000;
+let timer: ReturnType<typeof setTimeout> | null = null;
 let sender: ((msg: InboxClientMessage) => boolean) | null = null;
 const listeners = new Set<() => void>();
 const key = (userId: string) => `read:${userId}`;
@@ -35,6 +38,7 @@ async function load(userId: string) {
   read = {};
   unsent = {};
   sender = null;
+  stopTimer();
   // What was saved wins over anything marked while it loaded, unless the mark is newer.
   const restore = async (k: string, into: Record<string, number>) => {
     try {
@@ -98,11 +102,18 @@ export function markRead(spaceId: string, seq: number) {
   unsent[spaceId] = seq;
   emit();
   save();
-  flush();
+  // The first position starts the clock; later ones join the same send, so the last one always goes.
+  timer ??= setTimeout(() => flush(), SEND_AFTER_MS);
+}
+
+function stopTimer() {
+  if (timer) clearTimeout(timer);
+  timer = null;
 }
 
 /** Send what's waiting, a chunk at a time. Whatever doesn't go waits for the next open. */
 function flush(all = false) {
+  stopTimer();
   const before = Object.keys(unsent).length;
   while (sender) {
     const batch = Object.entries(unsent).slice(0, CHUNK);
@@ -155,6 +166,7 @@ const subscribe = (l: () => void) => {
 export function useReadPositions(userId: string): Record<string, number> {
   useEffect(() => {
     if (userId) void load(userId);
+    else stopTimer();
   }, [userId]);
   return useSyncExternalStore(
     subscribe,

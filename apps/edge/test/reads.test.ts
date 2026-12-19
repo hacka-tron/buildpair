@@ -3,7 +3,7 @@ import { newId } from "@buildpair/domain";
 import type { InboxClientMessage, InboxMessage } from "@buildpair/protocol";
 import { describe, expect, it } from "vitest";
 import { USER_HEADER } from "../src/space-room";
-import type { UserHub } from "../src/user-hub";
+import { MAX_MESSAGES_PER_WINDOW, type UserHub } from "../src/user-hub";
 import { type Client, PASSWORD, signIn } from "./helpers";
 
 /** One device's inbox socket. */
@@ -81,6 +81,42 @@ describe("read positions across devices", () => {
     inbox.send(JSON.stringify({ t: "read", reads: tooMany }));
     expect(await inbox.hello()).toEqual({});
     inbox.ws.close();
+  });
+
+  it("ignores a device that sends far more than the app does, without touching its other devices", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const noisy = await openInbox(maya);
+    const calm = await openInbox(maya);
+    await noisy.hello();
+    await calm.hello();
+    // The hello above counted as one message.
+    for (let i = 0; i < MAX_MESSAGES_PER_WINDOW + 20; i++) noisy.send({ t: "read", reads: { [`s${i}`]: 1 } });
+    // Message number MAX is the last one taken (the hello was number 1).
+    const lastTaken = `s${MAX_MESSAGES_PER_WINDOW - 2}`;
+    await calm.waitFor((m) => m.t === "reads" && lastTaken in m.reads);
+    const saved = await calm.hello();
+    expect(Object.keys(saved)).toHaveLength(MAX_MESSAGES_PER_WINDOW - 1);
+    expect(saved[`s${MAX_MESSAGES_PER_WINDOW + 10}`]).toBeUndefined();
+    // The other device still saves, and the noisy one is still ignored.
+    calm.send({ t: "read", reads: { "from-calm": 4 } });
+    noisy.send({ t: "read", reads: { "from-noisy": 4 } });
+    expect(await calm.hello()).toMatchObject({ "from-calm": 4 });
+    expect((await calm.hello())["from-noisy"]).toBeUndefined();
+    noisy.ws.close();
+    calm.ws.close();
+  });
+
+  it("takes a normal pace, and the last position still arrives", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const phone = await openInbox(maya);
+    const laptop = await openInbox(maya);
+    await laptop.hello();
+    await phone.hello();
+    for (let i = 1; i <= 30; i++) phone.send({ t: "read", reads: { busy: i } });
+    phone.send({ t: "read", reads: { busy: 99 } });
+    expect(await laptop.waitFor((m) => m.t === "reads" && m.reads.busy === 99)).toBeTruthy();
+    phone.ws.close();
+    laptop.ws.close();
   });
 
   it("forgets them when the account is deleted", async () => {
