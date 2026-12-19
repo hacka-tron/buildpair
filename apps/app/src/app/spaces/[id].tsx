@@ -43,6 +43,7 @@ import { runs } from "../../lib/chat";
 import { ago, dueLabel, localToday, peopleLine } from "../../lib/format";
 import { nudgeLine } from "../../lib/nudge";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
+import { sparkFor, sparkLabel } from "../../lib/spark";
 import { nudgeFor } from "../../lib/supporting";
 import { colors, radius, space } from "../../lib/theme";
 import { notify, toggle, useHeld, useHidden } from "../../lib/ticks";
@@ -64,6 +65,12 @@ export default function SpaceScreen() {
   const [settings, setSettings] = useState(false);
   const isOwner = view.members[userId]?.role === "owner";
   const waiting = isOwner ? (summary?.requests ?? 0) : 0;
+  // Worked out from the shared state alone, so every member sees the same number. `today` is a
+  // dependency only so it is worked out again when the day rolls over.
+  const spark = useMemo(() => {
+    void today;
+    return sparkFor(view, Date.now(), Intl.DateTimeFormat().resolvedOptions().timeZone);
+  }, [view, today]);
   // The room is the source of truth; bring the list (sidebar, Spaces tab) in line when it differs.
   useEffect(() => {
     // Only once connected: a copy saved on the device can be older than the list.
@@ -306,6 +313,23 @@ export default function SpaceScreen() {
     );
   }
 
+  const sparkCount = spark ? (
+    <Text
+      accessibilityRole="image"
+      accessibilityLabel={sparkLabel(spark)}
+      numberOfLines={1}
+      style={{
+        flexShrink: 0,
+        fontSize: 15,
+        fontWeight: "700",
+        color: colors.ink,
+        opacity: spark.dimmed ? 0.4 : 1,
+      }}
+    >
+      🔥 {spark.days}
+    </Text>
+  ) : null;
+
   if (wide) {
     return (
       <Shell active={{ spaceId: id }}>
@@ -322,9 +346,15 @@ export default function SpaceScreen() {
         >
           <SpaceTile id={id} name={name || "?"} size={40} color={view.color ?? summary?.color} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ fontSize: 19, fontWeight: "700", color: colors.ink }}>
-              {name || "Loading…"}
-            </Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+              <Text
+                numberOfLines={1}
+                style={{ flexShrink: 1, fontSize: 19, fontWeight: "700", color: colors.ink }}
+              >
+                {name || "Loading…"}
+              </Text>
+              {sparkCount}
+            </View>
             <Text numberOfLines={1} style={{ fontSize: 13, color: colors.sub }}>
               {purpose}
               {members.length ? ` · ${members.length} ${members.length === 1 ? "person" : "people"}` : ""}
@@ -393,12 +423,21 @@ export default function SpaceScreen() {
             <Text style={{ fontSize: 14, color: colors.sub }}>Spaces</Text>
           </Pressable>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
-            <Text
-              numberOfLines={1}
-              style={{ flex: 1, fontSize: 28, fontWeight: "800", letterSpacing: -0.6, color: colors.ink }}
-            >
-              {name || "Loading…"}
-            </Text>
+            <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.sm }}>
+              <Text
+                numberOfLines={1}
+                style={{
+                  flexShrink: 1,
+                  fontSize: 28,
+                  fontWeight: "800",
+                  letterSpacing: -0.6,
+                  color: colors.ink,
+                }}
+              >
+                {name || "Loading…"}
+              </Text>
+              {sparkCount}
+            </View>
             {others.length ? (
               <Faces people={others.map((m) => ({ id: m.userId, name: m.name }))} size={26} />
             ) : null}
