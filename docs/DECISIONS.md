@@ -1,0 +1,61 @@
+# Decisions and notes
+
+Owner decisions, known limitations and working notes. Open and finished work is on the board, https://github.com/users/hacka-tron/projects/5. There is no BACKLOG file since 2026-12-18. Its open items became cards, and its older notes are in git history (last version in commit 768b91c).
+
+Add each real decision here with its date. Mark one the agent made as "Claude's call", so the owner can review it and roll it back.
+
+## Decisions
+
+- Work moved from BACKLOG.md to a GitHub Projects board, set up like job-pilot's (owner, 2026-12-18).
+- Upcoming is one agenda list (Overdue, then each of the next seven days with rows you can tick, then habits), not seven calendar columns. The owner found the columns confusing (2026-10-17).
+- No weekly review. The Today banner, the review screen and its ⌘K entry are gone, so nothing asks for weekly reflections now. Reflections already posted still show in their chats (2026-10-16).
+- Reaction emoji are drawn from Microsoft's Fluent Emoji (MIT, the 3D set Teams uses), bundled as six 96 px images in `apps/app/assets/emoji`, so they look the same on every device. Report sits behind a ⋯ More menu, and the bar shows only over the message itself (Claude's call, 2026-10-16).
+- Reactions work like Teams: a floating bar of six quick reactions (👍 ❤️ 🔥 😂 🙌 👏) on hover or press and hold, pills hanging off the message's bottom edge that bounce in, and who reacted on hover. The always-visible "+ 🙂" button is gone (Claude's call, 2026-10-16).
+- The chat gets more playful in steps, following `docs/design/chat-study.md` (WeChat pat pat and emoji rain, QQ sparks, LINE stickers, Telegram big emoji). First step: your lines on the right in blue, runs from one person grouped under one avatar, new lines pop in (Claude's call, 2026-10-16).
+- To-dos follow the habits of the best to-do apps, as written up in `docs/design/todo-study.md`. A tick can always be taken back. A ticked item keeps its place for a moment. Every tick and delete shows Undo for five seconds, and deletes are sent only after that. Reopening takes back the chat line it posted. No priorities or flags for now (Claude's call, 2026-10-16).
+- Today holds only your own things. Late ones gather in Overdue with "Move to today". Spaces with nothing for today are left out. Undated things sit in a folded Anytime group. Adding from Today with no date means today (Claude's call, 2026-10-16).
+- Repeating on set days ("every monday", "weekdays", "weekends", "every month", "every 3 days") makes a repeating to-do that moves to its next date when ticked or skipped. Counts a week ("4x a week", "daily", "every week") still make habits. Before this, set days made habits with no day (Claude's call, 2026-10-16).
+- Quick add stays open after each add, and items have notes saved when you leave the field (Claude's call, 2026-10-16).
+- Integrations (Jira, Linear, GitHub, health apps) wait. Focus on core features and polish (2026-10-16).
+- Privacy and terms drafts are fine as written, minimum age 16 (2026-10-16).
+- Mail on the domain: `hello@` (public contact) and `reports@` (moderation) forward to the owner's personal inbox through Cloudflare Email Routing, so no personal address sits in the public repo (2026-10-16, suggested by Claude, owner to set up).
+- The agent drives the project and decides; the owner reviews "Claude's call" entries later (2026-10-16). See "Who decides" in CLAUDE.md.
+- Domain `buildpair.app`: landing at `buildpair.app`, web app at `app.buildpair.app`, API at `api.buildpair.app` (staging: `staging.`, `app-staging.`, `api-staging.`).
+- Public repository, no license for now.
+- Sign-in: email and password, with an emailed code only to confirm a new account or reset a password (2026-10-15, to save Resend email). Then Google; add Sign in with Apple alongside Google on iOS.
+- Analytics: privacy-first, no consent banner (PostHog EU cookieless, internal IDs only, session replay opt-in, a usage-data switch, no tracking pixels).
+- Architecture: one Expo app; Cloudflare Workers with a Durable Object per space and per person, D1, R2. Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- Production database name stays `buildpair-production` (confirmed 2026-10-15).
+- Staging stays open for now; the email allowlist is built but off (2026-10-15).
+- Making an item private hides its past chat lines from the others too, and sharing it again brings them back (2026-10-16, Claude's call, reversible).
+- People who leave or are removed keep their messages and items in the space. Their private items stay hidden. Blocks are one-way and silent (2026-10-16, Claude's call, reversible).
+- A declined person may ask again; stopping old links is the owner's way to end it (2026-10-16, Claude's call, reversible).
+- The Spaces tab lists only your own spaces; spaces others share are on Supporting. A space counts as quiet after 7 days with nothing from its owner (2026-10-16, Claude's call, reversible).
+- Reflections are prompted Friday to Monday and post to the chat as a card; "Not now" isn't remembered across reloads (2026-10-16, Claude's call, reversible).
+- Rate limits: 20 auth tries a minute per address, 120 changes a minute per person (2026-10-16, Claude's call, reversible in wrangler.jsonc).
+- Profiles are visible only to people who share a space with you and haven't blocked you (or been blocked). Blocking clears compliments between you. Only shared goals count toward "goals finished". Two badges for now, Finisher (5 goals) and Reliable supporter (4 weeks). Compliments are one of each kind per pair and can be taken back (2026-10-16, Claude's call, reversible).
+- Discover is opt-in per space, shows only shared open goals and habits (up to five), and turns offers into ordinary join requests with a note. Join requests from any source expire after a week (2026-10-16, Claude's call, reversible).
+- Any member can make an invite link, but only the owner lets people in (2026-10-16, Claude's call, reversible).
+- Moving an item leaves its chat lines in the old chat if it was shared, and takes nothing with it into the new chat (2026-10-16, Claude's call, reversible).
+- Steps follow their goal's visibility and go one level deep, under your own goal (2026-10-16, Claude's call, reversible).
+- Inside a space, the chat comes first; updates come from the items themselves (no Update button in the chat).
+
+## Known limitations (accepted, no card)
+
+- **Staging is open to anyone** by the owner's choice (2026-10-15). `ALLOWED_EMAILS` on the staging and preview environments turns the allowlist on after a redeploy.
+- **The test account `bagel` is shared and public.** Anyone who reads the repo can sign in as it on staging. Its password goes back to `bagel` at the next sign-in, by design. Remove `TEST_LOGIN` from `wrangler.jsonc` to turn it off. Production refuses it.
+- **Accounts made with email codes before 2026-10-15 have no password.** They set one with "Forgot your password?".
+- **Steps under old goals keep their old visibility.** Before 2026-10-16 a direct command could put a goal under a goal, or a step under someone else's goal. The app never did. Such items don't follow their top goal when it's made private.
+- **A move to a space that can't be reached waits.** The item shows in neither space until it lands or comes back, after about a day.
+- **No repository license** (all rights reserved).
+
+## Working notes
+
+- Local servers: `pnpm --filter @buildpair/edge dev` and `pnpm --filter @buildpair/app web`. Switching git branches while the web dev server runs reloads old code, so reload the page after switching.
+- Local end-to-end test, the way CI runs it:
+  1. Start the API with `wrangler dev --port 8787 --var EMAIL_PROVIDER:test --var ENVIRONMENT:test`.
+  2. Build the web app with `EXPO_PUBLIC_API_URL=http://localhost:8787 pnpm build:web`, then serve it with `wrangler dev --port 8081` in `apps/app`.
+  3. Run a temporary copy of `e2e/two-people-chat.mjs` with `chromium.launch({ channel: "chrome" })`, then delete the copy.
+  4. Run this before merging anything that changes hover, sheets or reactions, because CI's headless browser is stricter.
+- `pnpm check` can reuse cached results. When a type change looks suspicious, run `pnpm turbo run typecheck --force`.
+- Merge only when every CI check passes. #18 and #48 were merged with a failing check by mistake.

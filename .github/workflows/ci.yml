@@ -44,7 +44,8 @@ jobs:
 
   e2e:
     name: End-to-end (sign-up, two people, live chat)
-    runs-on: ubuntu-latest
+    # Pinned: the Playwright version in e2e/package.json has no browsers for Ubuntu 26.04, now ubuntu-latest.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7

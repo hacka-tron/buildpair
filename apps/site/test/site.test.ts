@@ -36,5 +36,16 @@ describe("landing site", () => {
     const res = await SELF.fetch("http://localhost/terms");
     expect(res.status).toBe(200);
     expect(await res.text()).toContain("Terms, in plain words");
+    expect(res.headers.get("x-frame-options")).toBe("DENY");
+  });
+
+  it("keeps every copy but the real site out of search results", async () => {
+    for (const page of ["/", "/privacy", "/terms"]) {
+      const staging = await SELF.fetch(`https://staging.buildpair.app${page}`);
+      expect(staging.headers.get("x-robots-tag")).toBe("noindex");
+      const real = await SELF.fetch(`https://buildpair.app${page}`);
+      expect(real.status).toBe(200);
+      expect(real.headers.get("x-robots-tag")).toBeNull();
+    }
   });
 });

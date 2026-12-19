@@ -17,8 +17,11 @@ permissions:
 
 jobs:
   preview:
-    # Forks don't get secrets, so previews run only for branches in this repository.
-    if: vars.DEPLOY_ENABLED == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+    # Forks and Dependabot don't get secrets, so previews run only for our own branches in this repository.
+    if: >-
+      vars.DEPLOY_ENABLED == 'true'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     environment: preview
     env:
@@ -73,7 +76,7 @@ jobs:
         run: curl --fail --silent "${{ steps.api.outputs.url }}/health"
 
       - name: Comment the preview links
-        uses: marocchino/sticky-pull-request-comment@v2
+        uses: marocchino/sticky-pull-request-comment@v4
         with:
           header: preview
           message: |
