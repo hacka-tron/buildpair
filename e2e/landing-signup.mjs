@@ -55,7 +55,7 @@ try {
   await page.getByRole("button", { name: "Create account" }).click();
   await page.getByLabel("Code").fill("000000");
   await page.getByRole("alert").filter({ hasText: /./ }).waitFor();
-  console.log(`Wrong code shows: "${await page.getByRole("alert").innerText()}"`);
+  console.log(`Wrong code shows: "${await page.getByRole("alert").textContent()}"`);
   console.log("E2E passed: landing-page sign-up on desktop and mobile.");
 } finally {
   await browser.close();

@@ -164,7 +164,7 @@ export interface Nudge {
  * owner's last word and what they're working on. Null when there's nothing to nudge about.
  */
 export function nudgeFor(view: SpaceState | undefined, userId: string, now = Date.now()): Nudge | null {
-  if (!view || view.members[userId]?.role !== "supporter") return null;
+  if (view?.members[userId]?.role !== "supporter") return null;
   const [quiet] = checkIns(
     [{ id: "x", name: view.name, purpose: view.purpose, role: "supporter" }],
     { x: view },

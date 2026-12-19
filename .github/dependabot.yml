@@ -11,6 +11,10 @@ updates:
         patterns: ["wrangler", "@cloudflare/*"]
       everything-else:
         patterns: ["*"]
+    ignore:
+      # Vitest 5 crashes the Workers test plugin (#180).
+      - dependency-name: vitest
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
