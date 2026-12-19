@@ -67,6 +67,7 @@
         "BETTER_AUTH_URL": "https://api-staging.buildpair.app",
         "EMAIL_PROVIDER": "resend",
         "EMAIL_FROM": "Buildpair <hello@buildpair.app>",
+        "MODERATION_EMAIL": "reports@buildpair.app",
         "TEST_LOGIN": "bagel:bagel"
       }
     },
@@ -98,7 +99,8 @@
         "APP_ORIGINS": "https://app.buildpair.app,https://buildpair.app",
         "BETTER_AUTH_URL": "https://api.buildpair.app",
         "EMAIL_PROVIDER": "resend",
-        "EMAIL_FROM": "Buildpair <hello@buildpair.app>"
+        "EMAIL_FROM": "Buildpair <hello@buildpair.app>",
+        "MODERATION_EMAIL": "reports@buildpair.app"
       }
     }
   }
