@@ -28,7 +28,8 @@ export function dayIn(ms: number, timeZone: string): string {
     }
     formats.set(timeZone, f);
   }
-  const part = (type: string) => f.formatToParts(ms).find((p) => p.type === type)?.value ?? "";
+  const parts = f.formatToParts(ms);
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
   return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
@@ -67,13 +68,14 @@ export function sparkFor(view: SpaceState, now: number, timeZone: string): Spark
   const progress = new Set<string>();
   const answered = new Set<string>();
   for (const m of view.messages) {
-    const day = dayIn(Date.parse(m.createdAt), timeZone);
+    // Only for lines that count: finding the day is slow, and a chat can be long.
+    const day = () => dayIn(Date.parse(m.createdAt), timeZone);
     if (m.authorId === owner.userId) {
       if ((m.kind === "completion" || m.kind === "update") && shared(m.itemId)?.ownerId === owner.userId)
-        progress.add(day);
+        progress.add(day());
     } else if (supporters.has(m.authorId)) {
       const nudge = m.kind === "nudge" && m.targetId === owner.userId;
-      if ((m.kind === "text" && (!m.itemId || shared(m.itemId))) || nudge) answered.add(day);
+      if ((m.kind === "text" && (!m.itemId || shared(m.itemId))) || nudge) answered.add(day());
     }
   }
 

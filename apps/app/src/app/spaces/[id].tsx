@@ -313,6 +313,23 @@ export default function SpaceScreen() {
     );
   }
 
+  const sparkCount = spark ? (
+    <Text
+      accessibilityRole="image"
+      accessibilityLabel={sparkLabel(spark)}
+      numberOfLines={1}
+      style={{
+        flexShrink: 0,
+        fontSize: 15,
+        fontWeight: "700",
+        color: colors.ink,
+        opacity: spark.dimmed ? 0.4 : 1,
+      }}
+    >
+      🔥 {spark.days}
+    </Text>
+  ) : null;
+
   if (wide) {
     return (
       <Shell active={{ spaceId: id }}>
@@ -329,23 +346,15 @@ export default function SpaceScreen() {
         >
           <SpaceTile id={id} name={name || "?"} size={40} color={view.color ?? summary?.color} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ fontSize: 19, fontWeight: "700", color: colors.ink }}>
-              {name || "Loading…"}
-            </Text>
-            {spark ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
               <Text
-                accessible
-                accessibilityLabel={sparkLabel(spark)}
-                style={{
-                  fontSize: 15,
-                  fontWeight: "700",
-                  color: colors.ink,
-                  opacity: spark.dimmed ? 0.4 : 1,
-                }}
+                numberOfLines={1}
+                style={{ flexShrink: 1, fontSize: 19, fontWeight: "700", color: colors.ink }}
               >
-                🔥 {spark.days}
+                {name || "Loading…"}
               </Text>
-            ) : null}
+              {sparkCount}
+            </View>
             <Text numberOfLines={1} style={{ fontSize: 13, color: colors.sub }}>
               {purpose}
               {members.length ? ` · ${members.length} ${members.length === 1 ? "person" : "people"}` : ""}
@@ -414,12 +423,21 @@ export default function SpaceScreen() {
             <Text style={{ fontSize: 14, color: colors.sub }}>Spaces</Text>
           </Pressable>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
-            <Text
-              numberOfLines={1}
-              style={{ flex: 1, fontSize: 28, fontWeight: "800", letterSpacing: -0.6, color: colors.ink }}
-            >
-              {name || "Loading…"}
-            </Text>
+            <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.sm }}>
+              <Text
+                numberOfLines={1}
+                style={{
+                  flexShrink: 1,
+                  fontSize: 28,
+                  fontWeight: "800",
+                  letterSpacing: -0.6,
+                  color: colors.ink,
+                }}
+              >
+                {name || "Loading…"}
+              </Text>
+              {sparkCount}
+            </View>
             {others.length ? (
               <Faces people={others.map((m) => ({ id: m.userId, name: m.name }))} size={26} />
             ) : null}
