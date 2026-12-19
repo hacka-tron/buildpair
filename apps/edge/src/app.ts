@@ -258,16 +258,26 @@ async function rememberDevice(c: Context<App>, email: string, afterReset: boolea
  */
 export function addressKey(ip: string): string {
   if (!ip.includes(":")) return ip;
-  const [head = "", tail = ""] = ip.toLowerCase().split("::");
+  // The URL parser validates IPv6 and converts a dotted IPv4 tail to hex. Only accept bare addresses.
+  if (/[^0-9a-f:.]/i.test(ip)) return ip;
+  let normalized: string;
+  try {
+    normalized = new URL(`http://[${ip}]/`).hostname.slice(1, -1);
+  } catch {
+    return ip;
+  }
+  const [head = "", tail = ""] = normalized.split("::");
   const left = head ? head.split(":") : [];
   const right = tail ? tail.split(":") : [];
-  const full = ip.includes("::")
+  const full = normalized.includes("::")
     ? [...left, ...Array(8 - left.length - right.length).fill("0"), ...right]
     : left;
-  return `${full
-    .slice(0, 4)
-    .map((g) => g.replace(/^0+(?=.)/, ""))
-    .join(":")}::/64`;
+  if (full.slice(0, 5).every((g) => g === "0") && full[5] === "ffff") {
+    const high = Number.parseInt(full[6]!, 16);
+    const low = Number.parseInt(full[7]!, 16);
+    return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
+  }
+  return `${full.slice(0, 4).join(":")}::/64`;
 }
 
 const jsonBody = (c: { req: { raw: Request } }): Promise<Record<string, unknown> | null> =>

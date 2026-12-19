@@ -41,11 +41,16 @@ export const moveRetryDelay = (tries: number) => Math.min(30_000 * 2 ** (tries -
 const SNAPSHOT_VERSION = PROTOCOL_VERSION * 100 + 3;
 const SNAPSHOT_MAX_BYTES = 1_500_000;
 const MAX_EVENTS_PER_BATCH = 500;
+/** The app sends a typing notice about every three seconds. */
+export const MAX_TYPING_PER_WINDOW = 10;
+export const TYPING_WINDOW_MS = 10_000;
 /** The Worker sets this after verifying a ticket; Durable Objects are not reachable from the internet directly. */
 export const USER_HEADER = "x-buildpair-user";
 
 interface SocketInfo {
   userId: string;
+  // Kept on the socket so hibernation does not reset its allowance.
+  typing?: { start: number; count: number };
 }
 
 /** Echo a close, mapping reserved codes (1005 "no status", 1006 "abnormal") that can't be sent back. */
@@ -695,7 +700,8 @@ export class SpaceRoom extends DurableObject<Env> {
   }
 
   override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
-    const { userId } = ws.deserializeAttachment() as SocketInfo;
+    const info = ws.deserializeAttachment() as SocketInfo;
+    const { userId } = info;
     let msg: ClientMessage;
     try {
       msg = ClientMessage.parse(JSON.parse(typeof data === "string" ? data : new TextDecoder().decode(data)));
@@ -737,11 +743,21 @@ export class SpaceRoom extends DurableObject<Env> {
         );
         return;
       }
-      case "typing":
+      case "typing": {
+        const now = Date.now();
+        const saved = info.typing;
+        const win =
+          saved && now >= saved.start && now - saved.start < TYPING_WINDOW_MS
+            ? saved
+            : { start: now, count: 0 };
+        if (win.count >= MAX_TYPING_PER_WINDOW) return;
+        win.count++;
+        ws.serializeAttachment({ ...info, typing: win } satisfies SocketInfo);
         for (const other of this.ctx.getWebSockets()) {
           if (other !== ws) this.send(other, { t: "typing", userId });
         }
         return;
+      }
     }
   }
 
