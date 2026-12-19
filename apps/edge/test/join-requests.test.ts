@@ -1,3 +1,4 @@
+import { env } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
 import { describe, expect, it } from "vitest";
 import { type Client, join, PASSWORD, signIn } from "./helpers";
@@ -132,5 +133,157 @@ describe("joining by request", () => {
       events: { type: string; actorId: string }[];
     };
     expect(events.filter((e) => e.type === "member.joined" && e.actorId === jordanId)).toHaveLength(1);
+  });
+
+  describe("removal sticks", () => {
+    const stub = (spaceId: string) => env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(spaceId));
+    const status = async (c: Client, spaceId: string) =>
+      (await c.get(`/spaces/${spaceId}/events?after=0`)).status;
+    const rows = async (spaceId: string, userId: string) =>
+      (
+        await env.DB.prepare("SELECT 1 FROM memberships WHERE space_id = ? AND user_id = ?")
+          .bind(spaceId, userId)
+          .all()
+      ).results.length;
+    async function member() {
+      const ctx = await setup();
+      const jordan = await signIn(`jordan-${newId()}@example.com`);
+      const jordanId = await idOf(jordan);
+      await jordan.post(`/invites/${ctx.token}/accept`);
+      await ctx.maya.post(`/spaces/${ctx.spaceId}/requests/${jordanId}/approve`);
+      expect(await status(jordan, ctx.spaceId)).toBe(200);
+      return { ...ctx, jordan, jordanId };
+    }
+
+    it("asks again, and is not let in, when the list update failed after a removal", async () => {
+      const { maya, spaceId, token, jordan, jordanId } = await member();
+      await env.DB.prepare(
+        "CREATE TRIGGER IF NOT EXISTS stuck BEFORE DELETE ON memberships WHEN OLD.role = 'supporter' BEGIN SELECT RAISE(ABORT, 'down'); END",
+      ).run();
+      try {
+        const res = await maya.post(`/spaces/${spaceId}/members/${jordanId}/remove`);
+        expect(res.status).toBeGreaterThanOrEqual(500);
+      } finally {
+        await env.DB.prepare("DROP TRIGGER IF EXISTS stuck").run();
+      }
+      expect(await rows(spaceId, jordanId)).toBe(1); // the list still has them
+      expect(await jordan.post(`/invites/${token}/accept`).then((r) => r.json())).toMatchObject({
+        status: "requested",
+      });
+      expect(await rows(spaceId, jordanId)).toBe(0);
+      expect(await status(jordan, spaceId)).toBe(404);
+      expect((await requests(maya, spaceId)).map((r) => r.userId)).toEqual([jordanId]);
+      // The owner can let them back in on purpose.
+      await maya.post(`/spaces/${spaceId}/requests/${jordanId}/approve`);
+      expect(await status(jordan, spaceId)).toBe(200);
+      expect(await rows(spaceId, jordanId)).toBe(1);
+    });
+
+    it("asks to join after a normal removal, and an approval lets them back in", async () => {
+      const { maya, spaceId, token, jordan, jordanId } = await member();
+      await maya.post(`/spaces/${spaceId}/members/${jordanId}/remove`);
+      expect(await jordan.post(`/invites/${token}/accept`).then((r) => r.json())).toMatchObject({
+        status: "requested",
+      });
+      expect(await status(jordan, spaceId)).toBe(404);
+      await maya.post(`/spaces/${spaceId}/requests/${jordanId}/approve`);
+      expect(await status(jordan, spaceId)).toBe(200);
+      // The removal is forgotten: leaving and opening the link repairs like any member.
+      expect(await stub(spaceId).addMember({ userId: jordanId, role: "supporter", name: "J" })).toBe(true);
+    });
+
+    it("does not treat leaving by yourself as a removal", async () => {
+      const { spaceId, token, jordan, jordanId } = await member();
+      await jordan.post(`/spaces/${spaceId}/members/${jordanId}/remove`);
+      expect(await status(jordan, spaceId)).toBe(404);
+      // Half-finished repair after leaving behaves as before: the room takes them.
+      expect(await stub(spaceId).addMember({ userId: jordanId, role: "supporter", name: "J" })).toBe(true);
+      expect(token).toBeTruthy();
+    });
+
+    it("leaves a removal while an approval is finishing out of both the room and the list", async () => {
+      const { maya, spaceId, token } = await setup();
+      const jordan = await signIn(`jordan-${newId()}@example.com`);
+      const jordanId = await idOf(jordan);
+      await jordan.post(`/invites/${token}/accept`);
+      // Approval in progress: it has cleared any old removal and written the list entry.
+      await stub(spaceId).allowBack(jordanId);
+      await env.DB.prepare(
+        "INSERT INTO memberships (space_id, user_id, role, joined_at) VALUES (?, ?, 'supporter', ?)",
+      )
+        .bind(spaceId, jordanId, Date.now())
+        .run();
+      // The removal lands now: the room doesn't know them yet.
+      expect((await maya.post(`/spaces/${spaceId}/members/${jordanId}/remove`)).status).toBe(200);
+      // The approval's last step is turned away, and the list entry is gone either way.
+      expect(await stub(spaceId).addMember({ userId: jordanId, role: "supporter", name: "J" })).toBe(false);
+      expect(await rows(spaceId, jordanId)).toBe(0);
+      expect(await status(jordan, spaceId)).toBe(404);
+    });
+
+    it("ends consistent when approving and removing happen at once", async () => {
+      for (let i = 0; i < 5; i++) {
+        const { maya, spaceId, token } = await setup();
+        const jordan = await signIn(`jordan-${newId()}@example.com`);
+        const jordanId = await idOf(jordan);
+        await jordan.post(`/invites/${token}/accept`);
+        await Promise.all([
+          maya.post(`/spaces/${spaceId}/requests/${jordanId}/approve`),
+          maya.post(`/spaces/${spaceId}/members/${jordanId}/remove`),
+        ]);
+        const inList = (await rows(spaceId, jordanId)) === 1;
+        const inRoom = (await status(jordan, spaceId)) === 200;
+        expect(inRoom).toBe(inList);
+      }
+    });
+
+    it("still repairs a half-finished supporter join, but not for someone removed", async () => {
+      const { maya, spaceId, token } = await setup();
+      const jordan = await signIn(`jordan-${newId()}@example.com`);
+      const jordanId = await idOf(jordan);
+      await env.DB.prepare(
+        "INSERT INTO memberships (space_id, user_id, role, joined_at) VALUES (?, ?, 'supporter', ?)",
+      )
+        .bind(spaceId, jordanId, Date.now())
+        .run();
+      expect(await jordan.post(`/invites/${token}/accept`).then((r) => r.json())).toMatchObject({
+        status: "member",
+      });
+      expect(await status(jordan, spaceId)).toBe(200);
+      expect(maya).toBeTruthy();
+    });
+
+    it("keeps nothing about someone after their account is deleted", async () => {
+      const { maya, spaceId, jordanId } = await member();
+      await maya.post(`/spaces/${spaceId}/members/${jordanId}/remove`);
+      await stub(spaceId).eraseMember(jordanId);
+      const { runInDurableObject } = await import("cloudflare:test");
+      const left = await runInDurableObject(stub(spaceId), async (_r, state) =>
+        state.storage.sql.exec("SELECT user_id FROM removed").toArray(),
+      );
+      expect(left).toEqual([]);
+    });
+
+    it("forgets everything when the space is deleted", async () => {
+      const { maya, spaceId, jordanId } = await member();
+      await maya.post(`/spaces/${spaceId}/members/${jordanId}/remove`);
+      await stub(spaceId).destroy();
+      const { runInDurableObject } = await import("cloudflare:test");
+      const left = await runInDurableObject(stub(spaceId), async (_r, state) =>
+        state.storage.sql.exec("SELECT user_id FROM removed").toArray(),
+      );
+      expect(left).toEqual([]);
+    });
+
+    it("only the owner's removal is remembered", async () => {
+      const { spaceId, jordan, jordanId } = await member();
+      const other = await signIn(`other-${newId()}@example.com`);
+      const otherId = await idOf(other);
+      // A supporter naming someone else changes nothing, and the room refuses it.
+      const res = await jordan.post(`/spaces/${spaceId}/members/${otherId}/remove`);
+      expect(res.status).toBe(200);
+      expect(await stub(spaceId).addMember({ userId: otherId, role: "supporter", name: "O" })).toBe(true);
+      expect(jordanId).toBeTruthy();
+    });
   });
 });

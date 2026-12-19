@@ -461,11 +461,13 @@ app.post("/invites/:token/accept", async (c) => {
   // Members go straight in, even with an old link. A supporter let in while the space couldn't be
   // reached is added to it again here (safe to repeat), so opening the link fixes it.
   const role = invite ? await roleIn(c.env, invite.spaceId, userId) : null;
-  if (invite && role) {
-    if (role === "supporter")
-      await joinAsSupporter(c.env, invite.spaceId, userId, c.get("userName")).catch(() => false);
+  let stillIn = Boolean(role);
+  if (invite && role === "supporter")
+    // Repairs a half-finished join, unless the owner removed them: then the stale list entry is dropped
+    // and they ask to join like anyone else.
+    stillIn = await joinAsSupporter(c.env, invite.spaceId, userId, c.get("userName")).catch(() => true);
+  if (invite && role && stillIn)
     return c.json({ spaceId: invite.spaceId, spaceName: invite.name, status: "member" });
-  }
   if (!invite || invite.expiresAt.getTime() < Date.now()) {
     return c.json(err("invite_expired", "This invite link has expired. Ask for a new one."), 410);
   }
@@ -528,8 +530,18 @@ app.get("/spaces/:id/requests", async (c) => {
  * their account (or, given `ownerId`, the owner's) started going away meanwhile, the join is undone so
  * nothing of theirs stays behind. True when they're in.
  */
-async function joinAsSupporter(env: Env, spaceId: string, userId: string, name: string, ownerId?: string) {
+async function joinAsSupporter(
+  env: Env,
+  spaceId: string,
+  userId: string,
+  name: string,
+  ownerId?: string,
+  deliberate = false,
+) {
   const db = drizzle(env.DB);
+  // An approval is the owner letting them in on purpose, which clears an earlier removal. It comes first,
+  // so a removal that lands while this finishes is the later word and wins below.
+  if (deliberate) await room(env, spaceId).allowBack(userId);
   try {
     await db
       .insert(memberships)
@@ -539,7 +551,11 @@ async function joinAsSupporter(env: Env, spaceId: string, userId: string, name: 
     // Their account, or the space, is already gone.
     return false;
   }
-  await room(env, spaceId).addMember({ userId, role: "supporter", name });
+  if (!(await room(env, spaceId).addMember({ userId, role: "supporter", name }))) {
+    // Removed by the owner: the list must agree with the room.
+    await db.delete(memberships).where(and(eq(memberships.spaceId, spaceId), eq(memberships.userId, userId)));
+    return false;
+  }
   const going = async (id: string) =>
     Boolean(await db.select().from(accountErasures).where(eq(accountErasures.userId, id)).get()) ||
     !(await db.select({ id: user.id }).from(user).where(eq(user.id, id)).get());
@@ -568,7 +584,8 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
   if (!request || c.req.param("answer") === "decline" || request.createdAt < weekAgo())
     return c.json({ ok: true });
   const userId = request.userId;
-  if (!(await joinAsSupporter(c.env, spaceId, userId, request.name))) return c.json({ ok: true });
+  if (!(await joinAsSupporter(c.env, spaceId, userId, request.name, undefined, true)))
+    return c.json({ ok: true });
   // "Support each other": they suggested one of their spaces, so the owner joins it as a supporter. Only
   // while they still own it, and not if either has blocked the other (sharing a space is a given here).
   const me = c.get("userId");
@@ -579,7 +596,7 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
     (await roleIn(c.env, back, userId)) === "owner" &&
     (await shareASpace(c.env, me, userId))
   ) {
-    await joinAsSupporter(c.env, back, me, c.get("userName"), userId);
+    await joinAsSupporter(c.env, back, me, c.get("userName"), userId, true);
   }
   return c.json({ ok: true });
 });
