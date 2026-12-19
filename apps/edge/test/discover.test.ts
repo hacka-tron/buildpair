@@ -188,6 +188,35 @@ describe("Discover", () => {
     expect((await maya.get(`/spaces/${samSpace}/events?after=0`)).status).toBe(200);
   });
 
+  it("doesn't let the owner back into a space they were removed from after the offer", async () => {
+    const { maya, spaceId } = await listedSpace();
+    const sam = await signIn(`sam-${newId()}@example.com`);
+    const { id: samSpace } = (await (
+      await sam.post("/spaces", { name: "Shipnote", purpose: "Changelogs" })
+    ).json()) as { id: string };
+    await join(sam, maya, samSpace);
+    const [mayaId, samId] = [await idOf(maya), await idOf(sam)];
+    await sam.post(`/discover/${spaceId}/offer`, { mutualSpaceId: samSpace });
+    expect((await sam.post(`/spaces/${samSpace}/members/${mayaId}/remove`)).status).toBe(200);
+    await maya.post(`/spaces/${spaceId}/requests/${samId}/approve`, { supportBack: true });
+    expect((await sam.get(`/spaces/${spaceId}/events?after=0`)).status).toBe(200);
+    expect((await maya.get(`/spaces/${samSpace}/events?after=0`)).status).toBe(404);
+  });
+
+  it("lets the owner back into a space they were removed from before the offer", async () => {
+    const { maya, spaceId } = await listedSpace();
+    const sam = await signIn(`sam-${newId()}@example.com`);
+    const { id: samSpace } = (await (
+      await sam.post("/spaces", { name: "Shipnote", purpose: "Changelogs" })
+    ).json()) as { id: string };
+    await join(sam, maya, samSpace);
+    const [mayaId, samId] = [await idOf(maya), await idOf(sam)];
+    await sam.post(`/spaces/${samSpace}/members/${mayaId}/remove`);
+    await sam.post(`/discover/${spaceId}/offer`, { mutualSpaceId: samSpace });
+    await maya.post(`/spaces/${spaceId}/requests/${samId}/approve`, { supportBack: true });
+    expect((await maya.get(`/spaces/${samSpace}/events?after=0`)).status).toBe(200);
+  });
+
   it("only joins back when asked to", async () => {
     const { maya, spaceId } = await listedSpace();
     const sam = await signIn(`sam-${newId()}@example.com`);
