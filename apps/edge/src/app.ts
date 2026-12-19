@@ -68,10 +68,88 @@ app.post("/api/auth/*", async (c, next) => {
     return c.json(err("UNSUPPORTED_BODY", "Send this as JSON."), 415);
   // Cloudflare always sets the caller's address; without it (tests, some local runs) there's nothing to key on.
   const ip = c.req.header("cf-connecting-ip");
-  if (ip && !(await withinLimit(c.env.AUTH_LIMIT, `auth:${addressKey(ip)}`)))
-    return c.json(err("TOO_MANY_REQUESTS", SLOW_DOWN), 429);
+  if (ip && !(await withinLimit(c.env.AUTH_LIMIT, `auth:${addressKey(ip)}`))) return slowDown(c);
+  const kind = passwordRoute(c.req.url);
+  if (kind && !(await withinPasswordLimit(c, kind))) return slowDown(c);
   return next();
 });
+
+// The sign-in screen shows `message`, so every refusal carries it as well as `code`.
+const slowDown = (c: Context<App>) =>
+  c.json({ ...err("TOO_MANY_REQUESTS", SLOW_DOWN), message: SLOW_DOWN }, 429);
+
+/**
+ * Routes where Better Auth checks a password for an account (1.7.30): signing in, and the current password asked
+ * for by changing it and by deleting the account. `verify-password` and `set-password` are server-only there, so
+ * they have no URL. Resetting a password by email checks a code, not a password, and is not limited here.
+ * The path is cleaned up (case, repeated or trailing slashes, percent-encoding) so another spelling of the same
+ * route is counted too. Matching more than Better Auth would is safe, because it only makes the limit apply.
+ */
+function passwordRoute(url: string): "sign-in" | "session" | null {
+  let path = new URL(url).pathname;
+  try {
+    path = decodeURIComponent(path);
+  } catch {}
+  path = path.toLowerCase().replace(/\/+/g, "/").replace(/\/$/, "");
+  if (path === "/api/auth/sign-in/email") return "sign-in";
+  if (path === "/api/auth/change-password" || path === "/api/auth/delete-user") return "session";
+  return null;
+}
+
+/** A keyed hash (HMAC-SHA256 with a secret the Worker already has), so a key never holds or reveals an email. */
+async function keyed(env: Env, label: string, value: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(env.BETTER_AUTH_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign("HMAC", key, enc.encode(`password-limit:${label}:${value}`));
+  return [...new Uint8Array(mac)]
+    .slice(0, 16)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * Limits password tries per account, whatever address they come from (the per-address limit above can't
+ * stop someone using many addresses). It counts the same way whether or not the account exists.
+ * - Signing in is counted by the email, written the way sign-in reads it (trimmed, lower case).
+ *   The key also holds a short keyed hash of the saved password, so after the owner resets it by email they
+ *   count afresh and a stranger's tries can't keep them out. A stranger can only keep out the old password.
+ * - Changing the password or deleting the account need a session, and are counted by that person, apart from
+ *   signing in, so being signed in is never affected by tries at the sign-in screen.
+ * - The shared test account is exempt: its password is public and our own checks sign in to it in a row.
+ */
+async function withinPasswordLimit(c: Context<App>, kind: "sign-in" | "session"): Promise<boolean> {
+  const env = c.env;
+  if (!env.PASSWORD_LIMIT) return true;
+  if (kind === "session") {
+    const session = await createAuth(env)
+      .api.getSession({ headers: c.req.raw.headers })
+      .catch(() => null);
+    return (
+      !session || withinLimit(env.PASSWORD_LIMIT, `session:${await keyed(env, "user", session.user.id)}`)
+    );
+  }
+  const body = await jsonBody(c);
+  if (typeof body?.email !== "string") return true;
+  const email = body.email.trim().toLowerCase();
+  const login = testLogin(env);
+  if (login && (email === login.name || email === login.email)) return true;
+  let epoch = "-";
+  try {
+    const ctx = await createAuth(env).$context;
+    const found = await ctx.internalAdapter.findUserByEmail(email, { includeAccounts: true });
+    const saved = found?.accounts.find((a) => a.providerId === "credential")?.password;
+    if (saved) epoch = (await keyed(env, "saved", saved)).slice(0, 8);
+  } catch {
+    // Without the saved password the account still counts, just without the fresh start after a reset.
+  }
+  return withinLimit(env.PASSWORD_LIMIT, `account:${await keyed(env, "email", email)}:${epoch}`);
+}
 
 /**
  * What a limit counts by: the whole IPv4 address, or the first 64 bits of an IPv6 one (one connection
@@ -190,7 +268,18 @@ app.post("/api/auth/email-otp/verify-email", async (c) => {
   if (!checked.ok) return checked;
   // Hash before reading the account, so what we read is as fresh as the write that follows.
   const hash = await ctx.password.hash(password);
-  const found = await ctx.internalAdapter.findUserByEmail(email, { includeAccounts: true });
+  let found: Awaited<ReturnType<typeof ctx.internalAdapter.findUserByEmail>>;
+  try {
+    found = await ctx.internalAdapter.findUserByEmail(email, { includeAccounts: true });
+  } catch {
+    // The database error would carry the email, so say only that it happened. The code isn't used up yet.
+    console.error("Looking up an account while confirming an email failed");
+    return fail(
+      "PASSWORD_NOT_SAVED",
+      "We couldn't save your password, and your code is still good. Try again in a moment.",
+      500,
+    );
+  }
   if (found) {
     // Someone else with the same code confirmed it while we were hashing. That password is theirs now, and a
     // confirmed account is never changed from here. Answer as for a code that's no longer good.

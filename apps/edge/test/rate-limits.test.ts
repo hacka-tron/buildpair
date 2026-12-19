@@ -26,6 +26,31 @@ describe("rate limits", () => {
     expect(statuses).toContain(429);
   });
 
+  it("says in words how to go on when an address is stopped", async () => {
+    const ip = `203.0.113.${Math.floor(Math.random() * 250) + 1}`;
+    let stopped: Response | undefined;
+    for (let i = 0; i < 41 && !stopped; i++) {
+      const res = await SELF.fetch("http://localhost:8787/api/auth/email-otp/verify-email", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "http://localhost:8081",
+          "cf-connecting-ip": ip,
+        },
+        body: JSON.stringify({
+          email: `nobody-${newId()}@example.com`,
+          otp: "000000",
+          password: "some password",
+        }),
+      });
+      if (res.status === 429) stopped = res;
+    }
+    expect(await stopped?.json()).toMatchObject({
+      code: "TOO_MANY_REQUESTS",
+      message: expect.stringContaining("Wait a minute"),
+    });
+  });
+
   it("slows down one person's changes, over HTTPS and the socket, without touching anyone else", async () => {
     const maya = await signIn(`maya-${newId()}@example.com`);
     const jordan = await signIn(`jordan-${newId()}@example.com`);

@@ -234,6 +234,49 @@ describe("password sign-in", () => {
     expect(res.headers.getSetCookie()).toEqual([]);
   });
 
+  it("says so in plain words, and logs no email, when looking up the account fails after the code checks out", async () => {
+    const to = address();
+    await post("/api/auth/sign-up/email", { name: "Maya", email: to, password: PASSWORD });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const real = auth.createAuth;
+    vi.spyOn(auth, "createAuth").mockImplementation((e) => {
+      const a = real(e);
+      a.$context = a.$context.then((ctx) => {
+        const lookup = ctx.internalAdapter.findUserByEmail;
+        // Checking the code reads the user too; only the read that comes after it (with accounts) fails.
+        ctx.internalAdapter.findUserByEmail = (async (
+          email: string,
+          options?: { includeAccounts: boolean },
+        ) => {
+          if (options?.includeAccounts) throw new Error(`database down for ${to.toLowerCase()}`);
+          return lookup(email, options);
+        }) as typeof lookup;
+        return ctx;
+      });
+      return a;
+    });
+    const res = await post("/api/auth/email-otp/verify-email", {
+      email: to,
+      otp: TEST_OTP,
+      password: PASSWORD,
+    });
+    vi.restoreAllMocks();
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({
+      code: "PASSWORD_NOT_SAVED",
+      message: expect.stringContaining("Try again in a moment"),
+    });
+    expect(JSON.stringify(log.mock.calls)).not.toContain(to.toLowerCase());
+    expect(res.headers.getSetCookie()).toEqual([]);
+    // The code is still good.
+    const again = await post("/api/auth/email-otp/verify-email", {
+      email: to,
+      otp: TEST_OTP,
+      password: PASSWORD,
+    });
+    expect(again.status).toBe(200);
+  });
+
   it("drops the unsent code when a confirmed account asks for one", async () => {
     const to = address();
     await signIn(to);
