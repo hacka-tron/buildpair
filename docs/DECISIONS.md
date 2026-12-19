@@ -39,6 +39,7 @@ Add each real decision here with its date. Mark one the agent made as "Claude's 
 - Moving an item leaves its chat lines in the old chat if it was shared, and takes nothing with it into the new chat (2026-10-16, Claude's call, reversible).
 - Steps follow their goal's visibility and go one level deep, under your own goal (2026-10-16, Claude's call, reversible).
 - Inside a space, the chat comes first; updates come from the items themselves (no Update button in the chat).
+- **Only other people's finished items have a High five button** (Claude's call, 2026-12-18). Your own show as a card without one. Confetti and falling emoji play once for lines that arrive while the chat is open, one at a time, and never with Reduce Motion on.
 
 ## Known limitations (accepted, no card)
 
@@ -47,6 +48,7 @@ Add each real decision here with its date. Mark one the agent made as "Claude's 
 - **Accounts made with email codes before 2026-10-15 have no password.** They set one with "Forgot your password?".
 - **Steps under old goals keep their old visibility.** Before 2026-10-16 a direct command could put a goal under a goal, or a step under someone else's goal. The app never did. Such items don't follow their top goal when it's made private.
 - **A move to a space that can't be reached waits.** The item shows in neither space until it lands or comes back, after about a day.
+- **Removals made before 2026-12-18 are not remembered by the room** (Claude's call, 2026-12-18). Only staging has any. Someone removed earlier and whose list update failed can still be put back by an old invite link. Removals from now on stick.
 - **No repository license** (all rights reserved).
 
 ## Working notes

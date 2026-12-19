@@ -7,6 +7,16 @@ import { closeQuietly, USER_HEADER } from "./space-room";
 export const MAX_READ_POSITIONS = 2000;
 
 /**
+ * Messages one socket may send per window. The app sends about one a second, plus a few chunks when it
+ * connects, so this is far above that: an ignored message is never sent again.
+ */
+export const MAX_MESSAGES_PER_WINDOW = 100;
+export const MESSAGE_WINDOW_MS = 10_000;
+
+/** Kept on the socket (`serializeAttachment`) so a hibernating hub still remembers it. */
+type Window = { start: number; count: number };
+
+/**
  * One instance per person. Each of their devices keeps one hibernatable socket here; spaces poke it
  * when they have news, so a device knows which spaces to sync without holding a socket per space.
  * It also keeps how far they've read each space, so reading on one device clears the dot on the others.
@@ -45,6 +55,7 @@ export class UserHub extends DurableObject<Env> {
 
   override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
     if (typeof data !== "string" || data.length > 20_000 || this.erased()) return;
+    if (!this.withinLimit(ws)) return;
     let raw: unknown;
     try {
       raw = JSON.parse(data);
@@ -60,6 +71,18 @@ export class UserHub extends DurableObject<Env> {
 
   override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
     closeQuietly(ws, code, reason);
+  }
+
+  /** Counts this message against the socket's own window. Other devices have their own count. */
+  private withinLimit(ws: WebSocket): boolean {
+    const now = Date.now();
+    const saved = ws.deserializeAttachment() as Window | null;
+    // A clock that went backwards starts a new window too.
+    const win =
+      saved && now >= saved.start && now - saved.start < MESSAGE_WINDOW_MS ? saved : { start: now, count: 0 };
+    win.count++;
+    ws.serializeAttachment(win);
+    return win.count <= MAX_MESSAGES_PER_WINDOW;
   }
 
   /** Positions only move forward. Returns the ones that did. */

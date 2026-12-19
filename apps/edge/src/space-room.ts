@@ -29,7 +29,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { listings, profileStats, spaces, user } from "./db/schema";
 import { type Env, SLOW_DOWN, withinLimit } from "./env";
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 /** A move whose space can't be reached is tried this many times (about a day in all), then comes back. */
 export const MOVE_MAX_TRIES = 30;
 /** 30 seconds, doubling, at most an hour. */
@@ -142,6 +142,11 @@ export class SpaceRoom extends DurableObject<Env> {
     if (version < 4) {
       // Failed delivery tries, so retries slow down and finally give up.
       sql.exec("ALTER TABLE outbox ADD COLUMN tries INTEGER NOT NULL DEFAULT 0");
+    }
+    if (version < 5) {
+      // People the owner removed. Only an approval (`allowBack`) lets one back in, so a stale invite
+      // link or a half-finished join can't. Nothing else is kept about them.
+      sql.exec("CREATE TABLE IF NOT EXISTS removed (user_id TEXT PRIMARY KEY)");
     }
     sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)", String(SCHEMA_VERSION));
   }
@@ -303,8 +308,10 @@ export class SpaceRoom extends DurableObject<Env> {
     ]);
   }
 
-  async addMember(member: Member): Promise<void> {
-    if (this.load().members[member.userId]) return;
+  /** Adds a supporter. False when the owner removed them and hasn't let them back in since. */
+  async addMember(member: Member): Promise<boolean> {
+    if (this.load().members[member.userId]) return true;
+    if (this.wasRemoved(member.userId)) return false;
     const events = this.commit([
       {
         type: "member.joined",
@@ -315,6 +322,16 @@ export class SpaceRoom extends DurableObject<Env> {
       },
     ]);
     this.publish(events);
+    return true;
+  }
+
+  private wasRemoved(userId: string): boolean {
+    return this.ctx.storage.sql.exec("SELECT 1 FROM removed WHERE user_id = ?", userId).toArray().length > 0;
+  }
+
+  /** The owner is letting this person in on purpose (approving their request): forget the removal. */
+  async allowBack(userId: string): Promise<void> {
+    this.ctx.storage.sql.exec("DELETE FROM removed WHERE user_id = ?", userId);
   }
 
   /**
@@ -324,6 +341,7 @@ export class SpaceRoom extends DurableObject<Env> {
    */
   async eraseMember(userId: string): Promise<void> {
     const sql = this.ctx.storage.sql;
+    sql.exec("DELETE FROM removed WHERE user_id = ?", userId);
     const theirs = sql
       .exec<{ seq: number; command_id: string | null }>(
         "SELECT seq, command_id FROM events WHERE actor_id = ? AND type != 'member.erased'",
@@ -387,6 +405,10 @@ export class SpaceRoom extends DurableObject<Env> {
   ): Promise<{ ok: true; removed: boolean } | { ok: false; reason: string }> {
     const d = decideRemove(this.load(), userId, actorId, new Date().toISOString());
     if (!d.ok) return d;
+    // The owner removing someone is remembered even when they aren't in yet (an approval may be
+    // finishing), so they can't slip in afterwards. Leaving by yourself is not remembered.
+    const byOwner = actorId !== userId && this.load().members[actorId]?.role === "owner";
+    if (byOwner) this.ctx.storage.sql.exec("INSERT OR IGNORE INTO removed (user_id) VALUES (?)", userId);
     if (d.events.length === 0) return { ok: true, removed: false };
     const events = this.commit(d.events);
     for (const ws of this.ctx.getWebSockets(userId))

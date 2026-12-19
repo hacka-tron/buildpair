@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, Text, View } from "react-native";
 import { colors } from "../lib/theme";
 
@@ -165,6 +165,110 @@ export function HeartBurst(props: { onDone: () => void }) {
       >
         ❤️
       </Animated.Text>
+    </View>
+  );
+}
+
+/** Confetti colors (bright pieces that read on a light or a dark chat). */
+const CONFETTI = ["#4169E1", "#2F9E5B", "#E0A526", "#D14D72", "#7A5CD6", "#2BA3B5"];
+const RAIN_MS = 2800;
+
+/**
+ * Emoji (or confetti, with no emoji) falling once across the box it's placed in, then `onDone`. Light on
+ * purpose: a few pieces, under three seconds. It never takes taps, is hidden from screen readers, and
+ * draws nothing when the device asks for reduced motion.
+ */
+export function Rain(props: { emoji: string | null; height: number; onDone: () => void }) {
+  const t = useRef(new Animated.Value(0)).current;
+  const done = useRef(props.onDone);
+  done.current = props.onDone;
+  const [drops] = useState(() =>
+    Array.from({ length: props.emoji ? 14 : 36 }, (_, i) => ({
+      left: `${2 + Math.random() * 90}%` as const,
+      start: Math.random() * 0.4,
+      spin: (Math.random() - 0.5) * 540,
+      size: props.emoji ? 22 + Math.random() * 12 : 8 + Math.random() * 6,
+      color: CONFETTI[i % CONFETTI.length] as string,
+    })),
+  );
+  useEffect(() => {
+    if (reduced) {
+      done.current();
+      return;
+    }
+    const anim = Animated.timing(t, {
+      toValue: 1,
+      duration: RAIN_MS,
+      easing: Easing.linear,
+      useNativeDriver: native,
+    });
+    anim.start(({ finished }) => {
+      if (finished) done.current();
+    });
+    return () => anim.stop();
+  }, [t]);
+  if (reduced) return null;
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      aria-hidden
+      style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, overflow: "hidden", zIndex: 20 }}
+    >
+      {drops.map((d, i) => {
+        const transform = [
+          {
+            translateY: t.interpolate({
+              inputRange: [d.start, 1],
+              outputRange: [-40, props.height + 40],
+              extrapolate: "clamp",
+            }),
+          },
+          {
+            rotate: t.interpolate({
+              inputRange: [d.start, 1],
+              outputRange: ["0deg", `${d.spin}deg`],
+              extrapolate: "clamp",
+            }),
+          },
+        ];
+        const fade = t.interpolate({ inputRange: [0, 0.75, 1], outputRange: [1, 1, 0] });
+        return props.emoji ? (
+          <Animated.Text
+            // biome-ignore lint/suspicious/noArrayIndexKey: a fixed set of drops
+            key={i}
+            selectable={false}
+            style={{
+              position: "absolute",
+              top: 0,
+              left: d.left,
+              fontSize: d.size,
+              opacity: fade,
+              transform,
+              userSelect: "none",
+            }}
+          >
+            {props.emoji}
+          </Animated.Text>
+        ) : (
+          <Animated.View
+            // biome-ignore lint/suspicious/noArrayIndexKey: a fixed set of drops
+            key={i}
+            style={{
+              position: "absolute",
+              top: 0,
+              left: d.left,
+              width: d.size,
+              height: d.size * 0.45,
+              borderRadius: 2,
+              backgroundColor: d.color,
+              opacity: fade,
+              transform,
+            }}
+          />
+        );
+      })}
     </View>
   );
 }

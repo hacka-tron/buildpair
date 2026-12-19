@@ -461,11 +461,13 @@ app.post("/invites/:token/accept", async (c) => {
   // Members go straight in, even with an old link. A supporter let in while the space couldn't be
   // reached is added to it again here (safe to repeat), so opening the link fixes it.
   const role = invite ? await roleIn(c.env, invite.spaceId, userId) : null;
-  if (invite && role) {
-    if (role === "supporter")
-      await joinAsSupporter(c.env, invite.spaceId, userId, c.get("userName")).catch(() => false);
+  let stillIn = Boolean(role);
+  if (invite && role === "supporter")
+    // Repairs a half-finished join, unless the owner removed them: then the stale list entry is dropped
+    // and they ask to join like anyone else.
+    stillIn = await joinAsSupporter(c.env, invite.spaceId, userId, c.get("userName")).catch(() => true);
+  if (invite && role && stillIn)
     return c.json({ spaceId: invite.spaceId, spaceName: invite.name, status: "member" });
-  }
   if (!invite || invite.expiresAt.getTime() < Date.now()) {
     return c.json(err("invite_expired", "This invite link has expired. Ask for a new one."), 410);
   }
@@ -523,13 +525,32 @@ app.get("/spaces/:id/requests", async (c) => {
   });
 });
 
+/** Whether this account is going away (or gone), so nothing of it should be added anywhere. */
+async function accountGoing(env: Env, id: string) {
+  const db = drizzle(env.DB);
+  return (
+    Boolean(await db.select().from(accountErasures).where(eq(accountErasures.userId, id)).get()) ||
+    !(await db.select({ id: user.id }).from(user).where(eq(user.id, id)).get())
+  );
+}
+
 /**
  * Add someone to a space as a supporter, safely against account deletion running at the same moment: if
  * their account (or, given `ownerId`, the owner's) started going away meanwhile, the join is undone so
- * nothing of theirs stays behind. True when they're in.
+ * nothing of theirs stays behind. True when they're in. `deliberate` is the owner of the space letting
+ * them in right now (approving their request): it clears an earlier removal. Anything else (a repair,
+ * or a join the owner agreed to earlier) is turned away if the owner removed them.
  */
-async function joinAsSupporter(env: Env, spaceId: string, userId: string, name: string, ownerId?: string) {
+async function joinAsSupporter(
+  env: Env,
+  spaceId: string,
+  userId: string,
+  name: string,
+  options: { ownerId?: string; deliberate?: boolean } = {},
+) {
   const db = drizzle(env.DB);
+  // Comes first, so a removal that lands while this finishes is the later word and wins below.
+  if (options.deliberate) await room(env, spaceId).allowBack(userId);
   try {
     await db
       .insert(memberships)
@@ -539,12 +560,19 @@ async function joinAsSupporter(env: Env, spaceId: string, userId: string, name: 
     // Their account, or the space, is already gone.
     return false;
   }
-  await room(env, spaceId).addMember({ userId, role: "supporter", name });
-  const going = async (id: string) =>
-    Boolean(await db.select().from(accountErasures).where(eq(accountErasures.userId, id)).get()) ||
-    !(await db.select({ id: user.id }).from(user).where(eq(user.id, id)).get());
+  if (!(await room(env, spaceId).addMember({ userId, role: "supporter", name }))) {
+    // Removed by the owner: the list must agree with the room. The room still holds what they made, so
+    // a record that points to it stays, for deleting their account later.
+    await db.insert(pastMemberships).values({ spaceId, userId, leftAt: new Date() }).onConflictDoNothing();
+    await db.delete(memberships).where(and(eq(memberships.spaceId, spaceId), eq(memberships.userId, userId)));
+    return false;
+  }
   const spaceGone = !(await db.select({ id: spaces.id }).from(spaces).where(eq(spaces.id, spaceId)).get());
-  if (spaceGone || (await going(userId)) || (ownerId !== undefined && (await going(ownerId)))) {
+  if (
+    spaceGone ||
+    (await accountGoing(env, userId)) ||
+    (options.ownerId !== undefined && (await accountGoing(env, options.ownerId)))
+  ) {
     await room(env, spaceId).eraseMember(userId);
     await db.delete(memberships).where(and(eq(memberships.spaceId, spaceId), eq(memberships.userId, userId)));
     return false;
@@ -568,18 +596,28 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
   if (!request || c.req.param("answer") === "decline" || request.createdAt < weekAgo())
     return c.json({ ok: true });
   const userId = request.userId;
-  if (!(await joinAsSupporter(c.env, spaceId, userId, request.name))) return c.json({ ok: true });
-  // "Support each other": they suggested one of their spaces, so the owner joins it as a supporter. Only
-  // while they still own it, and not if either has blocked the other (sharing a space is a given here).
-  const me = c.get("userId");
-  const back = request.mutualSpaceId;
-  if (
-    options.supportBack &&
-    back &&
-    (await roleIn(c.env, back, userId)) === "owner" &&
-    (await shareASpace(c.env, me, userId))
-  ) {
-    await joinAsSupporter(c.env, back, me, c.get("userName"), userId);
+  try {
+    if (!(await joinAsSupporter(c.env, spaceId, userId, request.name, { deliberate: true })))
+      return c.json({ ok: true });
+    // "Support each other": they suggested one of their spaces, so the owner joins it as a supporter. Only
+    // while they still own it, and not if either has blocked the other (sharing a space is a given here).
+    // Not deliberate: if they removed the owner from it after offering, that removal stands.
+    const me = c.get("userId");
+    const back = request.mutualSpaceId;
+    if (
+      options.supportBack &&
+      back &&
+      (await roleIn(c.env, back, userId)) === "owner" &&
+      (await shareASpace(c.env, me, userId))
+    ) {
+      await joinAsSupporter(c.env, back, me, c.get("userName"), { ownerId: userId });
+    }
+  } catch {
+    // The space couldn't be reached. Put the request back (unless the account is going away) so the
+    // owner can approve again. Every step above is safe to repeat.
+    if (!(await accountGoing(c.env, userId)))
+      await db.insert(joinRequests).values(request).onConflictDoNothing();
+    return c.json(err("unavailable", "Couldn't reach the space just now. Try approving again."), 503);
   }
   return c.json({ ok: true });
 });
@@ -600,16 +638,19 @@ app.post("/spaces/:id/members/:userId/remove", async (c) => {
   if (!(await isMember(c.env, spaceId, c.get("userId"))))
     return c.json(err("not_found", "Space not found."), 404);
   const db = drizzle(c.env.DB);
-  // Recorded first, so deleting their account later still reaches this room.
-  await db
+  // Recorded first, so deleting their account later still reaches this room. Only a row made by this
+  // very request is undone below.
+  const recorded = await db
     .insert(pastMemberships)
     .values({ spaceId, userId: target, leftAt: new Date() })
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning();
   const result = await room(c.env, spaceId).removeMember(target, c.get("userId"));
   if (!result.ok) {
-    await db
-      .delete(pastMemberships)
-      .where(and(eq(pastMemberships.spaceId, spaceId), eq(pastMemberships.userId, target)));
+    if (recorded.length > 0)
+      await db
+        .delete(pastMemberships)
+        .where(and(eq(pastMemberships.spaceId, spaceId), eq(pastMemberships.userId, target)));
     return c.json(err("rejected", result.reason), 409);
   }
   await db
@@ -621,6 +662,16 @@ app.post("/spaces/:id/members/:userId/remove", async (c) => {
         eq(memberships.role, "supporter"),
       ),
     );
+  // An approval that finished while this ran can have put them back in the room. It came later, so it
+  // wins: the list must say so too (unless their account is going away).
+  if (await room(c.env, spaceId).isMember(target)) {
+    if (await accountGoing(c.env, target)) await room(c.env, spaceId).eraseMember(target);
+    else
+      await db
+        .insert(memberships)
+        .values({ spaceId, userId: target, role: "supporter", joinedAt: new Date() })
+        .onConflictDoNothing();
+  }
   return c.json({ ok: true });
 });
 
@@ -731,6 +782,9 @@ app.post("/discover/:spaceId/offer", async (c) => {
     .where(and(eq(blocks.blockerId, listing.ownerId), eq(blocks.blockedId, me)))
     .get();
   if (!blocked) {
+    // They own the suggested space, so offering it is them agreeing to let the listing's owner in. An
+    // earlier removal of that person from it is cleared now. A removal after this stands.
+    if (mutualSpaceId) await room(c.env, mutualSpaceId).allowBack(listing.ownerId);
     const row = {
       spaceId,
       userId: me,

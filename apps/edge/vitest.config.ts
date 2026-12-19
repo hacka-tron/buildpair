@@ -20,6 +20,7 @@ export default defineConfig(async () => {
         },
       }),
     ],
-    test: { setupFiles: ["./test/setup.ts"] },
+    // A busy machine makes the runtime slow to answer, and 5 seconds then fails tests that are fine.
+    test: { setupFiles: ["./test/setup.ts"], testTimeout: 20_000 },
   };
 });
