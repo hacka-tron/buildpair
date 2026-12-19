@@ -38,7 +38,7 @@ export const moveRetryDelay = (tries: number) => Math.min(30_000 * 2 ** (tries -
  * What a saved snapshot was built with. Bump the last part whenever applyEvent's results change for the same
  * events, so rooms rebuild from their log instead of trusting an old snapshot.
  */
-const SNAPSHOT_VERSION = PROTOCOL_VERSION * 100 + 2;
+const SNAPSHOT_VERSION = PROTOCOL_VERSION * 100 + 3;
 const SNAPSHOT_MAX_BYTES = 1_500_000;
 const MAX_EVENTS_PER_BATCH = 500;
 /** The Worker sets this after verifying a ticket; Durable Objects are not reachable from the internet directly. */
@@ -348,10 +348,19 @@ export class SpaceRoom extends DurableObject<Env> {
         userId,
       )
       .toArray();
+    // Other people's nudges that name them hold their ID, so those go too.
+    const nudgedThem = sql
+      .exec<{ seq: number }>(
+        `SELECT seq FROM events WHERE type = 'message.posted'
+           AND json_extract(payload, '$.message.kind') = 'nudge'
+           AND json_extract(payload, '$.message.targetId') = ?`,
+        userId,
+      )
+      .toArray();
     // Their other devices may still be connected. They hear nothing more from this space.
     for (const ws of this.ctx.getWebSockets(userId))
       closeQuietly(ws, 4003, "You're no longer in this space.");
-    if (!this.load().members[userId] && theirs.length === 0) return;
+    if (!this.load().members[userId] && theirs.length === 0 && nudgedThem.length === 0) return;
     const [left] = this.commit([
       {
         type: "member.erased",
@@ -363,6 +372,7 @@ export class SpaceRoom extends DurableObject<Env> {
     ]);
     this.ctx.storage.transactionSync(() => {
       sql.exec("DELETE FROM events WHERE actor_id = ? AND type != 'member.erased'", userId);
+      for (const { seq } of nudgedThem) sql.exec("DELETE FROM events WHERE seq = ?", seq);
       // Copies of their items waiting to move elsewhere go too.
       sql.exec("DELETE FROM outbox WHERE actor_id = ?", userId);
       // Sharing an item copies its chat lines and reactions into someone else's event. Take theirs out too.
@@ -434,6 +444,12 @@ export class SpaceRoom extends DurableObject<Env> {
     return message ? { authorId: message.authorId, body: message.body } : null;
   }
 
+  /** What a member's nudge ending is now, for a report about them (null if none or not a member). */
+  async endingOf(userId: string): Promise<string | null> {
+    const state = this.load();
+    return state.members[userId] ? (state.endings[userId] ?? null) : null;
+  }
+
   async isMember(userId: string): Promise<boolean> {
     return Boolean(this.load().members[userId]);
   }
@@ -441,7 +457,12 @@ export class SpaceRoom extends DurableObject<Env> {
   async runCommand(raw: unknown, actorId: string): Promise<CommandResult> {
     const parsed = Command.safeParse(raw);
     if (!parsed.success) return { ok: false, reason: "That change isn't valid." };
-    const command = parsed.data;
+    // The limits and the undo window read times, and a device can claim any time it likes. So the room puts
+    // its own time on nudges and undos. A device's copy is replaced by the room's line when it comes back.
+    const command =
+      parsed.data.type === "nudge.send" || parsed.data.type === "nudge.undo"
+        ? { ...parsed.data, at: new Date().toISOString() }
+        : parsed.data;
     // A retried command (same ID) returns its original result instead of applying twice.
     const seen = this.commandSeq(command.id);
     if (seen !== undefined) return { ok: true, seq: seen };

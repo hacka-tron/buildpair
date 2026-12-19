@@ -973,6 +973,10 @@ app.post("/reports", async (c) => {
     if (!message || message.authorId !== userId)
       return c.json(err("not_found", "That message is gone, so it can't be reported."), 404);
     reported = message.body;
+  } else {
+    // A report of the person as a whole carries their nudge ending as it is now, which they can change later.
+    const ending = await room(c.env, spaceId).endingOf(userId);
+    if (ending) reported = `Nudge ending: ${ending}`;
   }
   const exists = await db.select({ id: user.id }).from(user).where(eq(user.id, userId)).get();
   if (!exists) return c.json(err("not_found", "That person isn't on Buildpair any more."), 404);
@@ -1007,7 +1011,9 @@ app.post("/reports", async (c) => {
       `Reported person: ${userId}`,
       `Reported by: ${me}`,
       `Space: ${spaceId}`,
-      messageId ? `Message ${messageId}:\n${reported}` : "No message, the person as a whole.",
+      messageId
+        ? `Message ${messageId}:\n${reported}`
+        : `No message, the person as a whole.${reported ? `\n${reported}` : ""}`,
       note ? `Note from the reporter:\n${note}` : "",
     ]
       .filter(Boolean)

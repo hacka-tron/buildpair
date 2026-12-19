@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { LocalDate, TimeOfDay, Timestamp, Ulid } from "./ids";
-import { ItemKind, Reflection, Repeat, SpaceColor, Visibility } from "./model";
+import { LocalDate, TimeOfDay, Timestamp, Ulid, UserId } from "./ids";
+import { Ending, ItemKind, Reflection, Repeat, SpaceColor, Visibility } from "./model";
 
 const cmd = <T extends string, P extends z.ZodType>(type: T, payload: P) =>
   z.object({ id: Ulid, type: z.literal(type), at: Timestamp, payload });
@@ -83,6 +83,13 @@ export const ToggleReaction = cmd(
   z.object({ messageId: Ulid, emoji: z.string().min(1).max(16) }),
 );
 
+/** Nudge another member: a small line in the chat, "Jordan nudged Maya 👋". */
+export const SendNudge = cmd("nudge.send", z.object({ messageId: Ulid, targetId: UserId }));
+/** Take your own nudge back. Only works for a few seconds, and takes the line away for everyone. */
+export const UndoNudge = cmd("nudge.undo", z.object({ messageId: Ulid }));
+/** Your own ending for nudges in this space. An empty one clears it. */
+export const SetNudgeEnding = cmd("nudge.ending", z.object({ text: Ending }));
+
 export const Command = z.discriminatedUnion("type", [
   CreateItem,
   EditItem,
@@ -97,6 +104,9 @@ export const Command = z.discriminatedUnion("type", [
   SendMessage,
   PostReflection,
   ToggleReaction,
+  SendNudge,
+  UndoNudge,
+  SetNudgeEnding,
 ]);
 export type Command = z.infer<typeof Command>;
 export type CommandInput = z.input<typeof Command>;

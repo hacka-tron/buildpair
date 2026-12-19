@@ -18,6 +18,7 @@ import {
 import { HeartBurst, PopIn, Rain, stillMotion, TypingDots } from "../../components/chat-fx";
 import { ItemSheet } from "../../components/item-sheet";
 import { Avatar, Card, Faces, Icon, ItemRow, SectionHeader, Sheet, SpaceTile } from "../../components/kit";
+import { EndingEditor, NudgeAvatar } from "../../components/nudge";
 import { ProfileSummary } from "../../components/profile-summary";
 import { ReactionBar, ReactionSummary } from "../../components/reactions";
 import { SelectionBar, useSelection } from "../../components/selection";
@@ -40,10 +41,11 @@ import { block, unblock, useBlocked } from "../../lib/blocks";
 import { effectFor } from "../../lib/celebrate";
 import { runs } from "../../lib/chat";
 import { ago, dueLabel, localToday, peopleLine } from "../../lib/format";
+import { nudgeLine } from "../../lib/nudge";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
 import { nudgeFor } from "../../lib/supporting";
 import { colors, radius, space } from "../../lib/theme";
-import { toggle, useHeld, useHidden } from "../../lib/ticks";
+import { notify, toggle, useHeld, useHidden } from "../../lib/ticks";
 import { markRead, useReadPositions } from "../../lib/unread";
 import { useSpace } from "../../lib/use-space";
 
@@ -109,6 +111,18 @@ export default function SpaceScreen() {
     setNotice(problem ?? "");
     return problem === null;
   };
+  /** Nudge someone. A slip can be taken back from the notice for five seconds. */
+  const nudge = (targetId: string) => {
+    const target = view.members[targetId];
+    // Never yourself, never someone you blocked (you wouldn't see their reply).
+    if (!target || targetId === userId || blocked.has(targetId)) return;
+    const messageId = newId();
+    if (!run({ type: "nudge.send", payload: { messageId, targetId } })) return;
+    notify(`You nudged ${target.name} 👋`, () => {
+      run({ type: "nudge.undo", payload: { messageId } });
+    });
+  };
+  const setEnding = (text: string) => run({ type: "nudge.ending", payload: { text } });
   const complete = (item: Item) => setNotice(toggle(item, today, (c) => applyChange(id, userId, c)) ?? "");
   // "+ Add to <space>" reads plain words the same way quick add does ("gym 4x a week", "rent friday").
   const add = (text: string) => {
@@ -159,6 +173,7 @@ export default function SpaceScreen() {
       blocked={blocked}
       connected={connected}
       typing={typing}
+      onNudge={nudge}
       onReport={(m) => setPerson({ userId: m.authorId, messageId: m.id })}
       onReact={(messageId, emoji) => run({ type: "reaction.toggle", payload: { messageId, emoji } })}
       onSend={(body) => run({ type: "message.send", payload: { messageId: newId(), body } })}
@@ -215,6 +230,11 @@ export default function SpaceScreen() {
           member={Boolean(view.members[person.userId])}
           isOwner={isOwner}
           blocked={blocked.has(person.userId)}
+          isMe={person.userId === userId}
+          onNudge={() => {
+            setPerson(null);
+            nudge(person.userId);
+          }}
           wide={wide}
           onClose={() => setPerson(null)}
         />
@@ -226,6 +246,8 @@ export default function SpaceScreen() {
             online={online}
             userId={userId}
             spaceId={id}
+            ending={view.endings[userId] ?? ""}
+            onEnding={setEnding}
             onInvite={() => {
               setPeopleOpen(false);
               setInviting(true);
@@ -339,6 +361,8 @@ export default function SpaceScreen() {
               online={online}
               userId={userId}
               spaceId={id}
+              ending={view.endings[userId] ?? ""}
+              onEnding={setEnding}
               onInvite={() => setInviting(true)}
               onPerson={(uid) => setPerson({ userId: uid })}
             />
@@ -578,6 +602,9 @@ function People(props: {
   online: readonly string[];
   userId: string;
   spaceId: string;
+  /** Your nudge ending here, and how to change it (false if it didn't go through). */
+  ending: string;
+  onEnding: (text: string) => boolean;
   onInvite: () => void;
   onPerson: (userId: string) => void;
 }) {
@@ -607,7 +634,7 @@ function People(props: {
             disabled={self}
             onPress={() => props.onPerson(m.userId)}
             accessibilityRole={self ? undefined : "button"}
-            accessibilityLabel={self ? undefined : `${m.name}: report, block or remove`}
+            accessibilityLabel={self ? undefined : `${m.name}: nudge, report, block or remove`}
             style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 4 }}
           >
             <Avatar id={m.userId} name={m.name} size={28} online={here} />
@@ -623,6 +650,7 @@ function People(props: {
       <Pressable onPress={props.onInvite} accessibilityRole="button" style={{ paddingVertical: 6 }}>
         <Text style={{ fontSize: 14, fontWeight: "600", color: colors.blue }}>+ Invite people</Text>
       </Pressable>
+      {me ? <EndingEditor key={props.ending} ending={props.ending} onSave={props.onEnding} /> : null}
       {me?.role === "supporter" ? (
         leaving ? (
           <View style={{ gap: space.sm }}>
@@ -669,6 +697,9 @@ function PersonSheet(props: {
   member: boolean;
   isOwner: boolean;
   blocked: boolean;
+  isMe: boolean;
+  /** The way to nudge that works without a double tap. */
+  onNudge: () => void;
   wide: boolean;
   onClose: () => void;
 }) {
@@ -757,6 +788,9 @@ function PersonSheet(props: {
       ) : (
         <>
           <ProfileSummary userId={props.userId} self={false} />
+          {props.member && !props.blocked && !props.isMe ? (
+            <Button label={`Nudge ${props.name} 👋`} onPress={props.onNudge} />
+          ) : null}
           <Button label={`Report ${props.name}`} kind="secondary" onPress={() => setMode("report")} />
           <Button
             label={props.blocked ? `Unblock ${props.name}` : `Block ${props.name}`}
@@ -848,6 +882,7 @@ function Chat(props: {
   typing: readonly string[];
   onReport: (message: Message) => void;
   onReact: (messageId: string, emoji: string) => void;
+  onNudge: (userId: string) => void;
   /** Returns false when the message didn't go through, so the draft stays. */
   onSend: (body: string) => boolean;
   onTyping: () => void;
@@ -973,6 +1008,18 @@ function Chat(props: {
               nameOf={props.nameOf}
               authorName={props.view.members[r.message.authorId]?.name ?? "Someone"}
               pending={props.pendingIds.has(r.message.id)}
+              nudge={
+                r.message.kind === "nudge" && r.message.targetId
+                  ? nudgeLine({
+                      // Real names on every screen, so the ending ("and owes them a coffee") reads right.
+                      author: props.view.members[r.message.authorId]?.name ?? "Someone",
+                      target: props.view.members[r.message.targetId]?.name ?? "someone",
+                      ending: props.view.endings[r.message.targetId],
+                      targetBlocked: props.blocked.has(r.message.targetId),
+                    })
+                  : undefined
+              }
+              onNudge={props.onNudge}
               reactions={withoutBlocked(props.view.reactions[r.message.id] ?? {}, props.blocked)}
               userId={props.userId}
               picking={picker === r.message.id}
@@ -1112,6 +1159,9 @@ function MessageRow(props: {
   /** The author's real name, for their avatar (author says "You" for your own). */
   authorName: string;
   pending: boolean;
+  /** For a nudge: the whole line, ending included. */
+  nudge?: string;
+  onNudge: (userId: string) => void;
   reactions: Record<string, string[]>;
   userId: string;
   picking: boolean;
@@ -1192,6 +1242,26 @@ function MessageRow(props: {
   const time = props.pending ? "Sending…" : ago(m.createdAt);
   const big = m.kind === "text" && isBigEmoji(m.body);
 
+  // A nudge is a small line of its own, centered, with nothing to react to.
+  if (m.kind === "nudge") {
+    return (
+      <PopIn animate={props.animate} from="center">
+        <View
+          accessible
+          accessibilityLabel={props.nudge}
+          style={{
+            alignItems: "center",
+            paddingHorizontal: space.lg,
+            paddingVertical: 6,
+            opacity: props.pending ? 0.6 : 1,
+          }}
+        >
+          <Text style={{ fontSize: 13, color: colors.sub, textAlign: "center" }}>{props.nudge}</Text>
+        </View>
+      </PopIn>
+    );
+  }
+
   const reflection = readReflection(m);
   if (reflection) {
     const parts = [
@@ -1211,7 +1281,16 @@ function MessageRow(props: {
           opacity: props.pending ? 0.6 : 1,
         }}
       >
-        <Avatar id={m.authorId} name={props.authorName} size={28} />
+        {mine ? (
+          <Avatar id={m.authorId} name={props.authorName} size={28} />
+        ) : (
+          <NudgeAvatar
+            id={m.authorId}
+            name={props.authorName}
+            onNudge={() => props.onNudge(m.authorId)}
+            onTap={props.picking ? props.onPick : undefined}
+          />
+        )}
         <View style={{ flex: 1, minWidth: 0, gap: 6, alignItems: "flex-start" }}>
           <View
             onPointerEnter={hoverIn}
@@ -1410,7 +1489,12 @@ function MessageRow(props: {
         {/* Your lines sit on the right. Other people's runs carry one avatar, at the bottom, like iMessage. */}
         {mine ? null : props.last ? (
           <View style={{ alignSelf: "flex-end", marginBottom: hasReactions ? 32 : 18 }}>
-            <Avatar id={m.authorId} name={props.authorName} size={28} />
+            <NudgeAvatar
+              id={m.authorId}
+              name={props.authorName}
+              onNudge={() => props.onNudge(m.authorId)}
+              onTap={props.picking ? props.onPick : undefined}
+            />
           </View>
         ) : (
           <View style={{ width: 28 }} />

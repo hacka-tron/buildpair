@@ -53,8 +53,12 @@ export const Item = z.object({
 });
 export type Item = z.infer<typeof Item>;
 
-/** "reflection": a weekly look back; its body is JSON with `wins`, `blockers` and `next` (see Reflection). */
-export const MessageKind = z.enum(["text", "update", "completion", "skip", "reflection"]);
+/**
+ * "reflection": a weekly look back; its body is JSON with `wins`, `blockers` and `next` (see Reflection).
+ * "nudge": the author nudged `targetId`; it has no text, because the ending shown is the nudged person's
+ * own, read when the line is drawn.
+ */
+export const MessageKind = z.enum(["text", "update", "completion", "skip", "reflection", "nudge"]);
 export type MessageKind = z.infer<typeof MessageKind>;
 
 export const Reflection = z.object({
@@ -72,6 +76,8 @@ export const Message = z.object({
   kind: MessageKind,
   body: z.string().max(4000),
   itemId: Ulid.nullable(),
+  /** Nudges only: who was nudged. Every other line, and lines saved before nudges existed, has none. */
+  targetId: UserId.optional(),
   createdAt: Timestamp,
 });
 export type Message = z.infer<typeof Message>;
@@ -81,3 +87,33 @@ export type Role = z.infer<typeof Role>;
 
 export const Member = z.object({ userId: UserId, role: Role, name: z.string().max(80) });
 export type Member = z.infer<typeof Member>;
+
+/** The longest ending a person can set for nudges ("and owes them a coffee"), counted in code points (see endingLength). */
+export const NUDGE_ENDING_MAX = 40;
+
+/** Code points, not UTF-16 units, so an emoji counts once. The app's counter and the server's cap both use this. */
+export const endingLength = (text: string) => [...text].length;
+
+/** Control characters (line breaks, tabs, U+0085), line and paragraph separators, and direction marks and overrides. */
+const HIDDEN_FORMATTING = /[\p{Cc}\u2028\u2029\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
+/** A character someone can see: not a space, a control or format character (joiners, zero-width), or a blank filler. */
+const SEEN = /[^\p{White_Space}\p{Cc}\p{Cf}\u2800\u3164\uFFA0\u115F\u1160\u180E]/u;
+
+/** The same text without the characters an ending can't have. A line break or tab becomes a space. */
+export const plainEnding = (text: string) =>
+  text.replace(/[\t\r\n\u0085\u2028\u2029]+/g, " ").replace(new RegExp(HIDDEN_FORMATTING, "gu"), "");
+
+const endingRules = <T extends z.ZodType<string>>(text: T) =>
+  text
+    .refine(
+      (t) => endingLength(t) <= NUDGE_ENDING_MAX,
+      `An ending is at most ${NUDGE_ENDING_MAX} characters.`,
+    )
+    .refine((t) => !HIDDEN_FORMATTING.test(t), "An ending is one plain line.")
+    // Empty clears it. Anything else needs something to see.
+    .refine((t) => t === "" || SEEN.test(t), "An ending needs some visible text.");
+
+/** An ending as typed: trimmed, and empty means none. */
+export const Ending = endingRules(z.string().trim());
+/** An ending as stored in an event. */
+export const StoredEnding = endingRules(z.string());
