@@ -161,8 +161,18 @@ export function useSpaceViews(ids: readonly string[], userId: string): Record<st
  * Returns why it didn't happen, or null when it did.
  */
 export function applyChange(spaceId: string, userId: string, change: Change): string | null {
+  return dispatchChange(spaceId, userId, change).problem;
+}
+
+/** The same, and the change's ID, so the caller can tell later whether the server took it. */
+export function dispatchChange(
+  spaceId: string,
+  userId: string,
+  change: Change,
+): { problem: string | null; id: string | null } {
   const sync = getSync(spaceId, userId);
-  if (!sync.getSnapshot().view.members[userId]) return "Still loading that space. Try again in a moment.";
+  if (!sync.getSnapshot().view.members[userId])
+    return { problem: "Still loading that space. Try again in a moment.", id: null };
   const result = sync.dispatch(change);
-  return result.ok ? null : result.reason;
+  return result.ok ? { problem: null, id: result.id } : { problem: result.reason, id: null };
 }

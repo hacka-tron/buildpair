@@ -6,7 +6,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { type Context, Hono, type Next } from "hono";
 import { cors } from "hono/cors";
 import { z } from "zod";
-import { createAuth, MIN_PASSWORD, NOT_INVITED, USE_PASSWORD } from "./auth";
+import { createAuth, NOT_INVITED, USE_PASSWORD } from "./auth";
 import {
   accountErasures,
   blocks,
@@ -150,37 +150,75 @@ async function ensureTestAccount(ctx: AuthContext, login: { name: string; email:
 
 // Confirming an email takes the password too, and that password becomes the account's. Otherwise someone
 // could sign up first with another person's email and their own password, wait for the real owner to
-// confirm it, and keep a way in. Unconfirmed accounts can't sign in, so there are no other sessions to end.
+// confirm it, and keep a way in. The order is what keeps that true when something fails: check the password's
+// length and the code (without using it up), save the password, and only then let Better Auth use the code,
+// confirm the email and sign the person in. If saving the password fails the account is still unconfirmed
+// (so nobody can sign in) and the code is unused, so trying again works. If checking the code fails, nothing
+// was saved, but the code may have been lost, so the person may need a new one.
+// The answers written here carry `message` as well as `code`, because the sign-in screen shows `message`.
 app.post("/api/auth/email-otp/verify-email", async (c) => {
   const body = await jsonBody(c);
   const password = body?.password;
-  if (typeof body?.email !== "string" || typeof password !== "string" || !password)
-    return c.json(err("PASSWORD_REQUIRED", "Enter your password with the code."), 400);
-  if (password.length < MIN_PASSWORD)
-    return c.json(
-      err("PASSWORD_TOO_SHORT", `Use at least ${MIN_PASSWORD} characters for your password.`),
-      400,
-    );
+  const otp = body?.otp;
+  const fail = (code: string, message: string, status: 400 | 500) =>
+    c.json({ ...err(code, message), message }, status);
+  if (typeof body?.email !== "string" || typeof otp !== "string" || typeof password !== "string" || !password)
+    return fail("PASSWORD_REQUIRED", "Enter your password with the code.", 400);
   const auth = createAuth(c.env);
-  const res = await auth.handler(c.req.raw);
-  if (!res.ok) return res;
   const ctx = await auth.$context;
-  const found = await ctx.internalAdapter.findUserByEmail(body.email.trim().toLowerCase(), {
-    includeAccounts: true,
-  });
-  if (found) {
-    const hash = await ctx.password.hash(password);
-    if (found.accounts.some((a) => a.providerId === "credential"))
-      await ctx.internalAdapter.updatePassword(found.user.id, hash);
-    else
-      await ctx.internalAdapter.linkAccount({
-        userId: found.user.id,
-        providerId: "credential",
-        accountId: found.user.id,
-        password: hash,
-      });
+  const { minPasswordLength, maxPasswordLength } = ctx.password.config;
+  if (password.length < minPasswordLength)
+    return fail("PASSWORD_TOO_SHORT", `Use at least ${minPasswordLength} characters for your password.`, 400);
+  if (password.length > maxPasswordLength)
+    return fail("PASSWORD_TOO_LONG", `Use at most ${maxPasswordLength} characters for your password.`, 400);
+  const email = body.email.trim().toLowerCase();
+  let checked: Response;
+  try {
+    checked = await auth.api.checkVerificationOTP({
+      body: { email, type: "email-verification", otp },
+      asResponse: true,
+    });
+  } catch {
+    // The database error would carry the email, so say only that it happened.
+    console.error("Checking a confirmation code failed");
+    return fail(
+      "OTP_CHECK_FAILED",
+      "We couldn't check your code. Try again in a moment, or ask for a new code.",
+      500,
+    );
   }
-  return res;
+  if (!checked.ok) return checked;
+  // Hash before reading the account, so what we read is as fresh as the write that follows.
+  const hash = await ctx.password.hash(password);
+  const found = await ctx.internalAdapter.findUserByEmail(email, { includeAccounts: true });
+  if (found) {
+    // Someone else with the same code confirmed it while we were hashing. That password is theirs now, and a
+    // confirmed account is never changed from here. Answer as for a code that's no longer good.
+    if (found.user.emailVerified)
+      return fail("INVALID_OTP", "That code isn't right. Check the email, or ask for a new code.", 400);
+    try {
+      // Sessions made with the old password end here, whatever state the account was in.
+      await ctx.internalAdapter.deleteUserSessions(found.user.id);
+      if (found.accounts.some((a) => a.providerId === "credential"))
+        await ctx.internalAdapter.updatePassword(found.user.id, hash);
+      else
+        await ctx.internalAdapter.linkAccount({
+          userId: found.user.id,
+          providerId: "credential",
+          accountId: found.user.id,
+          password: hash,
+        });
+    } catch {
+      // The database error would carry the saved password hash, so say only that it happened.
+      console.error("Saving a password while confirming an email failed");
+      return fail(
+        "PASSWORD_NOT_SAVED",
+        "We couldn't save your password, and your code is still good. Try again in a moment.",
+        500,
+      );
+    }
+  }
+  return auth.handler(c.req.raw);
 });
 
 export const PROFILE_LIMITS = { name: 80, building: 140, image: 500 } as const;

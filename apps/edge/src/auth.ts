@@ -12,6 +12,7 @@ import { type Env, isEmailAllowed, testLogin } from "./env";
 export const TEST_OTP = "424242";
 
 export const MIN_PASSWORD = 8;
+export const MAX_PASSWORD = 128;
 
 export const USE_PASSWORD = {
   code: "USE_PASSWORD",
@@ -57,6 +58,7 @@ export function createAuth(env: Env) {
       enabled: true,
       requireEmailVerification: true,
       minPasswordLength: MIN_PASSWORD,
+      maxPasswordLength: MAX_PASSWORD,
       revokeSessionsOnPasswordReset: true,
     },
     emailVerification: { autoSignInAfterVerification: true, sendOnSignIn: false },

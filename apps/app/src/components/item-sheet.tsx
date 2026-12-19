@@ -1,16 +1,24 @@
 import { newId, type SpaceState, weekProgress } from "@buildpair/domain";
 import type { Item } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { ApiError, moveItem } from "../lib/api";
 import { dueLabel } from "../lib/format";
-import { useSpaces } from "../lib/spaces";
+import { leaveStep, NOTES_MAX, type NotesState, settleNotes, startNotes, startSave } from "../lib/notes";
+import { dispatchChange, useSpaces } from "../lib/spaces";
 import { colors, radius, space } from "../lib/theme";
 import { deleteLater, toggle } from "../lib/ticks";
+import { usePendingIds } from "../lib/use-space";
 import { ItemRow, Sheet, Tag } from "./kit";
 import { type Schedule, SchedulePanel } from "./schedule";
 import { Button, ErrorText } from "./ui";
+
+const CHOOSE_NOTES =
+  "The notes were changed somewhere else while you were typing. Choose which to keep first.";
+const WAIT_NOTES = "Your latest notes are still being saved. Try again in a moment.";
+const NOT_SAVED_NOTES =
+  "These notes couldn't be saved. What you typed is still here, and it saves again when you tap away.";
 
 type Mode = null | "skip" | "wont" | "update" | "edit" | "move";
 
@@ -41,16 +49,32 @@ export function ItemSheet(props: {
   const [text, setText] = useState("");
   const [step, setStep] = useState("");
   const [notes, setNotes] = useState(item?.notes ?? "");
+  // What we know about the saved notes: the confirmed text the field started from, and a save on its way.
+  const [ns, setNs] = useState<NotesState>(() => startNotes(item?.notes ?? ""));
+  const pendingIds = usePendingIds(props.spaceId, props.userId);
   const [error, setError] = useState("");
   const [moving, setMoving] = useState(false);
   // One ID per destination, so tapping it again after a failure finishes the same move.
   const moveIds = useRef<Record<string, string>>({});
   const { spaces } = useSpaces();
 
-  if (!item) return null;
-
   // Read the live copy so the sheet updates as steps are ticked.
-  const live = view?.items[item.id] ?? item;
+  const live = view?.items[item?.id ?? ""] ?? item;
+  const savedNotes = live?.notes ?? "";
+  const settled = settleNotes(ns, {
+    typed: notes,
+    saved: savedNotes,
+    pending: pendingIds,
+  });
+  const choice = settled.choice;
+  useEffect(() => {
+    // Notes changed elsewhere show up if nothing was typed here; a save the server took or refused is settled.
+    const n = settled.state;
+    if (n.base !== ns.base || n.saving !== ns.saving || n.notSaved !== ns.notSaved) setNs(n);
+    if (settled.typed !== notes) setNotes(settled.typed);
+  });
+
+  if (!item || !live) return null;
   const mine = live.ownerId === props.userId;
   const open = live.status === "open";
   const shared = live.visibility === "space";
@@ -66,11 +90,71 @@ export function ItemSheet(props: {
     after?.();
   };
 
+  // Sends the typed notes and remembers which change it was, so the server's answer can be told apart
+  // from this device's own guess. Says whether it could be sent; if not, the words stay in the field.
+  const sendNotes = (): boolean => {
+    const { problem, id } = dispatchChange(props.spaceId, props.userId, {
+      type: "item.edit",
+      payload: { itemId: live.id, notes: notes.trim() },
+    });
+    if (problem || !id) {
+      setError(problem ?? "Couldn't save the notes. Try again.");
+      return false;
+    }
+    setError("");
+    setNs(startSave(settled.state, id, notes));
+    return true;
+  };
   // Saved when you leave the field, like Things and Reminders.
   const saveNotes = () => {
-    if (notes.trim() === live.notes) return;
-    run({ type: "item.edit", payload: { itemId: live.id, notes: notes.trim() } });
+    if (mine && open && choice === "save") sendNotes();
   };
+  const takeSavedNotes = () => {
+    setNotes(live.notes);
+    setNs(startNotes(live.notes));
+  };
+
+  // Before anything that leaves the sheet or acts on the item: save the typed notes, or say why they
+  // can't be left yet. Stays where it is, so a form being filled in is not thrown away.
+  const readyToLeave = (): boolean => {
+    if (!(mine && open)) return true;
+    const step = leaveStep(choice);
+    if (step === "go") return true;
+    if (step === "save") return sendNotes();
+    setError(CHOOSE_NOTES);
+    return false;
+  };
+  const close = () => {
+    if (readyToLeave()) props.onClose();
+  };
+
+  // The two versions of the notes, to choose between. Shown in every view of the sheet.
+  const conflictBox =
+    mine && open && choice === "conflict" ? (
+      <View
+        style={{
+          gap: space.sm,
+          padding: space.md,
+          borderRadius: radius.card,
+          borderWidth: 1,
+          borderColor: colors.line,
+        }}
+      >
+        <Text style={{ fontSize: 14, color: colors.ink }}>
+          These notes were changed somewhere else while you were typing. What you typed is kept. The saved
+          notes now say:
+        </Text>
+        <Text selectable style={{ fontSize: 14, lineHeight: 20, color: colors.sub }}>
+          {live.notes || "(empty)"}
+        </Text>
+        <Text style={{ fontSize: 14, color: colors.ink }}>What you typed:</Text>
+        <Text selectable style={{ fontSize: 14, lineHeight: 20, color: colors.sub }}>
+          {notes.trim() || "(empty)"}
+        </Text>
+        <Button label="Keep what I typed" onPress={sendNotes} />
+        <Button label="Use the saved notes" kind="secondary" onPress={takeSavedNotes} />
+      </View>
+    ) : null;
 
   // Deleted after the Undo notice, so a slip costs nothing. A goal takes its steps.
   const remove = () => {
@@ -82,6 +166,7 @@ export function ItemSheet(props: {
   };
 
   const confirm = () => {
+    if (!readyToLeave()) return;
     const reason = text.trim() || null;
     if (mode === "skip")
       run({ type: "item.skip", payload: { itemId: live.id, on: props.today, reason } }, props.onClose);
@@ -93,6 +178,10 @@ export function ItemSheet(props: {
   if (mode === "move") {
     const others = (spaces ?? []).filter((sp) => sp.id !== props.spaceId);
     const moveTo = async (toSpaceId: string) => {
+      // The server moves what it has, so notes still on their way would be lost.
+      const notesOnTheWay = mine && open && (choice === "save" || choice === "wait");
+      if (!readyToLeave()) return;
+      if (notesOnTheWay) return setError(WAIT_NOTES);
       setMoving(true);
       setError("");
       try {
@@ -107,7 +196,7 @@ export function ItemSheet(props: {
       }
     };
     return (
-      <Sheet visible onClose={props.onClose} title="Move to" wide={props.wide}>
+      <Sheet visible onClose={close} title="Move to" wide={props.wide}>
         <Text style={{ fontSize: 13, color: colors.sub }}>
           {live.kind === "goal" ? "Its steps go with it. " : ""}
           {shared ? "Its chat lines stay here." : "It stays private there too."}
@@ -128,6 +217,7 @@ export function ItemSheet(props: {
           ))
         )}
         <ErrorText>{error}</ErrorText>
+        {conflictBox}
         <Button label="Back" kind="secondary" disabled={moving} onPress={() => setMode(null)} />
       </Sheet>
     );
@@ -135,26 +225,19 @@ export function ItemSheet(props: {
 
   if (mode === "edit")
     return (
-      <Sheet visible onClose={props.onClose} title="Edit" wide={props.wide}>
+      <Sheet visible onClose={close} title="Edit" wide={props.wide}>
         <EditItem
           item={live}
           onCancel={() => setMode(null)}
           apply={(change) => run(change, () => setMode(null))}
         />
+        {conflictBox}
         <ErrorText>{error}</ErrorText>
       </Sheet>
     );
 
   return (
-    <Sheet
-      visible
-      onClose={() => {
-        if (mine && open) saveNotes();
-        props.onClose();
-      }}
-      title={live.title}
-      wide={props.wide}
-    >
+    <Sheet visible onClose={close} title={live.title} wide={props.wide}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
         <Tag tone="blue">{live.kind === "todo" ? "To-do" : live.kind === "habit" ? "Habit" : "Goal"}</Tag>
         <Text style={{ fontSize: 14, color: colors.sub }}>{describe(live, steps, props.today)}</Text>
@@ -202,29 +285,57 @@ export function ItemSheet(props: {
       ) : null}
 
       {mine && open ? (
-        <TextInput
-          value={notes}
-          onChangeText={setNotes}
-          onBlur={saveNotes}
-          placeholder="Notes"
-          placeholderTextColor={colors.faint}
-          accessibilityLabel="Notes"
-          multiline
-          style={{
-            fontSize: 14,
-            lineHeight: 20,
-            color: colors.ink,
-            minHeight: 44,
-            paddingVertical: space.sm,
-            textAlignVertical: "top",
-            outlineColor: colors.royal,
-          }}
-        />
-      ) : live.notes ? (
-        <Text selectable style={{ fontSize: 14, lineHeight: 20, color: colors.ink }}>
-          {live.notes}
-        </Text>
-      ) : null}
+        <>
+          <TextInput
+            value={notes}
+            onChangeText={setNotes}
+            onBlur={saveNotes}
+            maxLength={NOTES_MAX}
+            placeholder="Notes"
+            placeholderTextColor={colors.faint}
+            accessibilityLabel="Notes"
+            multiline
+            style={{
+              fontSize: 14,
+              lineHeight: 20,
+              color: colors.ink,
+              minHeight: 44,
+              paddingVertical: space.sm,
+              textAlignVertical: "top",
+              outlineColor: colors.royal,
+            }}
+          />
+          {settled.state.notSaved && choice === "save" ? <ErrorText>{NOT_SAVED_NOTES}</ErrorText> : null}
+          {conflictBox}
+        </>
+      ) : (
+        <>
+          {live.notes ? (
+            <Text selectable style={{ fontSize: 14, lineHeight: 20, color: colors.ink }}>
+              {live.notes}
+            </Text>
+          ) : null}
+          {/* Finished or closed elsewhere while typing: keep the words in sight so they can be copied. */}
+          {mine && notes.trim() && notes.trim() !== live.notes.trim() ? (
+            <View
+              style={{
+                gap: space.sm,
+                padding: space.md,
+                borderRadius: radius.card,
+                borderWidth: 1,
+                borderColor: colors.line,
+              }}
+            >
+              <Text style={{ fontSize: 14, color: colors.ink }}>
+                This was closed while you were typing, so these notes could not be saved. What you typed:
+              </Text>
+              <Text selectable style={{ fontSize: 14, lineHeight: 20, color: colors.sub }}>
+                {notes.trim()}
+              </Text>
+            </View>
+          ) : null}
+        </>
+      )}
 
       {live.kind === "goal" ? (
         <View>
@@ -331,7 +442,7 @@ export function ItemSheet(props: {
             }
             kind={doneToday ? "secondary" : "primary"}
             onPress={() => {
-              saveNotes();
+              if (!readyToLeave()) return;
               const problem = toggle(live, props.today, props.apply);
               if (problem) setError(problem);
               else props.onClose();
