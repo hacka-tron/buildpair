@@ -73,8 +73,27 @@ let waiting: Reminder[] = [];
 /** Sheets open right now. They cover the notice, so reminders wait until they close. */
 let sheets = 0;
 
+/** Reminders that a notification has shown (the service worker, with every tab out of view), and when. */
+const notified = new Map<string, number>();
+/** A reminder that shows up in the app this soon after its notification is the same one. */
+const NOTIFIED_MS = 60_000;
+const notifiedKey = (o: Reminder["open"]) => `${o.spaceId}/${o.itemId}`;
+
+/**
+ * A notification showed this reminder, so a tab that was out of view and is waiting to show it doesn't show it
+ * again when it comes back. One that hears of it later is told to skip it (see `remind`).
+ */
+export function shownAsNotification(open: Reminder["open"]) {
+  const now = Date.now();
+  for (const [k, at] of notified) if (now - at > NOTIFIED_MS) notified.delete(k);
+  notified.set(notifiedKey(open), now);
+  waiting = waiting.filter((r) => notifiedKey(r.open) !== notifiedKey(open));
+}
+
 /** Show a reminder in the same place: now, or once nothing covers it and the page is looked at. */
 export function remind(say: Reminder["say"], open: Reminder["open"]) {
+  const at = notified.get(notifiedKey(open));
+  if (at !== undefined && Date.now() - at <= NOTIFIED_MS) return;
   waiting.push({ say, open });
   nextReminder();
 }
@@ -98,6 +117,7 @@ function putBack() {
 /** Forget every reminder waiting or showing (someone signed out). */
 export function dropReminders() {
   waiting = [];
+  notified.clear();
   if (notice?.open) dismiss(notice.id);
 }
 

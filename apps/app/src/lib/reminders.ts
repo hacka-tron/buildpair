@@ -84,7 +84,7 @@ async function load(userId: string) {
   }
   ready = true;
   save();
-  flush();
+  void flush();
   emit();
 }
 
@@ -103,9 +103,29 @@ export function resetReminders() {
   emit();
 }
 
-/** Send what the hub doesn't have yet. `all` also asks for every reminder back (once per connect). */
-function flush(all = false) {
-  const waiting = Object.entries(unsent);
+/**
+ * Send what the hub doesn't have yet. `all` also asks for every reminder back (once per connect). Before that, a
+ * choice is not sent when the device's storage holds a newer one for the same item (another tab that was offline
+ * as well made it, and sending this older one after it would bring the older choice back). That newer one is
+ * sent in its place.
+ */
+async function flush(all = false) {
+  const who = owner;
+  await writing;
+  const kept = await read(remindersUnsentKey(who));
+  if (owner !== who) return;
+  for (const [id, mine] of Object.entries(unsent)) {
+    const newer = ReminderSet.safeParse(kept[id]);
+    // The newer one is taken as this tab's own, so the screen shows it and it goes out even if that tab is closed.
+    if (newer.success && Date.parse(newer.data.at) > Date.parse(mine.at)) unsent[id] = newer.data;
+  }
+  emit();
+  flushNow(unsent, all);
+}
+
+/** Send these choices (in pieces the hub takes), with the hello first when `all`. Stops when the socket isn't open. */
+function flushNow(choices: Record<string, ReminderSet>, all: boolean) {
+  const waiting = Object.entries(choices);
   for (let i = 0; i < waiting.length || all; i += MAX_REMINDERS_PER_MESSAGE) {
     const set = Object.fromEntries(waiting.slice(i, i + MAX_REMINDERS_PER_MESSAGE));
     if (!sender?.({ t: "remind", zone: deviceZone(), set, ...(all ? { all } : {}) })) return;
@@ -117,7 +137,9 @@ function flush(all = false) {
 export function connectReminders(userId: string, send: (msg: InboxClientMessage) => boolean) {
   void load(userId);
   sender = send;
-  flush(true);
+  // Before the device's own choices are read there are none to send: only the hello goes, and `load` sends the rest.
+  if (!ready) flushNow({}, true);
+  else void flush(true);
 }
 
 /** Set a reminder on one of your items, or take it off (null). */
@@ -226,24 +248,46 @@ type Source = { getSnapshot(): { view: SpaceState }; subscribe(l: () => void): (
  * a hidden tab), so what it says is worked out when it shows, and it is dropped when the item was closed, moved to
  * another time or is gone by then.
  */
-export function showDue(userId: string, spaceId: string, itemId: string, space: Source) {
+export function showDue(
+  userId: string,
+  spaceId: string,
+  itemId: string,
+  space: Source,
+  /** What the room had for the item when the reminder fired. Absent from an older server. */
+  due?: { dueOn?: string | null; dueTime?: string | null },
+) {
   const find = () => space.getSnapshot().view.items[itemId];
-  /** The day and time it is about: what the item had when it was first seen here. */
-  let about: string | null = null;
   const when = (item: { dueOn: string | null; dueTime: string | null }) => `${item.dueOn} ${item.dueTime}`;
+  /**
+   * The day and time it is about. The room's word when it gave one, so a copy of the item that is behind (it was
+   * offline when the date changed) doesn't set it wrong and get the reminder dropped when it catches up. Otherwise
+   * what the item had when it was first seen here.
+   */
+  const told = due && due.dueOn !== undefined ? { dueOn: due.dueOn, dueTime: due.dueTime ?? null } : null;
+  let about: string | null = told ? when(told) : null;
+  let caughtUp = false;
+  /** This device has had the item. Then its going missing means it was deleted or moved, not that it hasn't arrived. */
+  let seen = false;
   const say = (): string | null => {
     // Signed out, or someone else is here since it was due.
     if (owner !== userId) return null;
     const item = find();
-    if (!item) return about === null ? "You have a reminder" : null;
+    if (!item) return seen ? null : "You have a reminder";
+    seen = true;
     about ??= when(item);
-    if (when(item) !== about || !stillToDo(item, space.getSnapshot().view.items)) return null;
-    return reminderText(item, localToday());
+    const same = when(item) === about;
+    // A copy that is behind still holds the old date. Until it has caught up with the room's, it isn't judged by it.
+    // After that, any other date is a change made later, and the reminder is dropped.
+    if (same) caughtUp = true;
+    else if (!told || caughtUp) return null;
+    if (!stillToDo(item, space.getSnapshot().view.items)) return null;
+    return reminderText({ ...item, ...(told ?? {}) }, localToday());
   };
   const show = (): boolean => {
     const item = find();
     if (!item && owner === userId) return false;
-    if (item) about = when(item);
+    if (item) seen = true;
+    if (item && !told) about = when(item);
     remind(say, { spaceId, itemId });
     return true;
   };

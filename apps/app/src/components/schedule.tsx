@@ -7,6 +7,7 @@ import { daysBetween, dueLabel, localToday, repeatLabel, timeLabel } from "../li
 import { choiceShown, deviceZone, reminderChoices } from "../lib/reminders";
 import { radius, space, useColors } from "../lib/theme";
 import { Chip, ChipRow, Icon } from "./kit";
+import { ReminderNotifications } from "./notifications";
 import { Text, TextInput } from "./text";
 
 /**
@@ -274,7 +275,6 @@ function RemindRow(props: {
   value: ReminderChoice | null;
   onChange: (next: ReminderChoice | null) => void;
 }) {
-  const colors = useColors();
   const { dueOn, dueTime, value } = props;
   const shown = value && choiceShown(value, dueTime);
   const passed = value !== null && reminderAt(dueOn, dueTime, value, deviceZone()) <= Date.now();
@@ -290,9 +290,7 @@ function RemindRow(props: {
           </Chip>
         ))}
       </ChipRow>
-      <Text style={{ fontSize: 12, color: colors.sub }}>
-        {passed ? "That time has already passed." : "Reminders show while Buildpair is open."}
-      </Text>
+      <ReminderNotifications reminder={value !== null} passed={passed} />
     </View>
   );
 }

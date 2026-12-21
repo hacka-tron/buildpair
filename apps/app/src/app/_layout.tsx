@@ -1,4 +1,4 @@
-import { Stack } from "expo-router";
+import { router, Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef } from "react";
 import { ActivityIndicator, type GestureResponderEvent, Platform, useColorScheme, View } from "react-native";
@@ -7,6 +7,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useAppFonts } from "../lib/app-fonts";
 import { authClient } from "../lib/auth";
 import { usePerson } from "../lib/person";
+import { listenToNotifications } from "../lib/push";
 import { pointerSeen, touchEnded, touchMoved, touchStarted } from "../lib/swipe";
 import { PALETTES, PaletteProvider, pickScheme } from "../lib/theme";
 import { useInbox } from "../lib/use-space";
@@ -54,6 +55,8 @@ export default function RootLayout() {
       document.removeEventListener("pointercancel", end, true);
     };
   }, []);
+  // Pressing a notification while a tab is open brings that tab to the item or the requests.
+  useEffect(() => listenToNotifications((path) => router.push(path as never)), []);
   const { data: session, isPending } = authClient.useSession();
   // Requests name the person this screen is drawn for, and the screens start again when it changes to someone else.
   const ready = usePerson(session?.user.id ?? "", !isPending);

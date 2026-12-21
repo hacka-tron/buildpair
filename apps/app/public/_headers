@@ -7,3 +7,9 @@ https://:worker.:subdomain.workers.dev/*
 # The typeface files change rarely, so a week is fine.
 /fonts/*
   Cache-Control: public, max-age=604800
+
+# The service worker is looked up fresh every time, so a change reaches every browser right away. It does
+# notifications only and caches nothing.
+/sw.js
+  Cache-Control: no-cache
+  Content-Type: text/javascript; charset=utf-8

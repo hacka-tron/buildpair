@@ -1,5 +1,6 @@
 import { SpaceSync } from "@buildpair/sync";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { reconcilePush } from "./push";
 import { connectReminders, mergeReminders, showDue } from "./reminders";
 import { requestsChanged } from "./request-notices";
 import { clearCopies, spaceStorage } from "./storage";
@@ -94,6 +95,8 @@ export function useInbox(userId: string) {
     if (signedIn && signedIn !== userId) clearAfterSwitch(signedIn);
     signedIn = userId;
     if (!userId) return;
+    // A browser that was set up for another person stops getting theirs, and this person's own is kept up to date.
+    void reconcilePush(userId).catch(() => undefined);
     const forSpace = (spaceId: string) => syncs.get(`${userId}:${spaceId}`);
     stopInbox?.();
     const stop = connectInbox(userId, {
@@ -101,7 +104,7 @@ export function useInbox(userId: string) {
       onReads: (reads, all) => mergeReads(userId, reads, all),
       onRequests: requestsChanged,
       onReminders: (msg) => mergeReminders(userId, msg),
-      onDue: (spaceId, itemId) => showDue(userId, spaceId, itemId, getSync(spaceId, userId)),
+      onDue: (spaceId, itemId, due) => showDue(userId, spaceId, itemId, getSync(spaceId, userId), due),
       onOpen: (send) => {
         connectReads(userId, send);
         connectReminders(userId, send);

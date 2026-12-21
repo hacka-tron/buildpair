@@ -1,0 +1,82 @@
+// Buildpair's service worker. It does notifications and nothing else: no fetch handler, no caching, so a deploy
+// reaches everybody at once. It runs only for people who turned notifications on in this browser.
+
+// A new version takes over at once, so what it does is never older than the page that asked for it.
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+
+const ID = /^[0-9A-Za-z]{1,40}$/;
+const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
+
+/** What a push says, read defensively. Only our server can make one for this browser, but nothing is trusted. */
+function read(event) {
+  try {
+    const m = event.data ? event.data.json() : null;
+    if (!m || typeof m !== "object") return null;
+    const kind = m.k === "reminder" || m.k === "request" ? m.k : null;
+    if (!kind || !ID.test(text(m.spaceId, 41))) return null;
+    const itemId = typeof m.itemId === "string" && ID.test(m.itemId) ? m.itemId : null;
+    if (kind === "reminder" && !itemId) return null;
+    return {
+      kind,
+      title: text(m.title, 100) || "Buildpair",
+      body: text(m.body, 300),
+      tag: text(m.tag, 100) || kind,
+      spaceId: m.spaceId,
+      itemId,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Where pressing a notification goes: the item, or the Spaces list where join requests wait. */
+const pathFor = (d) => (d.kind === "reminder" ? `/spaces/${d.spaceId}?item=${d.itemId}` : "/spaces");
+
+self.addEventListener("push", (event) => event.waitUntil(onPush(event)));
+
+async function onPush(event) {
+  const message = read(event);
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  // A Buildpair tab in view already shows it inside the app, so no notification shows on top of it.
+  if (windows.some((w) => w.visibilityState === "visible")) return;
+  // Every push shows something (Safari allows nothing else), so one we can't read still says so.
+  const d = message || {
+    kind: "reminder",
+    title: "Buildpair",
+    body: "You have something new.",
+    tag: "buildpair",
+    spaceId: "",
+    itemId: null,
+  };
+  await self.registration.showNotification(d.title, {
+    body: d.body,
+    tag: d.tag,
+    data: message ? { kind: d.kind, spaceId: d.spaceId, itemId: d.itemId } : { kind: "other" },
+  });
+  // Tabs that are hidden would show the reminder later, when they come back into view. It has been shown.
+  if (message && d.kind === "reminder")
+    for (const w of windows) w.postMessage({ t: "notified", spaceId: d.spaceId, itemId: d.itemId });
+}
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(onClick(event.notification.data || {}));
+});
+
+async function onClick(data) {
+  const ok =
+    data.kind === "reminder"
+      ? ID.test(data.spaceId || "") && ID.test(data.itemId || "")
+      : data.kind === "request";
+  const path = ok ? pathFor(data) : "/";
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const open = windows.find((w) => new URL(w.url).origin === self.location.origin);
+  if (!open) {
+    await self.clients.openWindow(path);
+    return;
+  }
+  // The open tab goes there itself, so nothing is lost by a reload.
+  await open.focus();
+  open.postMessage({ t: "open", path });
+}
