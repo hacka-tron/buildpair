@@ -24,7 +24,7 @@ export function canSee(state: SpaceState, userId: UserId, event: SpaceEvent): bo
       return visibleTo(state, userId, event.payload.itemId);
     case "item.visibility":
       // Going private carries only IDs. Here everyone may get it, and a catch-up then keeps it from people
-      // whose device never held the item (`onlyWhatTheyHad` in the room). Going shared carries the items,
+      // who joined after it (`eventsAfter` in the room). Going shared carries the items,
       // so it goes only to people who may see them now.
       return event.payload.visibility === "owner" || visibleTo(state, userId, event.payload.itemIds[0]);
     case "item.moved":
