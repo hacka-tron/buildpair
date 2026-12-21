@@ -6,10 +6,11 @@ import { Button, ErrorText } from "../components/ui";
 import { pressedState } from "../lib/accessibility";
 import { type Listing, listDiscover, offerSupport } from "../lib/api";
 import { useSpaces } from "../lib/spaces";
-import { colors, radius, space } from "../lib/theme";
+import { radius, space, useColors } from "../lib/theme";
 
 /** Spaces other people chose to show, and a way to offer them support. */
 export default function Discover() {
+  const colors = useColors();
   const wide = useWide();
   const [query, setQuery] = useState("");
   const [listings, setListings] = useState<Listing[] | null>(null);
@@ -95,6 +96,7 @@ export default function Discover() {
 }
 
 function ListingCard({ listing: l, onOffered }: { listing: Listing; onOffered: () => void }) {
+  const colors = useColors();
   const { spaces } = useSpaces();
   const mine = (spaces ?? []).filter((s) => s.role === "owner");
   const [mutual, setMutual] = useState<string | undefined>(undefined);
