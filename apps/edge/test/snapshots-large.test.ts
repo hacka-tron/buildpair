@@ -1,7 +1,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { applyEvents, emptySpace, newId, type SpaceState } from "@buildpair/domain";
 import { describe, expect, it, vi } from "vitest";
-import type { SpaceRoom } from "../src/space-room";
+import { type SpaceRoom, utf8Pieces } from "../src/space-room";
 import { command, join, PASSWORD, signIn } from "./helpers";
 
 type Inside = {
@@ -10,6 +10,8 @@ type Inside = {
   load(): SpaceState;
   readLog(): Parameters<typeof applyEvents>[1];
   maybeSnapshot(): void;
+  dropSnapshot(): void;
+  migrate(): void;
 };
 type Sql = DurableObjectState["storage"]["sql"];
 
@@ -116,9 +118,12 @@ describe("large snapshots", () => {
       fill(room, sql, authorId, 250);
       for (const damage of [
         "DELETE FROM snapshot_part WHERE n = 1",
+        "DELETE FROM snapshot_part WHERE n = (SELECT max(n) FROM snapshot_part)",
         "UPDATE snapshot_part SET data = substr(data, 1, 50) WHERE n = 0",
         "UPDATE snapshot_part SET save = 'other' WHERE n = 1",
-        "UPDATE snapshot_part SET v = v + 1 WHERE n = 1",
+        "UPDATE snapshot SET seq = seq - 1",
+        `UPDATE snapshot SET data = replace(data, '"v":', '"v":1') WHERE v = -1`,
+        "UPDATE snapshot_part SET n = n + 10",
         "DELETE FROM snapshot_part",
       ]) {
         saveNow(room);
@@ -218,6 +223,8 @@ describe("large snapshots", () => {
       expect(sql.exec("SELECT count(*) AS n FROM snapshot").toArray()[0]).toEqual({ n: 1 });
       expect(parts(sql)).toBe(0);
       // A room still on the old schema: no parts table. Waking migrates it and keeps using the copy.
+      sql.exec("DROP TRIGGER snapshot_gone");
+      sql.exec("DROP TRIGGER snapshot_replaced");
       sql.exec("DROP TABLE snapshot_part");
       sql.exec("UPDATE meta SET value = '8' WHERE key = 'schema_version'");
       (room as unknown as { migrate(): void }).migrate();
@@ -243,5 +250,110 @@ describe("large snapshots", () => {
       expect(woken).toEqual(replayed);
       expect(parts(sql)).toBe(0);
     });
+  });
+  it("a save twice in a row keeps the second copy, and wakes from it", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const spaceId = await newSpace(maya);
+    const authorId = await userId(spaceId);
+    await runInDurableObject(stubOf(spaceId), async (room: SpaceRoom, state) => {
+      const sql = state.storage.sql;
+      fill(room, sql, authorId, 250);
+      saveNow(room);
+      const first = parts(sql);
+      fill(room, sql, authorId, 5, "y");
+      saveNow(room);
+      expect(parts(sql)).toBe(first);
+      const { woken, replayed, usedCopy } = wake(room);
+      expect(usedCopy).toBe(true);
+      expect(woken).toEqual(replayed);
+    });
+  });
+
+  it("removes every part when the row is deleted or replaced the old way, and when dropSnapshot is called", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const spaceId = await newSpace(maya);
+    const authorId = await userId(spaceId);
+    await runInDurableObject(stubOf(spaceId), async (room: SpaceRoom, state) => {
+      const sql = state.storage.sql;
+      fill(room, sql, authorId, 250);
+      for (const how of [
+        (inside: Inside) => inside.dropSnapshot(),
+        () => sql.exec("DELETE FROM snapshot"),
+        // What code from before parts does when it saves again.
+        () => sql.exec("INSERT OR REPLACE INTO snapshot (id, seq, v, data) VALUES (1, 1, 504, '{}')"),
+      ]) {
+        saveNow(room);
+        expect(parts(sql)).toBeGreaterThan(1);
+        how(room as unknown as Inside);
+        expect(parts(sql)).toBe(0);
+      }
+    });
+  });
+
+  it("deleting the space and waking it again still works", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const spaceId = await newSpace(maya);
+    const authorId = await userId(spaceId);
+    await runInDurableObject(stubOf(spaceId), async (room: SpaceRoom, state) => {
+      fill(room, state.storage.sql, authorId, 250);
+      saveNow(room);
+      await room.destroy();
+      expect(parts(state.storage.sql)).toBe(0);
+      saveNow(room);
+      fill(room, state.storage.sql, authorId, 250);
+      saveNow(room);
+      expect(parts(state.storage.sql)).toBeGreaterThan(1);
+      state.storage.sql.exec("DELETE FROM snapshot");
+      expect(parts(state.storage.sql)).toBe(0);
+    });
+  });
+
+  it("past the ceiling the last copy is kept and only what came after is replayed", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const spaceId = await newSpace(maya);
+    const authorId = await userId(spaceId);
+    await runInDurableObject(stubOf(spaceId), async (room: SpaceRoom, state) => {
+      const sql = state.storage.sql;
+      const inside = room as unknown as Inside;
+      fill(room, sql, authorId, 250);
+      saveNow(room);
+      const kept = sql.exec<{ seq: number }>("SELECT seq FROM snapshot").one().seq;
+      const partsBefore = parts(sql);
+      fill(room, sql, authorId, 2200, "a".repeat(3900));
+      inside.load();
+      expect(JSON.stringify(inside.state).length).toBeGreaterThan(8_000_000);
+      inside.snapshotSeq = 0;
+      inside.maybeSnapshot();
+      expect(sql.exec<{ seq: number }>("SELECT seq FROM snapshot").one().seq).toBe(kept);
+      expect(parts(sql)).toBe(partsBefore);
+      const { woken, replayed, usedCopy } = wake(room);
+      expect(usedCopy).toBe(true);
+      expect(inside.snapshotSeq).toBe(kept);
+      expect(woken).toEqual(replayed);
+    });
+  });
+});
+
+describe("utf8Pieces", () => {
+  const cut = (text: string, max: number) => [...utf8Pieces(new TextEncoder().encode(text), max)];
+  it("never splits a character or a surrogate pair, and joins back to the text", () => {
+    const text = "a🙂é名🙂🙂b名é🙂";
+    for (let max = 4; max < 12; max++) {
+      const pieces = cut(text, max);
+      expect(pieces.join("")).toBe(text);
+      for (const p of pieces) {
+        expect(new TextEncoder().encode(p).length).toBeLessThanOrEqual(max);
+        expect(p).not.toContain("\uFFFD");
+      }
+    }
+  });
+  it("keeps a byte order mark at the start of a piece", () => {
+    const pieces = cut("abc\uFEFFdef\uFEFF", 3);
+    expect(pieces).toEqual(["abc", "\uFEFF", "def", "\uFEFF"]);
+    expect(pieces.join("")).toBe("abc\uFEFFdef\uFEFF");
+  });
+  it("turns a lone surrogate into the replacement character, as the encoder does, without failing", () => {
+    const text = "x\uD83Dy\uDE42z";
+    expect(cut(text, 4).join("")).toBe("x\uFFFDy\uFFFDz");
   });
 });
