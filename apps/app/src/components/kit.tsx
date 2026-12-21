@@ -161,6 +161,36 @@ export function Faces({
   );
 }
 
+/** The squares of people who cheered a finished item, overlapping each other. Several show, then "+N". */
+export function CheerSquares(props: {
+  people: { id: string; name: string }[];
+  size: number;
+  /** How far each square tucks under the one before it. */
+  overlap: number;
+  max?: number;
+}) {
+  const colors = useColors();
+  const max = props.max ?? 3;
+  const shown = props.people.slice(0, max);
+  const more = props.people.length - shown.length;
+  return (
+    <View
+      accessible
+      accessibilityLabel={`Cheered by ${props.people.map((p) => p.name).join(", ")}`}
+      style={{ flexDirection: "row", alignItems: "center" }}
+    >
+      {shown.map((p, i) => (
+        <View key={p.id} style={{ marginLeft: i === 0 ? 0 : -props.overlap }}>
+          <Avatar id={p.id} name={p.name} size={props.size} />
+        </View>
+      ))}
+      {more > 0 ? (
+        <Text style={{ marginLeft: 4, fontSize: 12, fontWeight: "700", color: colors.sub }}>+{more}</Text>
+      ) : null}
+    </View>
+  );
+}
+
 /**
  * A space: a pale soft square with its symbol in deep blue, one of the twenty icons or an emoji. A space whose
  * owner picked nothing wears an icon worked out from its ID, so it looks the same to everyone. The tile is
@@ -318,6 +348,7 @@ export function ItemRow({
   selection,
   quietToday,
   swipe,
+  cheers,
 }: {
   item: Item;
   onToggle: () => void;
@@ -329,6 +360,8 @@ export function ItemRow({
   readOnly?: boolean;
   /** Leave out "Today" as the due day (the list is Today). */
   quietToday?: boolean;
+  /** People who high fived it: their squares tuck in over the tick. */
+  cheers?: { id: string; name: string }[];
   /**
    * Selecting several items: press and hold starts it (`onSelect`); while `active`, a tap selects
    * instead of opening. Leave out `onSelect` for items that can't be selected.
@@ -372,7 +405,7 @@ export function ItemRow({
         flexDirection: "row",
         alignItems: "center",
         gap: 14,
-        paddingVertical: 8,
+        paddingVertical: 4,
         minHeight: 52,
         paddingHorizontal: selecting ? space.sm : 0,
         marginHorizontal: selecting ? -space.sm : 0,
@@ -411,6 +444,12 @@ export function ItemRow({
           label={done || closed ? `Mark ${item.title} not done` : `Mark ${item.title} done`}
         />
       )}
+      {!selecting && cheers?.length ? (
+        // The row's gap would push them off the tick, so they pull back over its edge.
+        <View style={{ marginLeft: -17 }}>
+          <CheerSquares people={cheers} size={24} overlap={8} max={2} />
+        </View>
+      ) : null}
       <Pressable
         onPress={selecting ? selection?.onSelect : onOpen}
         onLongPress={!selecting && canPick ? () => !fingerMoved() && selection?.onSelect?.() : undefined}
@@ -420,7 +459,7 @@ export function ItemRow({
         {...pressedState(selecting ? picked : undefined)}
         accessibilityLabel={selecting ? `Select ${item.title}` : `Open ${item.title}`}
         accessibilityHint={!selecting && canPick ? "Press and hold to select several" : undefined}
-        style={{ flex: 1, minWidth: 0, gap: 2 }}
+        style={{ flex: 1, minWidth: 0, minHeight: 44, justifyContent: "center", gap: 2 }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Text
