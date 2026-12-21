@@ -1,6 +1,6 @@
 import { SELF } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
-import type { CommandInput, ServerMessage } from "@buildpair/protocol";
+import { type CommandInput, PROTOCOL_VERSION, type ServerMessage } from "@buildpair/protocol";
 import { TEST_OTP } from "../src/auth";
 
 const ORIGIN = "http://localhost:8081";
@@ -37,7 +37,14 @@ export async function signIn(email: string): Promise<Client> {
   const withAuth = { cookie, origin: ORIGIN };
   return {
     cookie,
-    get: (path) => SELF.fetch(`${BASE}${path}`, { headers: withAuth }),
+    // Catch-up reads carry the protocol version, as the app sends it. Tests of the refusal send their own.
+    get: (path) =>
+      SELF.fetch(
+        `${BASE}${path}${/\/events\?/.test(path) && !/[?&]v=/.test(path) ? `&v=${PROTOCOL_VERSION}` : ""}`,
+        {
+          headers: withAuth,
+        },
+      ),
     post: (path, body) =>
       SELF.fetch(`${BASE}${path}`, {
         method: "POST",

@@ -51,6 +51,8 @@ interface SocketInfo {
   userId: string;
   // Kept on the socket so hibernation does not reset its allowance.
   typing?: { start: number; count: number };
+  /** Its hello was refused (a version too old), so it gets no live events either. */
+  refused?: boolean;
 }
 
 interface PendingIndex {
@@ -777,6 +779,7 @@ export class SpaceRoom extends DurableObject<Env> {
       case "hello": {
         if (msg.v > PROTOCOL_VERSION || msg.v < MIN_PROTOCOL_VERSION) {
           this.send(ws, { t: "error", reason: "Please update Buildpair to keep syncing." });
+          ws.serializeAttachment({ ...info, refused: true } satisfies SocketInfo);
           return;
         }
         let after = msg.afterSeq;
@@ -1014,8 +1017,8 @@ export class SpaceRoom extends DurableObject<Env> {
     }
     const after = events[0]!.seq - 1;
     for (const ws of this.ctx.getWebSockets()) {
-      const { userId } = ws.deserializeAttachment() as SocketInfo;
-      if (!state.members[userId]) continue;
+      const { userId, refused } = ws.deserializeAttachment() as SocketInfo;
+      if (refused || !state.members[userId]) continue;
       this.send(ws, {
         t: "events",
         after,

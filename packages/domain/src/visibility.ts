@@ -1,5 +1,5 @@
 import type { SpaceEvent, UserId } from "@buildpair/protocol";
-import type { SpaceState } from "./state";
+import { type SpaceState, withoutRecords } from "./state";
 
 const visibleTo = (state: SpaceState, userId: UserId, itemId: string | null | undefined) => {
   const item = itemId ? state.items[itemId] : undefined;
@@ -54,5 +54,5 @@ export function viewFor(state: SpaceState, userId: UserId): SpaceState {
   const messages = state.messages.filter((m) => !m.itemId || !gone.has(m.itemId));
   const kept = new Set(messages.map((m) => m.id));
   const reactions = Object.fromEntries(Object.entries(state.reactions).filter(([id]) => kept.has(id)));
-  return { ...state, items, messages, reactions };
+  return { ...state, ...withoutRecords(state, gone), items, messages, reactions };
 }

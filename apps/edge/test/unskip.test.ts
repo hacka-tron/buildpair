@@ -1,5 +1,6 @@
+import { SELF } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
-import { PROTOCOL_VERSION, type SpaceEvent } from "@buildpair/protocol";
+import { MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, type SpaceEvent } from "@buildpair/protocol";
 import { describe, expect, it } from "vitest";
 import { type Client, command, join, openSocket, signIn } from "./helpers";
 
@@ -111,5 +112,44 @@ describe("undoing a skip in a space", () => {
     expect(mine).toContain("item.skipped");
     expect(mine).toContain("item.unskipped");
     socket.ws.close();
+  });
+});
+
+describe("clients too old to read this version", () => {
+  it("are refused on the HTTPS catch-up too, with the same words as the socket", async () => {
+    const { maya, id } = await setup();
+    // An app from before the check sends no version at all (the test client adds one, so ask directly).
+    const none = await SELF.fetch(`http://localhost:8787/spaces/${id}/events?after=0`, {
+      headers: { cookie: maya.cookie, origin: "http://localhost:8081" },
+    });
+    expect(none.status).toBe(426);
+    for (const query of [`&v=${MIN_PROTOCOL_VERSION - 1}`, "&v=abc", `&v=${PROTOCOL_VERSION + 1}`]) {
+      const res = await maya.get(`/spaces/${id}/events?after=0${query}`);
+      expect(res.status).toBe(426);
+      expect(((await res.json()) as { error: string }).error).toBe(
+        "Please update Buildpair to keep syncing.",
+      );
+    }
+    const ok = await maya.get(`/spaces/${id}/events?after=0&v=${PROTOCOL_VERSION}`);
+    expect(ok.status).toBe(200);
+  });
+
+  it("get no live events on a socket whose hello was refused", async () => {
+    const { maya, jordan, id } = await setup();
+    const old = await openSocket(jordan, id);
+    old.send({ t: "hello", v: MIN_PROTOCOL_VERSION - 1, afterSeq: 0 });
+    await old.waitFor((m) => m.t === "error");
+    const fine = await openSocket(maya, id);
+    fine.send({ t: "hello", v: PROTOCOL_VERSION, afterSeq: 0 });
+    await fine.waitFor((m) => m.t === "events");
+    await run(
+      maya,
+      id,
+      command({ type: "message.send", payload: { messageId: newId(), body: "live news" } }),
+    );
+    await fine.waitFor((m) => m.t === "events" && JSON.stringify(m).includes("live news"));
+    expect(JSON.stringify(old.received)).not.toContain("live news");
+    old.ws.close();
+    fine.ws.close();
   });
 });

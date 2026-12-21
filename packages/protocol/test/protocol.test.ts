@@ -76,7 +76,7 @@ describe("reading server messages", () => {
       "item.arrived": { items: [item] },
       "item.completed": { itemId: id, on },
       "item.skipped": { itemId: id, on },
-      "item.unskipped": { itemId: id, on, messageId: id },
+      "item.unskipped": { itemId: id, on, dueOn: on, messageId: id },
       "item.wont": { itemId: id },
       "item.reopened": { itemId: id, on, messageId: id },
       "item.deleted": { itemIds: [id], visibility: "space" },

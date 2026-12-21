@@ -1,5 +1,5 @@
 import type { Command, Item, Message, Repeat, UnsequencedEvent, UserId } from "@buildpair/protocol";
-import { isForgotten, type SpaceState } from "./state";
+import type { SpaceState } from "./state";
 
 export type Decision = { ok: true; events: UnsequencedEvent[] } | { ok: false; reason: string };
 
@@ -180,9 +180,6 @@ export function decide(state: SpaceState, command: Command, actorId: UserId): De
       // Habits and repeating to-dos take one tick a day.
       if ((item.kind === "habit" || item.repeat) && item.doneOn.includes(command.payload.on))
         return { ok: true, events: [] };
-      // A repeating to-do remembers only its latest ticks, so a day older than all of them was ticked already.
-      if (item.repeat && item.kind !== "habit" && isForgotten(item.doneOn, command.payload.on))
-        return { ok: true, events: [] };
       const events: UnsequencedEvent[] = [
         { ...base, type: "item.completed", payload: { itemId: item.id, on: command.payload.on } },
       ];
@@ -256,7 +253,11 @@ export function decide(state: SpaceState, command: Command, actorId: UserId): De
       return {
         ok: true,
         events: [
-          { ...base, type: "item.unskipped", payload: { itemId: item.id, on, messageId: line?.id ?? null } },
+          {
+            ...base,
+            type: "item.unskipped",
+            payload: { itemId: item.id, on, dueOn: record.from, messageId: line?.id ?? null },
+          },
         ],
       };
     }

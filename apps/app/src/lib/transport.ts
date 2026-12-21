@@ -2,6 +2,7 @@ import {
   type ClientMessage,
   type InboxClientMessage,
   InboxMessage,
+  PROTOCOL_VERSION,
   parseServerMessage,
   type ReadPositions,
   type ServerMessage,
@@ -174,7 +175,7 @@ class SpaceConnection implements Connection {
         let after = msg.afterSeq;
         while (generation === this.generation) {
           const batch = await api<{ after: number; upTo: number; more?: boolean; events: SpaceEvent[] }>(
-            `/spaces/${this.spaceId}/events?after=${after}`,
+            `/spaces/${this.spaceId}/events?after=${after}&v=${PROTOCOL_VERSION}`,
             { as: this.userId },
           );
           if (generation !== this.generation) return;
@@ -199,6 +200,8 @@ class SpaceConnection implements Connection {
     } catch (e) {
       if (generation !== this.generation) return;
       if (e instanceof ApiError && e.status === 404) return this.gone();
+      // This app is older than the server allows: say so, as the socket does, instead of looking offline.
+      if (e instanceof ApiError && e.status === 426) return this.deliver({ t: "error", reason: e.message });
       if (e instanceof ApiError && e.status === 429 && msg.t === "cmd")
         return this.deliver({ t: "busy", id: msg.cmd.id, reason: e.message });
       // A change the server can't read won't get better by resending it.
