@@ -18,9 +18,16 @@ export function getSync(spaceId: string, userId: string) {
   return sync;
 }
 
+export function stopSpaceSyncs(userId?: string) {
+  for (const [key, s] of syncs) {
+    if (userId !== undefined && !key.startsWith(`${userId}:`)) continue;
+    s.stop();
+    syncs.delete(key);
+  }
+}
+
 export function stopAllSyncs() {
-  for (const s of syncs.values()) s.stop();
-  syncs.clear();
+  stopSpaceSyncs();
   stopInbox?.();
   stopInbox = null;
 }
