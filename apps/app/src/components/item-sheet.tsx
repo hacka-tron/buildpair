@@ -270,15 +270,19 @@ export function ItemSheet(props: {
 
   return (
     <Sheet visible onClose={close} title={live.title} wide={props.wide}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
-        <Tag tone="blue">{live.kind === "todo" ? "To-do" : live.kind === "habit" ? "Habit" : "Goal"}</Tag>
-        <Text style={{ fontSize: 14, color: colors.sub }}>
-          {describe(live, steps, props.today, mine ? edit.saved : null)}
-        </Text>
-        {!shared && live.parentId ? (
-          <Text style={{ fontSize: 14, color: colors.sub }}>· Only you can see this</Text>
-        ) : null}
-        {!mine ? <Text style={{ fontSize: 14, color: colors.sub }}>· {owner}</Text> : null}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+        <View
+          style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}
+        >
+          <Tag tone="blue">{live.kind === "todo" ? "To-do" : live.kind === "habit" ? "Habit" : "Goal"}</Tag>
+          <Text style={{ fontSize: 14, color: colors.sub }}>
+            {describe(live, steps, props.today, mine ? edit.saved : null)}
+          </Text>
+          {!shared && live.parentId ? (
+            <Text style={{ fontSize: 14, color: colors.sub }}>· Only you can see this</Text>
+          ) : null}
+          {!mine ? <Text style={{ fontSize: 14, color: colors.sub }}>· {owner}</Text> : null}
+        </View>
         {mine && open ? (
           <Pressable
             onPress={() => {
@@ -288,7 +292,6 @@ export function ItemSheet(props: {
             }}
             accessibilityRole="button"
             hitSlop={8}
-            style={{ marginLeft: "auto" }}
           >
             <Text style={{ fontSize: 14, fontWeight: "600", color: colors.deep }}>Edit</Text>
           </Pressable>
