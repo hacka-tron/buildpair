@@ -6,6 +6,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { type Context, Hono, type Next } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { cors } from "hono/cors";
+import { routePath } from "hono/route";
 import { z } from "zod";
 import { createAuth, NOT_INVITED, USE_PASSWORD } from "./auth";
 import {
@@ -521,10 +522,15 @@ app.get("/me/ws", async (c) => {
 app.use("*", async (c, next) => {
   const session = await createAuth(c.env).api.getSession({ headers: c.req.raw.headers });
   if (!session) return c.json(err("unauthenticated", "Please sign in."), 401);
+  // Syncing says whose changes it carries. A browser tab can still be open for someone who signed out.
+  const as = c.req.query("as");
+  if (as !== undefined && as !== session.user.id)
+    return c.json(err("other_person", "Someone else is signed in here now. Reload the page."), 401);
   c.set("userId", session.user.id);
   c.set("userName", session.user.name || session.user.email.split("@")[0] || "Someone");
-  // Tickets only open a connection (whose commands are counted in the room), so they don't count.
-  const counts = c.req.method === "POST" && !c.req.path.endsWith("/ticket");
+  // Tickets only open a connection. The commands route counts each change once it knows whether it's new.
+  const counts =
+    c.req.method === "POST" && !c.req.path.endsWith("/ticket") && routePath(c, -1) !== "/spaces/:id/commands";
   if (counts && !(await withinLimit(c.env.WRITE_LIMIT, `write:${session.user.id}`)))
     return c.json(err("too_many_requests", SLOW_DOWN), 429);
   await next();
@@ -630,17 +636,21 @@ app.get("/spaces/:id/events", async (c) => {
 
 /** HTTPS fallback for sending changes when no socket is open. Same rules and dedupe as the socket. */
 app.post("/spaces/:id/commands", async (c) => {
+  const allowed = () => withinLimit(c.env.WRITE_LIMIT, `write:${c.get("userId")}`);
   const body = z
     .object({ commands: z.array(z.unknown()).min(1).max(100) })
     .safeParse(await c.req.json().catch(() => null));
-  if (!body.success) return c.json(err("invalid", "Send up to 100 changes at a time."), 400);
+  if (!body.success) {
+    if (!(await allowed())) return c.json(err("too_many_requests", SLOW_DOWN), 429);
+    return c.json(err("invalid", "Send up to 100 changes at a time."), 400);
+  }
   const stub = room(c.env, c.req.param("id"));
   const results = [];
-  // The request itself counted once; each further change counts too, as it would over the socket.
-  for (const [i, cmd] of body.data.commands.entries()) {
-    if (i > 0 && !(await withinLimit(c.env.WRITE_LIMIT, `write:${c.get("userId")}`)))
+  for (const cmd of body.data.commands) {
+    if (!(await stub.hasAppliedCommand(cmd, c.get("userId"))) && !(await allowed())) {
+      if (body.data.commands.length === 1) return c.json(err("too_many_requests", SLOW_DOWN), 429);
       results.push({ ok: false, reason: SLOW_DOWN });
-    else results.push(await stub.runCommand(cmd, c.get("userId")));
+    } else results.push(await stub.runCommand(cmd, c.get("userId")));
   }
   return c.json({ results });
 });

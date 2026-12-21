@@ -47,10 +47,11 @@ export function SwipeRow(props: {
   const swipe = useRef<SwipeableMethods>(null);
   const box = useRef<ComponentRef<typeof View>>(null);
   const rect = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
+  /** What to do once the row has closed (Delete). */
+  const afterClose = useRef<(() => void) | null>(null);
   // Whether the buttons and the Done hint are drawn. Nothing is drawn at rest, so the row looks as it always
   // did. It switches on when a drag starts, whichever way: the library reports the first move's direction
   // as "left" even for a drag to the right, so the direction can't pick a side. The row covers the other.
-  const afterClose = useRef<(() => void) | null>(null);
   const [active, setActive] = useState(false);
   // Not while a finger scrolls (the library's pan only looks at sideways distance, so a mostly vertical drag
   // that drifts sideways would open the row) and never for a mouse. See lib/swipe.ts.

@@ -1,5 +1,6 @@
 import { newId } from "@buildpair/domain";
-import { describe, expect, it } from "vitest";
+import { PROTOCOL_VERSION } from "@buildpair/protocol";
+import { describe, expect, it, vi } from "vitest";
 import { MemoryStorage, SpaceSync } from "../src";
 import { FakeRoom, FakeTransport, settle } from "./fake-server";
 
@@ -78,6 +79,37 @@ describe("SpaceSync", () => {
     expect(room.state.messages.map((m) => m.body)).toEqual(["written on the subway"]);
   });
 
+  it("keeps saved copies and waiting changes per person on a shared device", async () => {
+    const room = new FakeRoom(["maya", "jordan"]);
+    const storage = new MemoryStorage();
+    const maya = device(room, "maya", storage);
+    await maya.sync.start();
+    await settle();
+    maya.sync.dispatch({ type: "message.send", payload: { messageId: newId(), body: "sent" } });
+    await settle();
+    maya.transport.goOffline();
+    maya.sync.dispatch({ type: "message.send", payload: { messageId: newId(), body: "still waiting" } });
+    await maya.sync.flush();
+    maya.sync.stop();
+
+    const jordan = device(room, "jordan", storage);
+    await jordan.sync.start();
+    expect(texts(jordan.sync)).toEqual([]);
+    expect(jordan.sync.getSnapshot().pendingIds.size).toBe(0);
+    await settle();
+    expect(texts(jordan.sync)).toEqual(["sent"]);
+    await jordan.sync.flush();
+    jordan.sync.stop();
+
+    const again = device(room, "maya", storage);
+    await again.sync.start();
+    await settle();
+    expect(room.state.messages.map((m) => [m.authorId, m.body])).toEqual([
+      ["maya", "sent"],
+      ["maya", "still waiting"],
+    ]);
+  });
+
   it("catches up after a dropped batch instead of showing a gap", async () => {
     const room = new FakeRoom(["maya", "jordan"]);
     const maya = device(room, "maya");
@@ -93,6 +125,45 @@ describe("SpaceSync", () => {
     maya.sync.dispatch({ type: "message.send", payload: { messageId: newId(), body: "second" } });
     await settle();
     expect(texts(jordan.sync)).toEqual(["first", "second"]);
+  });
+
+  it("catches up on newer inbox pokes or reconnects, skipping old pokes and offline requests", async () => {
+    const room = new FakeRoom(["maya", "jordan"]);
+    const maya = device(room, "maya");
+    const jordan = device(room, "jordan");
+    await maya.sync.start();
+    await jordan.sync.start();
+    await settle();
+    const cursor = room.state.seq;
+    const send = vi.spyOn(jordan.transport.socket!, "send");
+    jordan.sync.catchUp(cursor - 1);
+    jordan.sync.catchUp(cursor);
+    expect(send).not.toHaveBeenCalled();
+    jordan.transport.socket!.dropNext = 1;
+    maya.sync.dispatch({ type: "message.send", payload: { messageId: newId(), body: "missed" } });
+    await settle();
+    expect(texts(jordan.sync)).toEqual([]);
+    jordan.sync.catchUp(room.state.seq);
+    expect(send).toHaveBeenLastCalledWith({ t: "hello", v: PROTOCOL_VERSION, afterSeq: cursor });
+    await settle();
+    expect(texts(jordan.sync)).toEqual(["missed"]);
+    jordan.sync.catchUp();
+    expect(send).toHaveBeenLastCalledWith({ t: "hello", v: PROTOCOL_VERSION, afterSeq: room.state.seq });
+    await settle();
+    jordan.transport.goOffline();
+    send.mockClear();
+    jordan.sync.catchUp(room.state.seq + 1);
+    jordan.sync.catchUp();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("doesn't connect if stopped while its saved space is loading", async () => {
+    const room = new FakeRoom(["maya"]);
+    const maya = device(room, "maya");
+    const start = maya.sync.start();
+    maya.sync.stop();
+    await start;
+    expect(maya.transport.socket).toBeNull();
   });
 
   it("refuses changes the rules forbid before they reach the server", async () => {
@@ -182,7 +253,7 @@ describe("SpaceSync", () => {
     await jordan.sync.flush();
     expect(maya.sync.getSnapshot().view.items[itemId]?.visibility).toBe("owner");
     expect(jordan.sync.getSnapshot().view.items[itemId]).toBeUndefined();
-    expect(JSON.stringify(await jordan.storage.load("space-1"))).not.toContain("Therapy");
+    expect(JSON.stringify(await jordan.storage.load("jordan", "space-1"))).not.toContain("Therapy");
 
     maya.sync.dispatch({ type: "item.visibility", payload: { itemId, visibility: "space" } });
     await settle();

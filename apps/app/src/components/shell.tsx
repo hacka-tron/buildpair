@@ -4,12 +4,12 @@ import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-na
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { currentPageState } from "../lib/accessibility";
 import { authClient } from "../lib/auth";
-import { resetBlocks, useBlocked } from "../lib/blocks";
-import { resetSpaces, useSpaces, useSpaceViews } from "../lib/spaces";
+import { useBlocked } from "../lib/blocks";
+import { signOut } from "../lib/sign-out";
+import { useSpaces, useSpaceViews } from "../lib/spaces";
 import { colors, space, WIDE } from "../lib/theme";
-import { dismiss, flushDeletes, useNotice } from "../lib/ticks";
+import { dismiss, useNotice } from "../lib/ticks";
 import { useUnread } from "../lib/unread";
-import { stopAllSyncs } from "../lib/use-space";
 import { CommandPalette } from "./command-palette";
 import type { HoverState } from "./kit";
 import { Avatar, Icon, type IconName, SpaceTile, UnreadDot, Wordmark } from "./kit";
@@ -23,14 +23,6 @@ const SIDEBAR_WIDTH = 248;
 
 export function useWide() {
   return useWindowDimensions().width >= WIDE;
-}
-
-export async function signOut() {
-  flushDeletes();
-  stopAllSyncs();
-  resetSpaces();
-  resetBlocks();
-  await authClient.signOut();
 }
 
 /**

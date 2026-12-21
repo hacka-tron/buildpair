@@ -9,10 +9,13 @@ export interface PersistedSpace {
   pending: Command[];
 }
 
-/** Where the local copy lives: SQLite on phones, IndexedDB on the web, memory in tests. */
+/**
+ * Where the local copy lives: SQLite on phones, IndexedDB on the web, memory in tests. Every copy belongs
+ * to one person, because several people can use the same device and be in the same space.
+ */
 export interface SpaceStorage {
-  load(spaceId: string): Promise<PersistedSpace | null>;
-  save(spaceId: string, data: PersistedSpace): Promise<void>;
+  load(userId: string, spaceId: string): Promise<PersistedSpace | null>;
+  save(userId: string, spaceId: string, data: PersistedSpace): Promise<void>;
 }
 
 export interface ConnectionHandlers {
@@ -28,5 +31,6 @@ export interface Connection {
 }
 
 export interface Transport {
-  connect(spaceId: string, handlers: ConnectionHandlers): Connection;
+  /** Sync a space as this person, and only as them. */
+  connect(spaceId: string, handlers: ConnectionHandlers, userId: string): Connection;
 }

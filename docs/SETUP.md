@@ -4,7 +4,10 @@ Everything below is free at the start except Apple's developer program. CI check
 
 ## 1. Cloudflare
 
-1. In the Cloudflare dashboard for the account that holds `buildpair.app`, upgrade Workers to the **Paid plan ($5/month)** when you're ready for real users (Durable Objects and D1 work on the free plan for development).
+1. In the Cloudflare dashboard for the account that holds `buildpair.app`, upgrade Workers to the **Paid plan ($5/month)** when you're ready for real users (Durable Objects and D1 work on the free plan for development). This has to be done before the first production release, because sign-in fails under load without it:
+   - The free plan allows 10 ms of processor time per request ([limits](https://developers.cloudflare.com/workers/platform/limits/)), and checking one password takes about 50 ms on purpose. Cloudflare lets a Worker go over now and then. After that it answers 503 with `error code: 1102`. The paid plan allows 30 seconds.
+   - Measured on staging on 2026-12-20: 18 sign-ins a minute, one after another, were all fine for five minutes. Of 18 sent at the same moment, 4 to 11 failed. After about 15 minutes of such tests, more than half of the sign-ins sent one at a time failed too. So the free plan has no safe number of sign-ins a minute, only an allowance that runs out.
+   - It is not the memory limit, which has the same error code: single sign-ins failed as well, and one check needs about 32 MB of the 128 MB.
 2. Note your **Account ID** (Workers & Pages overview) and your **workers.dev subdomain** (Workers & Pages → your subdomain).
 3. Create an **API token** with: Workers Scripts: Edit, D1: Edit, Workers Routes: Edit, Zone: Read (for `buildpair.app`), Account Settings: Read.
 4. Create the databases and copy their IDs into `apps/edge/wrangler.jsonc` (replace `REPLACE_WITH_…`):

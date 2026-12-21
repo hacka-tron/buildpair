@@ -1,10 +1,35 @@
 import { env, evictDurableObject, runInDurableObject, SELF } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
-import { PROTOCOL_VERSION } from "@buildpair/protocol";
-import { describe, expect, it } from "vitest";
-import { addressKey } from "../src/app";
+import { PROTOCOL_VERSION, type UnsequencedEvent } from "@buildpair/protocol";
+import { describe, expect, it, vi } from "vitest";
+import { addressKey, app } from "../src/app";
 import { MAX_TYPING_PER_WINDOW, TYPING_WINDOW_MS } from "../src/space-room";
-import { command, join, openSocket, signIn } from "./helpers";
+import { type Client, command, join, openSocket, signIn } from "./helpers";
+
+/** Count calls exactly, without depending on when a real one-minute window resets. */
+function limitedPosts(who: Client) {
+  const limit = vi.fn(async () => ({ success: true }));
+  const post = (path: string, body: unknown) =>
+    app.fetch(
+      new Request(`http://localhost:8787${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "http://localhost:8081", cookie: who.cookie },
+        body: JSON.stringify(body),
+      }),
+      { ...env, WRITE_LIMIT: { limit } },
+    );
+  return { limit, post };
+}
+
+async function makeSpace() {
+  const maya = await signIn(`maya-${newId()}@example.com`);
+  const { id: spaceId } = (await (
+    await maya.post("/spaces", { name: "Life", purpose: "Family" })
+  ).json()) as { id: string };
+  return { maya, spaceId };
+}
+
+const message = () => command({ type: "message.send", payload: { messageId: newId(), body: "hi" } });
 
 describe("rate limits", () => {
   it("slows down sign-in attempts from one address", async () => {
@@ -83,6 +108,11 @@ describe("rate limits", () => {
       events: { commandId: string | null; type: string }[];
     };
     const landed = earlier.events.find((e) => e.type === "message.posted")!.commandId!;
+    const retried = await maya.post(`/spaces/${spaceId}/commands`, {
+      commands: [{ ...cmd, id: landed }],
+    });
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toMatchObject({ results: [{ ok: true }] });
     socket.send({
       t: "cmd",
       cmd: { ...command({ type: "message.send", payload: { messageId: newId(), body: "x" } }), id: landed },
@@ -90,6 +120,138 @@ describe("rate limits", () => {
     await socket.waitFor((m) => m.t === "ack" && m.id === landed);
     socket.ws.close();
     expect((await jordan.post("/spaces", { name: "Mine", purpose: "Mine" })).status).toBe(201);
+  });
+
+  it("charges each new HTTPS change once and lets applied changes through at the limit", async () => {
+    const { maya, spaceId } = await makeSpace();
+    const { limit, post } = limitedPosts(maya);
+    const path = `/spaces/${spaceId}/commands`;
+    const first = message();
+    const second = message();
+    const res = await post(path, { commands: [first, first, second] });
+    expect(await res.json()).toMatchObject({
+      results: [{ ok: true }, { ok: true }, { ok: true }],
+    });
+    expect(limit).toHaveBeenCalledTimes(2);
+
+    limit.mockResolvedValue({ success: false });
+    const duplicate = await post(path, { commands: [first] });
+    expect(duplicate.status).toBe(200);
+    expect(await duplicate.json()).toMatchObject({ results: [{ ok: true }] });
+    expect(limit).toHaveBeenCalledTimes(2);
+    expect((await post(path, { commands: [message()] })).status).toBe(429);
+    expect(limit).toHaveBeenCalledTimes(3);
+    const mixed = await post(path, { commands: [second, message()] });
+    expect(await mixed.json()).toMatchObject({
+      results: [{ ok: true }, { ok: false, reason: expect.stringContaining("Wait a minute") }],
+    });
+    expect(limit).toHaveBeenCalledTimes(4);
+  });
+
+  it("counts unreadable commands and bodies, and other POST routes as before", async () => {
+    const { maya, spaceId } = await makeSpace();
+    const { limit, post } = limitedPosts(maya);
+    const path = `/spaces/${spaceId}/commands`;
+    const cmd = message();
+    await post(path, { commands: [cmd] });
+    const malformed = await post(path, { commands: [{ ...cmd, payload: {} }, null] });
+    expect(await malformed.json()).toMatchObject({ results: [{ ok: false }, { ok: false }] });
+    expect(limit).toHaveBeenCalledTimes(3);
+    expect((await post(path, { commands: [] })).status).toBe(400);
+    expect(limit).toHaveBeenCalledTimes(4);
+    expect((await post(`/spaces/${spaceId}/ticket`, {})).status).toBe(200);
+    expect(limit).toHaveBeenCalledTimes(4);
+    expect((await post("/spaces", { name: "Other", purpose: "Other" })).status).toBe(201);
+    expect(limit).toHaveBeenCalledTimes(5);
+    limit.mockResolvedValue({ success: false });
+    expect((await post(path, { commands: [{ ...cmd, payload: {} }] })).status).toBe(429);
+    expect((await post(path, { commands: [] })).status).toBe(429);
+    expect((await post("/spaces", { name: "Other", purpose: "Other" })).status).toBe(429);
+    expect(limit).toHaveBeenCalledTimes(8);
+  });
+
+  it("counts non-members' commands without revealing which IDs already landed", async () => {
+    const { maya, spaceId } = await makeSpace();
+    const cmd = message();
+    const path = `/spaces/${spaceId}/commands`;
+    await maya.post(path, { commands: [cmd] });
+    const stranger = await signIn(`stranger-${newId()}@example.com`);
+    const { limit, post } = limitedPosts(stranger);
+    const res = await post(path, { commands: [cmd, message()] });
+    expect(await res.json()).toEqual({
+      results: [
+        { ok: false, reason: "You're not a member of this space." },
+        { ok: false, reason: "You're not a member of this space." },
+      ],
+    });
+    expect(limit).toHaveBeenCalledTimes(2);
+    limit.mockResolvedValue({ success: false });
+    expect((await post(path, { commands: [cmd] })).status).toBe(429);
+    expect(limit).toHaveBeenCalledTimes(3);
+  });
+
+  it("counts a change that reuses another member's applied ID", async () => {
+    const { maya, spaceId } = await makeSpace();
+    const sam = await signIn(`sam-${newId()}@example.com`);
+    await join(maya, sam, spaceId);
+    const cmd = message();
+    const path = `/spaces/${spaceId}/commands`;
+    await maya.post(path, { commands: [cmd] });
+    const theirs = limitedPosts(sam);
+    await theirs.post(path, { commands: [{ ...message(), id: cmd.id }] });
+    expect(theirs.limit).toHaveBeenCalledTimes(1);
+    const own = limitedPosts(maya);
+    await own.post(path, { commands: [cmd] });
+    expect(own.limit).not.toHaveBeenCalled();
+  });
+
+  it("reports whether more events remain even when most of a page is private", async () => {
+    const { maya, spaceId } = await makeSpace();
+    const jordan = await signIn(`jordan-${newId()}@example.com`);
+    await join(maya, jordan, spaceId);
+    const { id: mayaId } = (await (await maya.get("/me")).json()) as { id: string };
+    const itemId = newId();
+    const stub = env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(spaceId));
+    await stub.runCommand(
+      command({
+        type: "item.create",
+        payload: { itemId, kind: "todo", title: "Private", visibility: "owner" },
+      }),
+      mayaId,
+    );
+    // Fill a page in one commit, as the cursor tracks log entries even when a viewer can't see them.
+    await runInDurableObject(stub, (room) => {
+      const inside = room as unknown as { commit(events: UnsequencedEvent[]): void };
+      inside.commit(
+        Array.from({ length: 496 }, (_, i) => ({
+          type: "item.edited",
+          actorId: mayaId,
+          commandId: null,
+          at: new Date().toISOString(),
+          payload: { itemId, changes: { title: `Private ${i}` } },
+        })),
+      );
+    });
+    const page = async (after: number) =>
+      (await jordan.get(`/spaces/${spaceId}/events?after=${after}`)).json();
+    expect(await page(0)).toMatchObject({ after: 0, upTo: 500, more: false });
+    await stub.runCommand(message(), mayaId);
+    expect(await page(0)).toMatchObject({
+      after: 0,
+      upTo: 500,
+      more: true,
+      events: [
+        expect.objectContaining({ seq: 1 }),
+        expect.objectContaining({ seq: 2 }),
+        expect.objectContaining({ seq: 3 }),
+      ],
+    });
+    expect(await page(500)).toMatchObject({
+      after: 500,
+      upTo: 501,
+      more: false,
+      events: [expect.objectContaining({ seq: 501, type: "message.posted" })],
+    });
   });
 
   it("counts IPv6 callers by their /64", () => {

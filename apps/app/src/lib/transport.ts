@@ -15,14 +15,18 @@ import { markSpaceGone } from "./spaces";
 
 const wsBase = API_URL.replace(/^http/, "ws");
 /** Spaces on screen right now. Only these hold a live socket (presence, typing); others sync over HTTPS. */
-const live = new Set<string>();
+const live = new Map<string, number>();
 const connections = new Map<string, Set<SpaceConnection>>();
 const RETRY_MS = 5_000;
 
 /** Show a space live (its screen opened) or let it go back to quiet syncing (closed). */
 export function setLive(spaceId: string, on: boolean) {
-  if (on) live.add(spaceId);
+  const wasLive = live.has(spaceId);
+  const count = live.get(spaceId) ?? 0;
+  const next = count + (on ? 1 : -1);
+  if (next > 0) live.set(spaceId, next);
   else live.delete(spaceId);
+  if (wasLive === live.has(spaceId)) return;
   for (const c of connections.get(spaceId) ?? []) c.update();
 }
 
@@ -43,6 +47,7 @@ class SpaceConnection implements Connection {
   constructor(
     private readonly spaceId: string,
     private readonly handlers: ConnectionHandlers,
+    private readonly userId: string,
   ) {
     this.update();
   }
@@ -72,8 +77,8 @@ class SpaceConnection implements Connection {
     // In order: a step can't be ticked before the goal it belongs to exists.
     const generation = this.generation;
     this.queue = this.queue
-      .then(() => (generation === this.generation ? this.http(msg) : undefined))
-      .catch(() => this.lost());
+      .then(() => (generation === this.generation ? this.http(msg, generation) : undefined))
+      .catch(() => this.lost(generation));
   }
 
   close() {
@@ -91,7 +96,10 @@ class SpaceConnection implements Connection {
   }
 
   private gone() {
+    if (this.closed) return;
+    const wasSocket = this.ws !== null;
     this.close();
+    if (wasSocket) this.handlers.onClose();
     markSpaceGone(this.spaceId);
   }
 
@@ -99,6 +107,7 @@ class SpaceConnection implements Connection {
     const url = async () => {
       const { ticket } = await api<{ ticket: string }>(`/spaces/${this.spaceId}/ticket`, {
         method: "POST",
+        as: this.userId,
       }).catch((e: unknown) => {
         // The space was deleted, or you're no longer in it. Stop trying and take it off the list.
         if (e instanceof ApiError && e.status === 404) this.gone();
@@ -125,13 +134,16 @@ class SpaceConnection implements Connection {
     this.ws = null;
     if (!ws) return;
     ws.close();
-    this.handlers.onClose();
+    if (!this.closed) this.handlers.onClose();
   }
 
   private openHttp() {
+    if (this.retry) clearTimeout(this.retry);
+    this.retry = null;
     this.httpOpen = true;
+    const generation = this.generation;
     // "Open" at once; SpaceSync then sends hello and anything waiting.
-    queueMicrotask(() => this.httpOpen && !this.closed && this.handlers.onOpen());
+    queueMicrotask(() => generation === this.generation && this.httpOpen && this.handlers.onOpen());
   }
 
   private endHttp() {
@@ -144,8 +156,8 @@ class SpaceConnection implements Connection {
    * A request didn't get through (offline, or the server failed): stop here so nothing after it goes out
    * of order, look offline, and try again in a little while. Reopening resends everything waiting.
    */
-  private lost() {
-    if (!this.httpOpen) return;
+  private lost(generation: number) {
+    if (generation !== this.generation || !this.httpOpen) return;
     this.endHttp();
     this.handlers.onClose();
     if (this.retry) clearTimeout(this.retry);
@@ -155,29 +167,37 @@ class SpaceConnection implements Connection {
     }, RETRY_MS);
   }
 
-  private async http(msg: ClientMessage) {
+  private async http(msg: ClientMessage, generation: number) {
     if (!this.httpOpen) return;
     try {
       if (msg.t === "hello") {
         let after = msg.afterSeq;
-        for (let i = 0; i < 50; i++) {
+        while (generation === this.generation) {
           const batch = await api<{ after: number; upTo: number; more?: boolean; events: SpaceEvent[] }>(
             `/spaces/${this.spaceId}/events?after=${after}`,
+            { as: this.userId },
           );
+          if (generation !== this.generation) return;
           this.deliver({ t: "events", after: batch.after, upTo: batch.upTo, events: batch.events });
-          if (!batch.more) break;
+          if (!batch.more || batch.upTo <= after) break;
           after = batch.upTo;
         }
       } else if (msg.t === "cmd") {
         const { results } = await api<{
           results: ({ ok: true; seq: number } | { ok: false; reason: string })[];
-        }>(`/spaces/${this.spaceId}/commands`, { method: "POST", body: { commands: [msg.cmd] } });
+        }>(`/spaces/${this.spaceId}/commands`, {
+          method: "POST",
+          body: { commands: [msg.cmd] },
+          as: this.userId,
+        });
+        if (generation !== this.generation) return;
         const r = results[0];
         if (r?.ok) this.deliver({ t: "ack", id: msg.cmd.id, seq: r.seq });
         else if (r) this.deliver({ t: "reject", id: msg.cmd.id, reason: r.reason });
       }
       // Typing only matters to people looking at the space, which needs the live socket.
     } catch (e) {
+      if (generation !== this.generation) return;
       if (e instanceof ApiError && e.status === 404) return this.gone();
       if (e instanceof ApiError && e.status === 429 && msg.t === "cmd")
         return this.deliver({ t: "busy", id: msg.cmd.id, reason: e.message });
@@ -192,8 +212,8 @@ class SpaceConnection implements Connection {
 }
 
 export const spaceTransport: Transport = {
-  connect(spaceId: string, handlers: ConnectionHandlers): Connection {
-    const c = new SpaceConnection(spaceId, handlers);
+  connect(spaceId: string, handlers: ConnectionHandlers, userId: string): Connection {
+    const c = new SpaceConnection(spaceId, handlers, userId);
     const set = connections.get(spaceId) ?? new Set();
     set.add(c);
     connections.set(spaceId, set);
@@ -205,13 +225,16 @@ export const spaceTransport: Transport = {
  * The person's inbox: one socket per device. Spaces poke it when they have news; `onPoke` then catches
  * that space up. `onOpen` runs on every (re)connect, since pokes may have been missed while away.
  */
-export function connectInbox(handlers: {
-  onPoke: (spaceId: string, seq: number) => void;
-  onReads: (reads: ReadPositions, all: boolean) => void;
-  onOpen: (send: (msg: InboxClientMessage) => boolean) => void;
-}) {
+export function connectInbox(
+  userId: string,
+  handlers: {
+    onPoke: (spaceId: string, seq: number) => void;
+    onReads: (reads: ReadPositions, all: boolean) => void;
+    onOpen: (send: (msg: InboxClientMessage) => boolean) => void;
+  },
+) {
   const url = async () => {
-    const { ticket } = await api<{ ticket: string }>("/me/ticket", { method: "POST" });
+    const { ticket } = await api<{ ticket: string }>("/me/ticket", { method: "POST", as: userId });
     return `${wsBase}/me/ws?ticket=${encodeURIComponent(ticket)}`;
   };
   const ws = new ReconnectingWebSocket(url, [], {
