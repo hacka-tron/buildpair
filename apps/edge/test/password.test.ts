@@ -42,7 +42,10 @@ describe("password sign-in", () => {
     const to = address();
     const made = await post("/api/auth/sign-up/email", { name: "Maya", email: to, password: PASSWORD });
     expect(made.status).toBe(200);
-    expect(made.headers.getSetCookie()).toEqual([]);
+    // Only the cookie that ties the code to this device. Nobody is signed in yet.
+    const cookies = made.headers.getSetCookie();
+    expect(cookies).toHaveLength(1);
+    expect(cookies[0]).toMatch(/^better-auth\.confirm_/);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]?.[1].to).toBe(to.toLowerCase());
     const verified = await post("/api/auth/email-otp/verify-email", {
@@ -200,17 +203,23 @@ describe("password sign-in", () => {
     const to = address();
     await post("/api/auth/sign-up/email", { name: "Maya", email: to, password: "first password" });
     // Right after the code checks out, another request confirms the account (the first of two with the same code).
+    // Hashing the new password is the step between the check and the read of the account.
     const real = auth.createAuth;
+    let raced = false;
     vi.spyOn(auth, "createAuth").mockImplementation((e) => {
       const a = real(e);
-      const check = a.api.checkVerificationOTP;
-      a.api.checkVerificationOTP = (async (...args: Parameters<typeof check>) => {
-        const res = await check(...args);
-        await env.DB.prepare("UPDATE user SET email_verified = 1 WHERE email = ?")
-          .bind(to.toLowerCase())
-          .run();
-        return res;
-      }) as typeof check;
+      a.$context = a.$context.then((ctx) => {
+        const hash = ctx.password.hash;
+        ctx.password.hash = async (password) => {
+          const hashed = await hash(password);
+          await env.DB.prepare("UPDATE user SET email_verified = 1 WHERE email = ?")
+            .bind(to.toLowerCase())
+            .run();
+          raced = true;
+          return hashed;
+        };
+        return ctx;
+      });
       return a;
     });
     const res = await post("/api/auth/email-otp/verify-email", {
@@ -219,6 +228,7 @@ describe("password sign-in", () => {
       password: PASSWORD,
     });
     vi.restoreAllMocks();
+    expect(raced).toBe(true);
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ code: "INVALID_OTP", message: expect.any(String) });
     expect(res.headers.getSetCookie()).toEqual([]);
@@ -233,7 +243,7 @@ describe("password sign-in", () => {
     await post("/api/auth/sign-up/email", { name: "Maya", email: to, password: PASSWORD });
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     await env.DB.prepare(
-      "CREATE TRIGGER IF NOT EXISTS no_code BEFORE DELETE ON verification BEGIN SELECT RAISE(ABORT, 'down'); END",
+      "CREATE TRIGGER IF NOT EXISTS no_code BEFORE UPDATE ON verification BEGIN SELECT RAISE(ABORT, 'down'); END",
     ).run();
     let res: Response;
     try {
@@ -243,6 +253,25 @@ describe("password sign-in", () => {
     }
     expect(res.status).toBe(500);
     expect(await res.json()).toMatchObject({ code: "OTP_CHECK_FAILED", message: expect.any(String) });
+    expect(JSON.stringify(log.mock.calls)).not.toContain(to.toLowerCase());
+    expect(res.headers.getSetCookie()).toEqual([]);
+  });
+
+  it("says so in plain words, and logs no email, when using the code up hits a database failure", async () => {
+    const to = address();
+    await post("/api/auth/sign-up/email", { name: "Maya", email: to, password: PASSWORD });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await env.DB.prepare(
+      "CREATE TRIGGER IF NOT EXISTS no_code BEFORE DELETE ON verification BEGIN SELECT RAISE(ABORT, 'down'); END",
+    ).run();
+    let res: Response;
+    try {
+      res = await post("/api/auth/email-otp/verify-email", { email: to, otp: TEST_OTP, password: PASSWORD });
+    } finally {
+      await env.DB.prepare("DROP TRIGGER IF EXISTS no_code").run();
+    }
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ code: "PASSWORD_NOT_SAVED", message: expect.any(String) });
     expect(JSON.stringify(log.mock.calls)).not.toContain(to.toLowerCase());
     expect(res.headers.getSetCookie()).toEqual([]);
   });
