@@ -483,7 +483,17 @@ export class SpaceRoom extends DurableObject<Env> {
   async hasAppliedCommand(raw: unknown, userId: string): Promise<boolean> {
     if (!this.load().members[userId]) return false;
     const parsed = Command.safeParse(raw);
-    return parsed.success && this.commandSeq(parsed.data.id) !== undefined;
+    if (!parsed.success) return false;
+    const seq = this.commandSeq(parsed.data.id);
+    if (seq === undefined) return false;
+    // Members see each other's command IDs in events, and sending someone else's is not a retry.
+    const theirs = this.ctx.storage.sql.exec(
+      "SELECT 1 FROM events WHERE seq = ? AND command_id = ? AND actor_id != ?",
+      seq,
+      parsed.data.id,
+      userId,
+    );
+    return theirs.toArray().length === 0;
   }
 
   async runCommand(raw: unknown, actorId: string): Promise<CommandResult> {

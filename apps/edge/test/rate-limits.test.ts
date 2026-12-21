@@ -190,6 +190,21 @@ describe("rate limits", () => {
     expect(limit).toHaveBeenCalledTimes(3);
   });
 
+  it("counts a change that reuses another member's applied ID", async () => {
+    const { maya, spaceId } = await makeSpace();
+    const sam = await signIn(`sam-${newId()}@example.com`);
+    await join(maya, sam, spaceId);
+    const cmd = message();
+    const path = `/spaces/${spaceId}/commands`;
+    await maya.post(path, { commands: [cmd] });
+    const theirs = limitedPosts(sam);
+    await theirs.post(path, { commands: [{ ...message(), id: cmd.id }] });
+    expect(theirs.limit).toHaveBeenCalledTimes(1);
+    const own = limitedPosts(maya);
+    await own.post(path, { commands: [cmd] });
+    expect(own.limit).not.toHaveBeenCalled();
+  });
+
   it("reports whether more events remain even when most of a page is private", async () => {
     const { maya, spaceId } = await makeSpace();
     const jordan = await signIn(`jordan-${newId()}@example.com`);
