@@ -78,13 +78,16 @@ export const InboxMessage = z.discriminatedUnion("t", [
   z.object({ t: z.literal("reads"), reads: ReadPositions, all: z.boolean().optional() }),
   /**
    * Reminders as the hub now holds them: the ones that changed (which also tells a device its choice arrived), or
-   * every one (`all`, the answer to a hello). `full` names the ones it has no room for.
+   * every one (`all`, the answer to a hello). `full` names the ones it has no room for. `overruled` names, by item,
+   * a choice the hub did not take because a newer one stood: the value is that choice's own `at`, so a device drops
+   * exactly that one and keeps any it made since. Left out by an older server.
    */
   z.object({
     t: z.literal("reminders"),
     reminders: Reminders,
     all: z.boolean().optional(),
     full: z.array(Ulid).optional(),
+    overruled: z.record(Ulid, Timestamp).optional(),
   }),
   /**
    * A reminder is due now. No title: the device has its own copy of the item. `dueOn` and `dueTime` are what the item

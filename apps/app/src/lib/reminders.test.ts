@@ -104,6 +104,56 @@ describe("reminders on this device", () => {
     expect(reminder("maya", A)).toBeNull();
   });
 
+  describe("when the hub overruled an unsent choice", () => {
+    const mineAt = (id: string) => JSON.parse(stored.get("reminders-unsent:maya") ?? "{}")[id]?.at as string;
+
+    it("drops it, from memory and from storage, and shows what stands", async () => {
+      connectReminders("maya", inbox().send);
+      await settle();
+      setReminder("maya", "life", A, "1d");
+      await settle();
+      const at = mineAt(A);
+      mergeReminders("maya", { t: "reminders", reminders: { [A]: "30m" }, overruled: { [A]: at } });
+      await settle();
+      expect(reminder("maya", A)).toBe("30m");
+      expect(unsent("maya")).toEqual([]);
+      // Not sent again on the next connect.
+      const box = inbox();
+      connectReminders("maya", box.send);
+      await settle();
+      expect(box.sent.flatMap((m) => Object.keys(m.set))).toEqual([]);
+    });
+
+    it("keeps a choice made after the one that lost, while the answer was on its way", async () => {
+      connectReminders("maya", inbox().send);
+      await settle();
+      setReminder("maya", "life", A, "1d");
+      await settle();
+      const at = mineAt(A);
+      await new Promise((r) => setTimeout(r, 5));
+      setReminder("maya", "life", A, "5m");
+      await settle();
+      mergeReminders("maya", { t: "reminders", reminders: { [A]: "30m" }, overruled: { [A]: at } });
+      await settle();
+      expect(reminder("maya", A)).toBe("5m");
+      expect(unsent("maya")).toEqual([A]);
+    });
+
+    it("leaves another tab's choice in storage alone", async () => {
+      connectReminders("maya", inbox(false).send);
+      await settle();
+      setReminder("maya", "life", A, "1d");
+      await settle();
+      const at = mineAt(A);
+      const mine = JSON.parse(stored.get("reminders-unsent:maya") ?? "{}");
+      const later = new Date(Date.parse(at) + 5000).toISOString();
+      stored.set("reminders-unsent:maya", JSON.stringify({ [A]: { ...mine[A], remind: "at", at: later } }));
+      mergeReminders("maya", { t: "reminders", reminders: { [A]: "30m" }, overruled: { [A]: at } });
+      await settle();
+      expect(unsent("maya")).toEqual([A]);
+    });
+  });
+
   it("keeps what another tab chose offline", async () => {
     connectReminders("maya", inbox(false).send);
     await settle();

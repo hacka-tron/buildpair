@@ -165,6 +165,8 @@ export function mergeReminders(userId: string, msg: Extract<InboxMessage, { t: "
   const settled = Object.entries(unsent).filter(
     ([id, mine]) =>
       refused.includes(id) ||
+      // The hub took a newer choice over this very one (matched by when it was made, so a later one stays).
+      msg.overruled?.[id] === mine.at ||
       ((msg.all || id in msg.reminders) && mine.remind === (msg.reminders[id] ?? null)),
   );
   for (const [id] of settled) delete unsent[id];

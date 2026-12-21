@@ -8,7 +8,7 @@ import {
 } from "@buildpair/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/env";
-import { MAX_REMINDERS } from "../src/reminders";
+import { MAX_MADE, MAX_REMINDERS } from "../src/reminders";
 import type { SpaceRoom } from "../src/space-room";
 import { GUESS_WINDOW_MS, type UserHub } from "../src/user-hub";
 import { type Client, command, join, openSocket, PASSWORD, signIn } from "./helpers";
@@ -577,6 +577,94 @@ describe("a reminder when things go wrong", () => {
     expect(await rows(maya)).toHaveLength(1);
     await phone.set(home, itemId, "5m", t(30));
     expect((await rows(maya))[0]).toMatchObject({ choice: "5m" });
+  });
+
+  it("keeps the record of choices to a cap, oldest out, whatever is sent", async () => {
+    const maya = await person("maya");
+    const home = await spaceOf(maya);
+    const phone = await device(maya);
+    await phone.hello();
+    const made = () =>
+      runInDurableObject(
+        maya.hub,
+        (_h, s) => s.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM reminder_made").one().n,
+      );
+    // A flood of removals for items that never had a reminder, a hundred to a message.
+    const first = newId();
+    const t0 = Date.now() + 1000;
+    phone.send({
+      t: "remind",
+      zone: NY,
+      set: { [first]: { spaceId: home, remind: null, at: new Date(t0).toISOString() } },
+    });
+    await vi.waitFor(async () => expect(await made()).toBe(1));
+    for (let m = 0; m < Math.ceil(MAX_MADE / 100) + 3; m++) {
+      vi.setSystemTime(Date.now() + 1000);
+      const set = Object.fromEntries(
+        Array.from({ length: 100 }, () => [
+          newId(),
+          { spaceId: home, remind: null, at: new Date().toISOString() },
+        ]),
+      );
+      const before = phone.received.length;
+      phone.send({ t: "remind", zone: NY, set });
+      await vi.waitFor(() => {
+        if (phone.received.length === before) throw new Error("no answer yet");
+      });
+    }
+    expect(await made()).toBeLessThanOrEqual(MAX_MADE);
+    expect(await made()).toBeGreaterThan(MAX_MADE - 100);
+    // The oldest went, so an older choice for that item is no longer held back. A newer one's record stays.
+    const rowsLeft = await runInDurableObject(maya.hub, (_h, s) =>
+      s.storage.sql.exec<{ item_id: string }>("SELECT item_id FROM reminder_made").toArray(),
+    );
+    expect(rowsLeft.some((r) => r.item_id === first)).toBe(false);
+  });
+
+  it("still keeps an older choice from bringing a removed reminder back, inside the cap", async () => {
+    const { maya, home, phone, itemId } = await setup("at");
+    const t = Date.now() + 5000;
+    await phone.set(home, itemId, null, new Date(t));
+    for (let i = 0; i < 3; i++) await phone.set(home, newId(), null, new Date(t + 1000 + i));
+    phone.send({
+      t: "remind",
+      zone: NY,
+      set: { [itemId]: { spaceId: home, remind: "5m", at: new Date(t - 1000).toISOString() } },
+    });
+    await phone.waitFor((m) => m.t === "reminders" && m.overruled?.[itemId] !== undefined);
+    expect(await rows(maya)).toHaveLength(0);
+  });
+
+  it("has an index on when each record was made, also on a hub that had the table without one", async () => {
+    const maya = await person("maya");
+    await runInDurableObject(maya.hub, (_h, s) => {
+      s.storage.sql.exec("DROP INDEX IF EXISTS reminder_made_got");
+    });
+    const phone = await device(maya);
+    await phone.hello();
+    const index = await runInDurableObject(maya.hub, (_h, s) =>
+      s.storage.sql
+        .exec<{ name: string }>(
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'reminder_made_got'",
+        )
+        .toArray(),
+    );
+    expect(index).toHaveLength(1);
+  });
+
+  it("names the choice that lost, by when it was made, in its answer", async () => {
+    const { home, phone, itemId } = await setup("at");
+    const t = Date.now() + 5000;
+    await phone.set(home, itemId, "30m", new Date(t));
+    const loser = new Date(t - 2000).toISOString();
+    phone.send({ t: "remind", zone: NY, set: { [itemId]: { spaceId: home, remind: "1d", at: loser } } });
+    const answer = await phone.waitFor((m) => m.t === "reminders" && m.overruled?.[itemId] === loser);
+    expect(answer).toMatchObject({ reminders: { [itemId]: "30m" } });
+    // A choice that wins says nothing of the kind.
+    await phone.set(home, itemId, "5m", new Date(t + 1000));
+    expect(phone.received.filter((m) => m.t === "reminders" && m.reminders[itemId] === "5m")).toSatisfy(
+      (ms: InboxMessage[]) => ms.every((m) => m.t !== "reminders" || !m.overruled),
+    );
   });
 
   it("is not held by a device whose clock is far ahead for longer than a few minutes", async () => {
