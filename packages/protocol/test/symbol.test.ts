@@ -235,23 +235,15 @@ describe("a space's symbol", () => {
         expect(/\p{Extended_Pictographic}/u.test(ch), `U+${c.toString(16)}`).toBe(true);
         expect(/\p{Emoji_Modifier}|\p{Regional_Indicator}/u.test(ch), `U+${c.toString(16)}`).toBe(false);
       }
-    // Nothing that shows as a picture by default is missing. Emoji from Unicode 17 (2025) are left out on
-    // purpose: most phones' fonts can't draw them yet, so they would show as an empty box.
-    const tooNew = new Set([0x1f6d9, 0x1fa8b, 0x1fa8c, 0x1fa8d, 0x1facc, 0x1fadd, 0x1faeb, 0x1faf9, 0x1fafa]);
-    for (const [a, b] of [
-      [0x203c, 0x3299],
-      [0x1f000, 0x1faff],
-    ] as const)
-      for (let c = a; c <= b; c++) {
-        const ch = String.fromCodePoint(c);
-        if (
-          tooNew.has(c) ||
-          !/\p{Emoji_Presentation}/u.test(ch) ||
-          /\p{Emoji_Modifier}|\p{Regional_Indicator}/u.test(ch)
-        )
-          continue;
-        expect(isOneEmoji(ch), `U+${c.toString(16)}`).toBe(true);
-      }
+  });
+
+  it("knows every picture of Unicode 16, and none newer (many phones can't draw those yet)", () => {
+    // Counted, not compared with the runtime, whose own list grows with each Node version. Checked once
+    // against the Unicode 16 files on 2026-12-21.
+    const size = (rs: readonly (readonly [number, number])[]) => rs.reduce((n, [a, b]) => n + b - a + 1, 0);
+    expect([size(EMOJI_BASE_RANGES.picture), size(EMOJI_BASE_RANGES.textFirst)]).toEqual([1181, 207]);
+    for (const c of [0x1f6d8, 0x1fa8a, 0x1fa8e, 0x1fac8, 0x1facd, 0x1faea, 0x1faef])
+      expect(isOneEmoji(u(c)), `U+${c.toString(16)}`).toBe(false);
   });
 
   it("agrees with the Unicode list of recommended emoji sequences", () => {
@@ -269,36 +261,36 @@ describe("a space's symbol", () => {
   // Built from text because the `v` flag is newer than this project's TypeScript target.
   // biome-ignore lint/complexity/useRegexLiterals: a literal with the v flag fails the typecheck
   const rgi = new RegExp("^\\p{RGI_Emoji}$", "v");
-  // This runtime knows Unicode 18. These are real there but were added after Unicode 16, so they are
-  // refused here until the lists are updated: skin tones on 👯 and 🤼, and 🧑‍🩰.
-  const NEWER = { tones: new Set([0x1f46f, 0x1f93c]), pairs: new Set([`${0x1f9d1}/${0x1fa70}`]) };
+  // The runtime's list grows with each Node version, so these tests ask that everything accepted is real, and
+  // count what is accepted, so nothing goes missing.
   const q = (c: number) =>
     EMOJI_BASE_RANGES.textFirst.some(([a, b]) => c >= a && c <= b) ? `${u(c)}\uFE0F` : u(c);
 
   it("takes a skin tone only after a base that has one, as Unicode lists them", () => {
     const tones = [0x1f3fb, 0x1f3fc, 0x1f3fd, 0x1f3fe, 0x1f3ff];
     const bases = [...EMOJI_BASE_RANGES.picture, ...EMOJI_BASE_RANGES.textFirst];
+    let accepted = 0;
     for (const [a, b] of bases)
       for (let c = a; c <= b; c++) {
         const withTone = `${u(c)}${u(0x1f3fd)}`;
-        const real = rgi.test(withTone);
-        // Anything accepted must be a real sequence; every real one up to Unicode 16 must be accepted.
-        if (isOneEmoji(withTone)) expect(real, `U+${c.toString(16)} + tone`).toBe(true);
-        if (real && !NEWER.tones.has(c))
-          expect(isOneEmoji(withTone), `U+${c.toString(16)} + tone`).toBe(true);
+        if (!isOneEmoji(withTone)) continue;
+        accepted++;
+        expect(rgi.test(withTone), `U+${c.toString(16)} + tone`).toBe(true);
       }
+    expect(accepted).toBe(131);
     expect(tones.every((t) => isOneEmoji(`👍${u(t)}`))).toBe(true);
   });
 
   it("takes every flag Unicode lists and no other pair of regional indicators", () => {
-    let real = 0;
+    let accepted = 0;
     for (let a = 0; a < 26; a++)
       for (let b = 0; b < 26; b++) {
         const flag = u(0x1f1e6 + a, 0x1f1e6 + b);
-        if (rgi.test(flag)) real++;
-        expect(isOneEmoji(flag), String.fromCharCode(65 + a, 65 + b)).toBe(rgi.test(flag));
+        if (!isOneEmoji(flag)) continue;
+        accepted++;
+        expect(rgi.test(flag), String.fromCharCode(65 + a, 65 + b)).toBe(true);
       }
-    expect(real).toBe(259);
+    expect(accepted).toBe(259);
   });
 
   it("takes exactly the joined sequences Unicode lists (pairs checked against the runtime, longer ones by sample)", {
@@ -312,12 +304,12 @@ describe("a space's symbol", () => {
     for (const x of bases)
       for (const y of bases) {
         const joined = `${q(x)}\u200D${q(y)}`;
-        const real = rgi.test(joined) && !NEWER.pairs.has(`${x}/${y}`);
-        if (real) found++;
-        if (isOneEmoji(joined) !== real) wrong.push(`U+${x.toString(16)} U+${y.toString(16)}`);
+        if (!isOneEmoji(joined)) continue;
+        found++;
+        if (!rgi.test(joined)) wrong.push(`U+${x.toString(16)} U+${y.toString(16)}`);
       }
     expect(wrong).toEqual([]);
-    expect(found).toBeGreaterThan(50);
+    expect(found).toBe(202);
   });
 
   it("reads every sequence of the table back as the runtime's own emoji", () => {

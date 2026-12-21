@@ -142,7 +142,8 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       if (name !== undefined) next.name = name;
       if (purpose !== undefined) next.purpose = purpose;
       if (color !== undefined) next.color = color;
-      if (symbol !== undefined) next.symbol = symbol;
+      // The room reads its log as stored, so an unknown symbol becomes automatic here, as in a saved copy.
+      if (symbol !== undefined) next.symbol = readSymbol(symbol);
       break;
     }
     case "member.joined":

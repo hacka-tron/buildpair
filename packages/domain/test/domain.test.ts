@@ -327,6 +327,25 @@ describe("space details", () => {
   });
 });
 
+describe("a symbol this version doesn't know, in the log", () => {
+  // The room reads its log as stored, a device reads it parsed, and both load saved copies. All must agree.
+  it("reads the same from a replay as from a saved copy", () => {
+    const before = space();
+    const event = {
+      id: newId(),
+      seq: before.seq + 1,
+      at: AT,
+      actorId: "maya",
+      commandId: null,
+      type: "space.edited",
+      payload: { changes: { name: "Home", symbol: { kind: "emoji", value: "not yet known" } } },
+    } as unknown as SpaceEvent;
+    const replayed = applyEvents(before, [event]);
+    expect(replayed).toMatchObject({ name: "Home", symbol: null });
+    expect(normalizeSpace(JSON.parse(JSON.stringify(replayed))).symbol).toEqual(replayed.symbol);
+  });
+});
+
 describe("a space's symbol", () => {
   const edit = (payload: Record<string, unknown>) => cmd({ type: "space.edit", payload } as never);
   /** A command that skipped the schema, as a hand-made or future client could send it. */

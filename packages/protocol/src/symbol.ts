@@ -207,6 +207,11 @@ const TEXT_FIRST: readonly Range[] = [
   [0x1f6f3, 0x1f6f3],
 ];
 
+/*
+ * Changing any list of emoji or icons, here or in emoji-data.ts, raises PROTOCOL_VERSION (MIN_PROTOCOL_VERSION can
+ * stay). A device or room that read a symbol it didn't know saved "automatic", and only a new version makes it
+ * read the log again. Never take one away: people may have picked it.
+ */
 /** Blocks where nearly everything is a picture (checked against the Unicode data in the tests). */
 const PICTURE_BLOCKS: readonly Range[] = [
   [0x1f004, 0x1f004],
@@ -241,7 +246,7 @@ const PICTURE_BLOCKS: readonly Range[] = [
   [0x1f680, 0x1f6c5],
   [0x1f6cc, 0x1f6cc],
   [0x1f6d0, 0x1f6d2],
-  [0x1f6d5, 0x1f6d8],
+  [0x1f6d5, 0x1f6d7],
   [0x1f6dc, 0x1f6df],
   [0x1f6eb, 0x1f6ec],
   [0x1f6f4, 0x1f6fc],
@@ -251,12 +256,11 @@ const PICTURE_BLOCKS: readonly Range[] = [
   [0x1f93c, 0x1f945],
   [0x1f947, 0x1f9ff],
   [0x1fa70, 0x1fa7c],
-  [0x1fa80, 0x1fa8a],
-  [0x1fa8e, 0x1fac6],
-  [0x1fac8, 0x1fac8],
-  [0x1facd, 0x1fadc],
-  [0x1fadf, 0x1faea],
-  [0x1faef, 0x1faf8],
+  [0x1fa80, 0x1fa89],
+  [0x1fa8f, 0x1fac6],
+  [0x1face, 0x1fadc],
+  [0x1fadf, 0x1fae9],
+  [0x1faf0, 0x1faf8],
 ];
 
 /** The code point ranges this check accepts as a base, so the tests can compare them with Unicode. */
