@@ -1,5 +1,5 @@
 import { router } from "expo-router";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { BackLink, BlockedNotice, Faces, SpaceTile } from "../components/kit";
 import { Panel } from "../components/people";
@@ -9,6 +9,7 @@ import { ErrorText } from "../components/ui";
 import { authClient } from "../lib/auth";
 import { useBlockedState } from "../lib/blocks";
 import { ago } from "../lib/format";
+import { isNewEntry, markSeen, positionsNow, type Seen, useSeen } from "../lib/seen";
 import { useSpaces } from "../lib/spaces";
 import { activity, namesLine } from "../lib/supporting";
 import { space, useColors } from "../lib/theme";
@@ -25,6 +26,18 @@ export default function Activity() {
   const ids = useMemo(() => (spaces ?? []).map((s) => s.id), [spaces]);
   const views = useVisibleViews(ids, userId);
   const entries = activity(spaces ?? [], views, userId, blocked);
+  // What was seen when this screen opened. "New" stays on until the person leaves, while what is seen moves on
+  // with every change, so the dot clears everywhere at once.
+  const seen = useSeen(userId);
+  const opened = useRef<Seen | undefined>(undefined);
+  const lookable = !!spaces && blocksKnown && seen.ready && seen.synced;
+  if (!lookable) opened.current = undefined;
+  else opened.current ??= { spaces: seen.spaces, requests: seen.requests };
+  useEffect(() => {
+    if (!lookable) return;
+    const { positions, requestsAt } = positionsNow(spaces ?? [], views);
+    markSeen(positions, requestsAt);
+  }, [lookable, spaces, views]);
   const open = (id: string) => router.push({ pathname: "/spaces/[id]", params: { id } });
 
   return (
@@ -74,10 +87,29 @@ export default function Activity() {
                   </>
                 )}
               </View>
+              {opened.current && isNewEntry(e, opened.current) ? <NewLabel /> : null}
             </Panel>
           </Pressable>
         ))}
       </ScrollView>
     </Shell>
+  );
+}
+
+/** Marks an entry that came since the last visit. */
+function NewLabel() {
+  const colors = useColors();
+  return (
+    <View
+      style={{
+        alignSelf: "center",
+        backgroundColor: colors.solid,
+        borderRadius: 999,
+        paddingHorizontal: 9,
+        paddingVertical: 3,
+      }}
+    >
+      <Text style={{ fontSize: 12, fontWeight: "700", color: "#fff" }}>New</Text>
+    </View>
   );
 }

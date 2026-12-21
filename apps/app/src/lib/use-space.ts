@@ -3,6 +3,7 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { reconcilePush } from "./push";
 import { connectReminders, mergeReminders, showDue } from "./reminders";
 import { requestsChanged } from "./request-notices";
+import { connectSeen, mergeSeen } from "./seen";
 import { clearCopies, spaceStorage } from "./storage";
 import { connectInbox, setLive, spaceTransport } from "./transport";
 import { connectReads, mergeReads } from "./unread";
@@ -102,11 +103,13 @@ export function useInbox(userId: string) {
     const stop = connectInbox(userId, {
       onPoke: (spaceId, seq) => forSpace(spaceId)?.catchUp(seq),
       onReads: (reads, all) => mergeReads(userId, reads, all),
+      onSeen: (msg) => mergeSeen(userId, msg),
       onRequests: requestsChanged,
       onReminders: (msg) => mergeReminders(userId, msg),
       onDue: (spaceId, itemId, due) => showDue(userId, spaceId, itemId, getSync(spaceId, userId), due),
       onOpen: (send) => {
         connectReads(userId, send);
+        connectSeen(userId, send);
         connectReminders(userId, send);
         // Notices may have been missed while away.
         requestsChanged();

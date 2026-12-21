@@ -12,6 +12,7 @@ function space(opts: {
   messages?: Partial<Message>[];
   items?: Partial<Item>[];
   reactions?: SpaceState["reactions"];
+  reactedSeq?: SpaceState["reactedSeq"];
 }) {
   const base: SpaceEvent[] = [
     {
@@ -81,7 +82,7 @@ function space(opts: {
     createdAt: daysAgo(1),
     ...p,
   }));
-  return { ...state, items, messages, reactions: opts.reactions ?? {} };
+  return { ...state, items, messages, reactions: opts.reactions ?? {}, reactedSeq: opts.reactedSeq ?? {} };
 }
 
 const supporting: SpaceSummary[] = [{ id: "run", name: "Running", purpose: "Marathon", role: "supporter" }];
@@ -142,7 +143,9 @@ describe("the supporting list", () => {
 
 describe("activity", () => {
   it("lists join requests and reactions to what you said lately, without your own or blocked ones", () => {
-    const owned: SpaceSummary[] = [{ id: "run", name: "Running", purpose: "", role: "owner", requests: 2 }];
+    const owned: SpaceSummary[] = [
+      { id: "run", name: "Running", purpose: "", role: "owner", requests: 2, newestRequestAt: 1234 },
+    ];
     const mine = ID(50);
     const old = ID(51);
     const view = space({
@@ -151,6 +154,7 @@ describe("activity", () => {
         { id: old, authorId: "me", createdAt: daysAgo(20) },
       ],
       reactions: { [mine]: { "🔥": ["sam", "me", "pest"], "👏": ["me"] }, [old]: { "🔥": ["sam"] } },
+      reactedSeq: { [mine]: { sam: 7, me: 8, pest: 9 } },
     });
     const entries = activity(owned, { run: view }, "me", new Set(["pest"]), NOW);
     expect(entries[0]).toEqual({
@@ -159,9 +163,11 @@ describe("activity", () => {
       spaceName: "Running",
       symbol: null,
       count: 2,
+      newestAt: 1234,
     });
     expect(entries).toHaveLength(2);
-    expect(entries[1]).toMatchObject({ kind: "reactions", byEmoji: [["🔥", ["Sam"]]] });
+    // The position is Sam's: not yours, not the blocked person's.
+    expect(entries[1]).toMatchObject({ kind: "reactions", byEmoji: [["🔥", ["Sam"]]], newestSeq: 7 });
   });
 
   it("writes names plainly", () => {

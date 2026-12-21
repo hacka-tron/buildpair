@@ -775,12 +775,12 @@ export function BackLink() {
 }
 
 /** A small blue dot: something new in this space. */
-export function UnreadDot() {
+export function UnreadDot({ label = "New messages" }: { label?: string }) {
   const colors = useColors();
   return (
     <View
       accessible
-      accessibilityLabel="New messages"
+      accessibilityLabel={label}
       style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.solid }}
     />
   );

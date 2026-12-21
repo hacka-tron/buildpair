@@ -137,6 +137,28 @@ describe.each([
   });
 });
 
+describe.each([
+  ["phone", () => import("./storage")],
+  ["web", () => import("./storage.web")],
+])("what was seen in Activity, kept on the %s", (_name, load) => {
+  it("goes at sign-out, but what was not sent yet waits for their person, until the account is deleted", async () => {
+    const { kvStorage, clearCopies, forgetPerson } = await load();
+    for (const who of ["maya", "jordan"]) {
+      await kvStorage.set(`seen:${who}`, "{}");
+      await kvStorage.set(`seen-unsent:${who}`, "{}");
+    }
+    await clearCopies("jordan");
+    expect(await kvStorage.get("seen:maya")).toBeNull();
+    expect(await kvStorage.get("seen:jordan")).toBe("{}");
+    expect(await kvStorage.get("seen-unsent:maya")).toBe("{}");
+    await forgetPerson("maya");
+    expect(await kvStorage.get("seen-unsent:maya")).toBeNull();
+    await forgetPerson("jordan");
+    expect(await kvStorage.get("seen:jordan")).toBeNull();
+    expect(await kvStorage.get("seen-unsent:jordan")).toBeNull();
+  });
+});
+
 it("removes copies saved by earlier versions, which don't say whose they are", async () => {
   expect(phone.prepare("SELECT name FROM sqlite_master WHERE name = 'spaces'").get()).toBeUndefined();
   await vi.waitFor(async () =>

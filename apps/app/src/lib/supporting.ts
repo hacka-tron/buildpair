@@ -118,7 +118,15 @@ export function supportedRows(
 }
 
 export type ActivityEntry =
-  | { kind: "requests"; spaceId: string; spaceName: string; symbol: SpaceSymbol | null; count: number }
+  | {
+      kind: "requests";
+      spaceId: string;
+      spaceName: string;
+      symbol: SpaceSymbol | null;
+      count: number;
+      /** When the newest of them asked, on the server's clock in milliseconds (0 from an older server). */
+      newestAt: number;
+    }
   | {
       kind: "reactions";
       spaceId: string;
@@ -129,6 +137,8 @@ export type ActivityEntry =
       byEmoji: [string, string[]][];
       /** The same people, once each, with their IDs, for showing their squares. */
       people: { id: string; name: string }[];
+      /** The space's event number of the newest of these reactions (0 when this device's copy doesn't say). */
+      newestSeq: number;
     };
 
 /**
@@ -150,6 +160,7 @@ export function activity(
       spaceName: s.name,
       symbol: shownSymbol(s.symbol, views[s.id]),
       count: s.requests ?? 0,
+      newestAt: s.newestRequestAt ?? 0,
     }));
   const reactions: (ActivityEntry & { kind: "reactions" })[] = [];
   for (const s of spaces) {
@@ -174,6 +185,7 @@ export function activity(
           message: m,
           byEmoji,
           people: [...people.values()],
+          newestSeq: Math.max(0, ...[...people.keys()].map((u) => view.reactedSeq[m.id]?.[u] ?? 0)),
         });
     }
   }
