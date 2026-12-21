@@ -290,7 +290,7 @@ const jsonBody = (c: { req: { raw: Request } }): Promise<Record<string, unknown>
     .catch(() => null);
 
 // A password reset code belongs to the device that asked for it (see reset-codes.ts). These are the only handlers
-// of the three routes that ask for, check and use one, and the plugin's own versions are switched off in auth.ts.
+// of the routes that ask for one (two) and use one, and the plugin's own versions are switched off in auth.ts.
 const resetDeps: ResetDeps = {
   keyed,
   cookie: (env) => ({

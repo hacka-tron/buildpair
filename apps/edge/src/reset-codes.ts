@@ -23,7 +23,7 @@ import { type Env, isEmailAllowed, testLogin } from "./env";
  * - An address with no account gets the same cookie, the same answers and the same stored rows, held under a
  *   stand-in name made from the address. Nothing is mailed and no code from it can ever succeed.
  * - Old rows are removed when anyone asks for a code, so no timer is needed.
- * - Any failure is answered with a plain 500 and one fixed log line. Database errors carry the query's values
+ * - A failure before the password is saved is answered with a plain 500, and any failure logs one fixed line. Database errors carry the query's values
  *   (the address, ids, hashes), so they are never logged or passed on.
  * - The origin check Better Auth does on its own routes is done here too (`checkOrigin`).
  */
