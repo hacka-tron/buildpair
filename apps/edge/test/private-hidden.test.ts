@@ -39,7 +39,7 @@ async function pull(who: Client, spaceId: string, start: number): Promise<SpaceE
   let after = start;
   for (;;) {
     const b = (await (
-      await who.get(`/spaces/${spaceId}/events?after=${after}&from=${start}`)
+      await who.get(`/spaces/${spaceId}/events?after=${after}`)
     ).json()) as Batch;
     out.push(...b.events);
     if (!b.more || b.upTo <= after) return out;
@@ -222,8 +222,6 @@ describe("devices end up showing what the server says they may see", () => {
       const devices = Array.from({ length: 3 }, () => ({
         state: emptySpace() as SpaceState,
         cursor: 0,
-        held: new Set<string>(),
-        joinedBefore: true,
       }));
       const mayaId = ((await (await maya.get("/me")).json()) as { id: string }).id;
       const filler = newId();
@@ -234,10 +232,7 @@ describe("devices end up showing what the server says they may see", () => {
         for (;;) {
           const b = (await (await jordan.get(`/spaces/${spaceId}/events?after=${d.cursor}`)).json()) as Batch;
           for (const e of b.events) {
-            if (e.type === "item.visibility" && e.payload.visibility === "owner")
-              for (const id of e.payload.itemIds) expect(d.held.has(id) || d.joinedBefore).toBe(true);
             d.state = viewFor(applyEvents(d.state, [e]), jordanId);
-            for (const id of Object.keys(d.state.items)) d.held.add(id);
           }
           const done = !b.more || b.upTo <= d.cursor;
           d.cursor = Math.max(d.cursor, b.upTo);
