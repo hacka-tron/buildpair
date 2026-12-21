@@ -6,7 +6,7 @@ const base = { loaded: true, draft: "hi", spaceName: "Gym" };
 describe("chatBox", () => {
   it("sends the trimmed draft once loaded", () => {
     expect(chatBox({ ...base, draft: "  hi there \n" }).body).toBe("hi there");
-    expect(chatBox(base).placeholder).toBe("Message Gym…");
+    expect(chatBox(base).placeholder).toBe("Message Gym");
   });
 
   it("sends nothing before the space has loaded, and says why", () => {
@@ -21,7 +21,7 @@ describe("chatBox", () => {
   });
 
   it("falls back to a plain placeholder with no space name, and keeps a very long draft whole", () => {
-    expect(chatBox({ ...base, spaceName: "" }).placeholder).toBe("Message the space…");
+    expect(chatBox({ ...base, spaceName: "" }).placeholder).toBe("Message the space");
     const long = "x".repeat(10_000);
     expect(chatBox({ ...base, draft: long }).body).toBe(long);
   });

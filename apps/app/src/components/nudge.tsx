@@ -13,7 +13,13 @@ import { Button } from "./ui";
  * on to `onTap`, which the row uses to close an open reaction bar). A double tap is not something a keyboard
  * or screen reader can do, so this is not a stop for them: the person's sheet has a Nudge button.
  */
-export function NudgeAvatar(props: { id: string; name: string; onNudge: () => void; onTap?: () => void }) {
+export function NudgeAvatar(props: {
+  id: string;
+  name: string;
+  size?: number;
+  onNudge: () => void;
+  onTap?: () => void;
+}) {
   const lastTap = useRef(0);
   const onPress = () => {
     const now = Date.now();
@@ -38,7 +44,7 @@ export function NudgeAvatar(props: { id: string; name: string; onNudge: () => vo
         ...(Platform.OS === "web" ? ({ userSelect: "none" } as object) : {}),
       })}
     >
-      <Avatar id={props.id} name={props.name} size={28} />
+      <Avatar id={props.id} name={props.name} size={props.size ?? 28} />
     </Pressable>
   );
 }

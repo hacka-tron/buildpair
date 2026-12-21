@@ -30,7 +30,7 @@ try {
   await page.getByPlaceholder("Life", { exact: true }).fill("Life");
   await page.getByPlaceholder("Family, health and the house").fill("Family");
   await page.getByText("Create space").click();
-  const add = page.getByPlaceholder("+ Add to Life");
+  const add = page.getByPlaceholder("Add to this space");
   for (let i = 1; i <= ROWS; i++) {
     await add.fill(`Row ${i}`);
     await add.press("Enter");
