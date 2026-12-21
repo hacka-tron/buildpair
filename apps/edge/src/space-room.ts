@@ -50,7 +50,7 @@ export const moveRetryDelay = (tries: number) => Math.min(30_000 * 2 ** (tries -
  * What a saved snapshot was built with. Bump the last part whenever applyEvent's results change for the same
  * events, so rooms rebuild from their log instead of trusting an old snapshot.
  */
-const SNAPSHOT_VERSION = PROTOCOL_VERSION * 100 + 4;
+const SNAPSHOT_VERSION = PROTOCOL_VERSION * 100 + 5;
 /** A copy up to this size is one row (a row holds 2 MB). Bigger ones are split into parts. */
 const SNAPSHOT_MAX_BYTES = 1_500_000;
 /** Each part of a split copy, in bytes of UTF-8 (well under the row limit). */

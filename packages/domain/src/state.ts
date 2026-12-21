@@ -27,6 +27,14 @@ export interface SpaceState {
   /** messageId -> emoji -> user IDs who reacted. */
   reactions: Record<string, Record<string, UserId[]>>;
   /**
+   * messageId -> userId -> the sequence number of that person's latest reaction on the message (taking one back
+   * after the last was put on removes the entry). Reactions carry no time, so this is what tells a device whether
+   * one came after the last time its owner looked at Activity. It follows `reactions` everywhere: it is dropped
+   * with the message, with the person, and when the item goes private. A copy saved before it existed has none, and
+   * a reaction with no entry counts as already seen.
+   */
+  reactedSeq: Record<string, Record<UserId, number>>;
+  /**
    * itemId -> the day ticked (or "wont") -> the chat line that tick posted (its command ID), so taking the
    * tick back removes exactly that line.
    */
@@ -62,6 +70,7 @@ export function emptySpace(): SpaceState {
     items: {},
     messages: [],
     reactions: {},
+    reactedSeq: {},
     tickLines: {},
     rolledFrom: {},
     skippedFrom: {},
@@ -194,6 +203,7 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
             ),
           ]),
       );
+      next.reactedSeq = onlyMessages(withoutPerson(state.reactedSeq, gone), kept);
       break;
     }
     case "item.created":
@@ -238,6 +248,7 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
         next.messages = state.messages.filter((m) => !m.itemId || !gone.has(m.itemId));
         const kept = new Set(next.messages.map((m) => m.id));
         next.reactions = Object.fromEntries(Object.entries(state.reactions).filter(([id]) => kept.has(id)));
+        next.reactedSeq = onlyMessages(state.reactedSeq, kept);
       }
       break;
     }
@@ -319,6 +330,7 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       if (line) {
         next.messages = dropLine(state.messages, line);
         next.reactions = dropKey(state.reactions, line);
+        next.reactedSeq = dropKey(state.reactedSeq ?? {}, line);
       }
       break;
     }
@@ -360,6 +372,7 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       if (line) {
         next.messages = dropLine(state.messages, line);
         next.reactions = dropKey(state.reactions, line);
+        next.reactedSeq = dropKey(state.reactedSeq ?? {}, line);
       }
       break;
     }
@@ -377,6 +390,7 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
         next.messages = state.messages.filter((m) => !m.itemId || !gone.has(m.itemId));
         const kept = new Set(next.messages.map((m) => m.id));
         next.reactions = Object.fromEntries(Object.entries(state.reactions).filter(([id]) => kept.has(id)));
+        next.reactedSeq = onlyMessages(state.reactedSeq, kept);
       }
       break;
     }
@@ -389,6 +403,7 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       const kept = (state.undone[event.actorId] ?? []).filter((t) => Date.parse(t) > hourAgo);
       next.undone = setKey(state.undone, event.actorId, [...kept, event.at]);
       next.reactions = dropKey(state.reactions, event.payload.messageId);
+      next.reactedSeq = dropKey(state.reactedSeq ?? {}, event.payload.messageId);
       break;
     }
     case "nudge.ending": {
@@ -406,6 +421,17 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       if (users.length) forMessage[emoji] = users;
       else delete forMessage[emoji];
       next.reactions = setKey(state.reactions, messageId, forMessage);
+      // A reaction put on is newer than any seen position before it. Taking one back leaves the entry only while
+      // the person still has another reaction on the message.
+      const stillReacting = Object.values(forMessage).some((u) => u.includes(userId));
+      const byPerson = state.reactedSeq?.[messageId] ?? {};
+      if (on) next.reactedSeq = setKey(state.reactedSeq, messageId, { ...byPerson, [userId]: event.seq });
+      else if (!stillReacting && userId in byPerson) {
+        const { [userId]: _, ...rest } = byPerson;
+        next.reactedSeq = Object.keys(rest).length
+          ? setKey(state.reactedSeq, messageId, rest)
+          : dropKey(state.reactedSeq ?? {}, messageId);
+      }
       break;
     }
   }
@@ -513,6 +539,23 @@ export function sameSymbol(a: SpaceSymbol | null, b: SpaceSymbol | null | undefi
 }
 
 /** The same, for a whole saved space. */
+/** The records without the messages that aren't in `kept`. */
+function onlyMessages<T>(rec: Record<string, T> | undefined, kept: ReadonlySet<string>): Record<string, T> {
+  return Object.fromEntries(Object.entries(rec ?? {}).filter(([id]) => kept.has(id)));
+}
+
+/** Per-message records of who reacted, with one person taken out (and messages left with nobody dropped). */
+function withoutPerson(
+  rec: Record<string, Record<UserId, number>> | undefined,
+  gone: UserId,
+): Record<string, Record<UserId, number>> {
+  return Object.fromEntries(
+    Object.entries(rec ?? {})
+      .map(([id, by]) => [id, Object.fromEntries(Object.entries(by).filter(([u]) => u !== gone))] as const)
+      .filter(([, by]) => Object.keys(by).length > 0),
+  );
+}
+
 export function normalizeSpace(state: SpaceState): SpaceState {
   const s: SpaceState = {
     ...state,
@@ -524,6 +567,7 @@ export function normalizeSpace(state: SpaceState): SpaceState {
     skippedFrom: state.skippedFrom ?? {},
     endings: state.endings ?? {},
     undone: state.undone ?? {},
+    reactedSeq: state.reactedSeq ?? {},
     items: Object.fromEntries(Object.entries(state.items).map(([k, i]) => [k, normalizeItem(i)])),
   };
   return s;
