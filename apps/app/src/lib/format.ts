@@ -34,15 +34,16 @@ export function timeLabel(time: string): string {
 }
 
 /**
- * A due date relative to today: "Today", "Tomorrow", "Yesterday", "Fri" (for the next and the last few days),
- * "Oct 20", with the time if set.
+ * A due date relative to today: "Today", "Tomorrow", "Yesterday", "Fri" (the next few days; the last few too
+ * with `pastWeekday`), "Oct 20", with the time if set.
  */
 export function dueLabel(
   dueOn: string,
   today = localToday(),
   dueTime: string | null = null,
+  options: { pastWeekday?: boolean } = {},
 ): { text: string; late: boolean } {
-  const day = dayLabel(dueOn, today);
+  const day = dayLabel(dueOn, today, options.pastWeekday);
   return dueTime ? { ...day, text: `${day.text} ${timeLabel(dueTime)}` } : day;
 }
 
@@ -52,7 +53,7 @@ export function daysBetween(from: string, to: string): number {
   return day(to) - day(from);
 }
 
-function dayLabel(dueOn: string, today: string): { text: string; late: boolean } {
+function dayLabel(dueOn: string, today: string, pastWeekday = false): { text: string; late: boolean } {
   const day = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 86400000;
   const diff = day(dueOn) - day(today);
   const late = diff < 0;
@@ -60,8 +61,9 @@ function dayLabel(dueOn: string, today: string): { text: string; late: boolean }
   if (diff === 1) return { text: "Tomorrow", late };
   if (diff === -1) return { text: "Yesterday", late };
   const date = new Date(`${dueOn}T12:00:00`);
-  // The last few days read as a weekday ("Wed"), like the ones coming up.
-  if ((diff > 1 && diff < 7) || (diff < -1 && diff > -7))
+  // The next few days read as a weekday ("Wed"). The last few do only when asked (Today's overdue block),
+  // since "due Mon" elsewhere reads like a coming Monday.
+  if ((diff > 1 && diff < 7) || (pastWeekday && diff < -1 && diff > -7))
     return { text: date.toLocaleDateString(undefined, { weekday: "short" }), late };
   return { text: date.toLocaleDateString(undefined, { month: "short", day: "numeric" }), late };
 }

@@ -61,6 +61,12 @@ export default function SpaceScreen() {
   const symbol = shownSymbol(summary?.symbol, view);
   // Opened from Today's "Invite someone": the invite sheet is already open.
   const [inviting, setInviting] = useState(inviteParam === "1");
+  // "Say hi" and "Invite someone" are used once, when the screen opens. They are then taken out of the address,
+  // so a reload or Back does not do them again.
+  const focusBox = useRef(hiParam === "1");
+  useEffect(() => {
+    if (hiParam || inviteParam) router.setParams({ hi: undefined, invite: undefined });
+  }, [hiParam, inviteParam]);
   const [settings, setSettings] = useState(false);
   const isOwner = view.members[userId]?.role === "owner";
   const waiting = isOwner ? (summary?.requests ?? 0) : 0;
@@ -224,7 +230,7 @@ export default function SpaceScreen() {
       spaceName={name}
       wide={wide}
       // Opened from "Say hi" on Today: the message box is ready to type in. Nothing is sent by itself.
-      focusOnOpen={hiParam === "1"}
+      focusOnOpen={focusBox.current}
       header={wide ? undefined : itemsPanel}
       empty={
         view.seq > 0 && members.length === 1 && members[0]?.userId === userId ? (

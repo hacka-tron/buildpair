@@ -24,7 +24,7 @@ import { Text, TextInput } from "../components/text";
 import { Button, ErrorText } from "../components/ui";
 import type { SpaceSummary } from "../lib/api";
 import { authClient } from "../lib/auth";
-import { useBlocked } from "../lib/blocks";
+import { useBlockedState } from "../lib/blocks";
 import { cheersByItem } from "../lib/cheers";
 import { localToday, longDate, personName, repeatsLine } from "../lib/format";
 import { inviteToFollow, useDropOpenedInvite } from "../lib/invite";
@@ -95,26 +95,35 @@ function Today() {
   const waiting = (spaces ?? []).reduce((n, s) => n + (s.role === "owner" ? (s.requests ?? 0) : 0), 0);
   const ids = useMemo(() => (spaces ?? []).map((s) => s.id), [spaces]);
   const views = useSpaceViews(ids, userId);
-  const blocked = useBlocked();
+  // Until the blocked list has arrived nothing of anyone else shows: not a note, a face, a cheer or a name.
+  const { blocked, loaded: blocksLoaded } = useBlockedState();
   const peopleWidth = usePeopleWidth();
   const yourPeople = useMemo<PeopleView>(() => {
     const list = spaces ?? [];
+    const allLoaded = spaces !== null && list.every((s) => (views[s.id]?.seq ?? 0) > 0);
+    if (!blocksLoaded)
+      return { notes: [], quiet: [], alone: false, noSpaces: false, loading: true, settled: false };
     const others = othersIn(list, views, userId, blocked);
+    const loading = spaces === null || (others === 0 && !allLoaded);
     return {
       notes: recentWords(list, views, userId, blocked),
       quiet: quietPeople(list, views, userId, blocked),
-      alone: spaces !== null && others === 0 && list.every((s) => (views[s.id]?.seq ?? 0) > 0),
+      alone: !loading && others === 0,
       noSpaces: spaces !== null && list.length === 0,
-      loading: spaces === null || (others === 0 && list.some((s) => (views[s.id]?.seq ?? 0) === 0)),
+      loading,
+      // Only now may the column say there is nothing new: every space has loaded.
+      settled: !loading && allLoaded,
     };
-  }, [spaces, views, userId, blocked]);
+  }, [spaces, views, userId, blocked, blocksLoaded]);
   // Who high fived a finished item shows beside its tick, as in the space.
   const cheersIn = useMemo(
     () =>
-      Object.fromEntries(
-        Object.entries(views).map(([id, v]) => [id, cheersByItem(v.messages, v.reactions, blocked)]),
-      ),
-    [views, blocked],
+      blocksLoaded
+        ? Object.fromEntries(
+            Object.entries(views).map(([id, v]) => [id, cheersByItem(v.messages, v.reactions, blocked)]),
+          )
+        : {},
+    [views, blocked, blocksLoaded],
   );
   const sayHi = (spaceId: string) =>
     router.push({ pathname: "/spaces/[id]", params: { id: spaceId, hi: "1" } });
@@ -139,7 +148,11 @@ function Today() {
   const params = useLocalSearchParams<{ add?: string }>();
   const [adding, setAdding] = useState(params.add === "1");
   useEffect(() => {
-    if (params.add === "1") setAdding(true);
+    // Used once: taken out of the address, so a reload or Back does not open the sheet again.
+    if (params.add === "1") {
+      setAdding(true);
+      router.setParams({ add: undefined });
+    }
   }, [params.add]);
   const [showUpcoming, setShowUpcoming] = useState(true);
   const selection = useSelection();
@@ -206,14 +219,14 @@ function Today() {
     { item, space: s, view }: { item: Item; space: SpaceSummary; view: SpaceState | undefined },
     withSpace: boolean,
     background?: string,
+    overdue = false,
   ) => (
     <ItemRow
       key={item.id}
       item={item}
       today={today}
-      meta={(withSpace ? [s.name, metaFor(item, today, view)] : [metaFor(item, today, view)])
-        .filter(Boolean)
-        .join(" · ")}
+      {...metaProps(item, today, view, withSpace ? s.name : undefined)}
+      pastWeekday={overdue}
       selection={selection.rowProps(item, s.id, userId)}
       swipe={{ ...swipeFor(item, s.id, view), background }}
       cheers={isTicked(item, today) ? cheerPeople(cheersIn[s.id]?.get(item.id), view) : undefined}
@@ -316,7 +329,8 @@ function Today() {
           contentContainerStyle={{
             paddingHorizontal: wide ? (peopleWidth && peopleWidth < 340 ? 36 : 56) : 18,
             paddingTop: wide ? 36 : 22,
-            paddingBottom: wide ? 48 : 32,
+            // Room for the selection bar, so the last row is not under it.
+            paddingBottom: (wide ? 48 : 32) + (selection.active ? (wide ? 72 : 128) : 0),
             maxWidth: wide ? 872 : 760,
             width: "100%",
             alignSelf: wide ? "flex-start" : "center",
@@ -357,7 +371,7 @@ function Today() {
                   <Text style={{ fontSize: 15, fontWeight: "700", color: colors.deep }}>Move to today</Text>
                 </Pressable>
               </View>
-              {!collapsed.late ? <View>{late.map((l) => row(l, true, colors.block))}</View> : null}
+              {!collapsed.late ? <View>{late.map((l) => row(l, true, colors.block, true))}</View> : null}
             </View>
           ) : null}
           {spaces?.length && shown.length === 0 && late.length === 0 ? (
@@ -394,12 +408,12 @@ function Today() {
                       accessibilityLabel={`Open ${s.name}, ${doneToday.length} of ${total} done`}
                       style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44 }}
                     >
-                      {others.length ? (
+                      {!blocksLoaded ? null : others.length ? (
                         <Faces people={others} size={28} />
                       ) : (
                         <Text style={{ fontSize: 15, color: colors.sub }}>Only you</Text>
                       )}
-                      {total > 0 ? (
+                      {total > 0 && blocksLoaded && others.length > 0 ? (
                         <Text style={{ fontSize: 15, color: colors.sub }}>
                           {doneToday.length} of {total}
                         </Text>
@@ -439,7 +453,7 @@ function Today() {
                       key={item.id}
                       item={item}
                       today={today}
-                      meta={[s.name, metaFor(item, today, view)].filter(Boolean).join(" · ")}
+                      {...metaProps(item, today, view, s.name)}
                       selection={selection.rowProps(item, s.id, userId)}
                       swipe={swipeFor(item, s.id, view)}
                       onOpen={() => setOpened({ spaceId: s.id, item })}
@@ -546,6 +560,19 @@ function Today() {
 /** The people who high fived an item, with their names in this space. */
 function cheerPeople(uids: readonly string[] | undefined, view: SpaceState | undefined) {
   return uids && view ? uids.map((id) => ({ id, name: personName(view, id) })) : undefined;
+}
+
+/**
+ * A row's line under its title, and which of its signs that line already says (a habit's "Habit, ..." and a
+ * repeating to-do's "Repeats ..."), so the row leaves out the tag or icon that would say it twice.
+ */
+function metaProps(item: Item, today: string, view: SpaceState | undefined, spaceName?: string) {
+  const own = metaFor(item, today, view);
+  return {
+    meta: [spaceName, own].filter(Boolean).join(" · "),
+    noHabitTag: item.kind === "habit",
+    noRepeatIcon: Boolean(item.repeat) && item.kind !== "habit" && !item.parentId && item.kind !== "goal",
+  };
 }
 
 function metaFor(item: Item, today: string, view: SpaceState | undefined) {

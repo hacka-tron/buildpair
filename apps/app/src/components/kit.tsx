@@ -362,6 +362,9 @@ export function ItemRow({
   quietToday,
   swipe,
   cheers,
+  pastWeekday,
+  noHabitTag,
+  noRepeatIcon,
 }: {
   item: Item;
   onToggle: () => void;
@@ -373,6 +376,12 @@ export function ItemRow({
   readOnly?: boolean;
   /** Leave out "Today" as the due day (the list is Today). */
   quietToday?: boolean;
+  /** A late date within the last week reads as its weekday ("Wed"). Only Today's overdue block asks for it. */
+  pastWeekday?: boolean;
+  /** The line under the title already says "Habit", so leave off the tag. */
+  noHabitTag?: boolean;
+  /** The line under the title already says how it repeats, so leave off the icon. */
+  noRepeatIcon?: boolean;
   /** People who high fived it: their squares tuck in over the tick. */
   cheers?: { id: string; name: string }[];
   /**
@@ -407,7 +416,7 @@ export function ItemRow({
       ? item.dueTime
         ? { text: timeLabel(item.dueTime), late: false }
         : null
-      : dueLabel(item.dueOn, today, item.dueTime);
+      : dueLabel(item.dueOn, today, item.dueTime, { pastWeekday });
   const selecting = selection?.active ?? false;
   const picked = selection?.selected ?? false;
   const canPick = Boolean(selection?.onSelect);
@@ -490,7 +499,7 @@ export function ItemRow({
             {item.title}
           </Text>
           {/* A habit's line under the title already starts with "Habit", so it needs no tag there. */}
-          {item.kind !== "todo" && !(item.kind === "habit" && meta?.startsWith("Habit")) ? (
+          {item.kind !== "todo" && !(item.kind === "habit" && noHabitTag) ? (
             <Tag>{item.kind === "habit" ? "Habit" : "Goal"}</Tag>
           ) : null}
           {item.visibility === "owner" ? (
@@ -498,7 +507,7 @@ export function ItemRow({
               <Icon name="lock" size={12} color={colors.faint} />
             </View>
           ) : null}
-          {item.repeat && !meta?.startsWith("Repeats") ? (
+          {item.repeat && !noRepeatIcon ? (
             <View accessible accessibilityLabel={repeatLabel(item.repeat)}>
               <Icon name="repeat" size={12} color={colors.faint} />
             </View>

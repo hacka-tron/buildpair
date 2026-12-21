@@ -17,8 +17,10 @@ export interface PeopleView {
   alone: boolean;
   /** You have no space at all, so the way to people starts with making one. */
   noSpaces: boolean;
-  /** The spaces have not all loaded yet: show nothing rather than a wrong "nobody". */
+  /** Not enough has loaded (the blocked list, or the spaces): show nothing rather than a wrong "nobody". */
   loading: boolean;
+  /** Everything has loaded, so "nothing new" is true rather than a guess. */
+  settled: boolean;
 }
 
 /**
@@ -37,7 +39,7 @@ export function PeopleColumn(props: {
   onActivity: () => void;
 }) {
   const colors = useColors();
-  const { notes, quiet, alone, noSpaces, loading } = props.people;
+  const { notes, quiet, alone, noSpaces, loading, settled } = props.people;
   const showQuiet = props.withQuiet !== false;
   const empty = notes.length === 0 && (!showQuiet || quiet.length === 0);
   return (
@@ -113,7 +115,7 @@ export function PeopleColumn(props: {
                 </Panel>
               ))
             : null}
-          {empty && !loading ? (
+          {empty && settled ? (
             <Text style={{ fontSize: 15, lineHeight: 21, color: colors.sub }}>
               Nothing new from your people this week.
             </Text>

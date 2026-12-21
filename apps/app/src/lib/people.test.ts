@@ -2,7 +2,16 @@ import { applyEvents, emptySpace, type SpaceState } from "@buildpair/domain";
 import type { Item, Message, SpaceEvent } from "@buildpair/protocol";
 import { describe, expect, it } from "vitest";
 import type { SpaceSummary } from "./api";
-import { NOTE_DAYS, NOTE_MAX, othersIn, peopleWidthFor, quietPeople, recentWords } from "./people";
+import {
+  characters,
+  NOTE_DAYS,
+  NOTE_MAX,
+  othersIn,
+  peopleWidthFor,
+  quietPeople,
+  recentWords,
+  snippet,
+} from "./people";
 
 const NOW = Date.parse("2026-12-18T12:00:00.000Z");
 const ago = (days: number, hours = 0) => new Date(NOW - days * 86_400_000 - hours * 3_600_000).toISOString();
@@ -247,5 +256,31 @@ describe("the column's width", () => {
     expect(peopleWidthFor(1080)).toBe(300);
     expect(peopleWidthFor(1079)).toBe(0);
     expect(peopleWidthFor(900)).toBe(0);
+  });
+});
+
+describe("cutting a note", () => {
+  const family = "👨‍👩‍👧‍👦";
+  it("never cuts inside an emoji", () => {
+    const text = `${"x".repeat(139)}${family}${family}`;
+    const out = snippet(text, 140);
+    expect(out).toBe(`${"x".repeat(139)}${family}…`);
+    // A flag is two code points, one character.
+    const flags = `${"y".repeat(139)}🇳🇴🇳🇴`;
+    expect(snippet(flags, 140)).toBe(`${"y".repeat(139)}🇳🇴…`);
+  });
+  it("falls back to code points where the phone has no Segmenter", () => {
+    expect(characters("a🇳🇴", null)).toEqual(["a", "🇳", "🇴"]);
+    expect(characters("a🇳🇴")).toEqual(["a", "🇳🇴"]);
+    expect(snippet("abcdefghij", 5, null)).toBe("abcde…");
+  });
+  it("finds a recent line even when an older-looking one comes after it in the log", () => {
+    const view = space({
+      messages: [
+        { authorId: "jordan", body: "recent", createdAt: ago(1), seq: 10 },
+        { authorId: "priya", body: "a phone with its clock set back", createdAt: ago(40), seq: 11 },
+      ],
+    });
+    expect(recentWords(mine, { s: view }, "me", nobody, NOW).map((n) => n.body)).toEqual(["recent"]);
   });
 });

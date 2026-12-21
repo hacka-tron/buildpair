@@ -39,13 +39,28 @@ const mineNow = (
   userId: string,
 ) => spaces.filter((s) => views[s.id]?.members[userId]);
 
-/** One line of text, cut at a word with an ellipsis when it is long. */
-export function snippet(text: string, max = NOTE_CLIP): string {
+/** Whole characters as a person sees them (an emoji with joiners is one), or code points where there is no Segmenter. */
+export function characters(text: string, segmenter: Intl.Segmenter | null = defaultSegmenter): string[] {
+  return segmenter ? Array.from(segmenter.segment(text), (x) => x.segment) : Array.from(text);
+}
+const defaultSegmenter =
+  typeof Intl !== "undefined" && "Segmenter" in Intl
+    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+    : null;
+
+/** One line of text, cut at a word with an ellipsis when it is long, and never inside a character. */
+export function snippet(
+  text: string,
+  max = NOTE_CLIP,
+  segmenter: Intl.Segmenter | null = defaultSegmenter,
+): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  if (flat.length <= max) return flat;
-  const cut = flat.slice(0, max);
+  const chars = characters(flat, segmenter);
+  if (chars.length <= max) return flat;
+  const cut = chars.slice(0, max);
   const atWord = cut.lastIndexOf(" ");
-  return `${(atWord > max / 2 ? cut.slice(0, atWord) : cut).replace(/[\s,.;:!?-]+$/, "")}…`;
+  const kept = atWord > max / 2 ? cut.slice(0, atWord) : cut;
+  return `${kept.join("").replace(/[\s,.;:!?-]+$/, "")}…`;
 }
 
 /**
@@ -65,6 +80,9 @@ export function recentWords(
   for (const s of mineNow(spaces, views, userId)) {
     const view = views[s.id] as SpaceState;
     const seen = new Set<string>();
+    // The whole log is scanned, newest line first. The order is the room's numbering, not the clock: a line's
+    // time is the one its sender's device wrote, so a later line can carry an earlier time, and stopping at the
+    // first old one could hide a recent one.
     for (let i = view.messages.length - 1; i >= 0; i--) {
       const m = view.messages[i];
       if (!m || (m.kind !== "text" && m.kind !== "update")) continue;

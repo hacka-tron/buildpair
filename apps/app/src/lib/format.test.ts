@@ -23,12 +23,15 @@ describe("format", () => {
     expect(dueLabel("2026-12-24", "2026-10-15").late).toBe(false);
   });
 
-  it("names the last few days by their weekday, and older ones by date", () => {
+  it("names a late day by its weekday only when asked, otherwise by date", () => {
     // Friday, December 18, 2026
-    expect(dueLabel("2026-12-16", "2026-12-18")).toEqual({ text: "Wed", late: true });
-    expect(dueLabel("2026-12-15", "2026-12-18")).toEqual({ text: "Tue", late: true });
-    expect(dueLabel("2026-12-12", "2026-12-18")).toEqual({ text: "Sat", late: true });
-    expect(dueLabel("2026-12-11", "2026-12-18")).toEqual({ text: "Dec 11", late: true });
+    const asked = { pastWeekday: true };
+    expect(dueLabel("2026-12-16", "2026-12-18", null, asked)).toEqual({ text: "Wed", late: true });
+    expect(dueLabel("2026-12-12", "2026-12-18", null, asked)).toEqual({ text: "Sat", late: true });
+    expect(dueLabel("2026-12-11", "2026-12-18", null, asked)).toEqual({ text: "Dec 11", late: true });
+    expect(dueLabel("2026-12-17", "2026-12-18", null, asked).text).toBe("Yesterday");
+    expect(dueLabel("2026-12-16", "2026-12-18")).toEqual({ text: "Dec 16", late: true });
+    expect(dueLabel("2026-12-21", "2026-12-18")).toEqual({ text: "Mon", late: false });
   });
 
   it("says in a sentence how a to-do repeats", () => {
