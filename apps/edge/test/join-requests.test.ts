@@ -28,8 +28,13 @@ describe("joining by request", () => {
     await jordan.post(`/invites/${token}/accept`);
     const jordanId = await idOf(jordan);
     expect((await requests(maya, spaceId)).map((r) => r.userId)).toEqual([jordanId]);
-    const { spaces } = (await (await maya.get("/spaces")).json()) as { spaces: { requests?: number }[] };
+    const { spaces } = (await (await maya.get("/spaces")).json()) as {
+      spaces: { requests?: number; newestRequestAt?: number }[];
+    };
     expect(spaces[0]?.requests).toBe(1);
+    // When the newest one asked, on the server's clock, so a device can tell a later one from what it has seen.
+    expect(spaces[0]?.newestRequestAt).toBeGreaterThan(Date.now() - 60_000);
+    expect(spaces[0]?.newestRequestAt).toBeLessThanOrEqual(Date.now());
 
     // Until then, Jordan can't read, write, connect, or see the space in his list.
     expect((await jordan.get(`/spaces/${spaceId}/events?after=0`)).status).toBe(404);

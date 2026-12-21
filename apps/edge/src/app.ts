@@ -1,7 +1,7 @@
 import { newId } from "@buildpair/domain";
 import { MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, symbolFromText, Ulid } from "@buildpair/protocol";
 import { APIError } from "better-auth/api";
-import { and, count, desc, eq, gt, inArray, isNull, like, lt, notInArray, or } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, isNull, like, lt, notInArray, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { type Context, Hono, type Next } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
@@ -586,13 +586,19 @@ app.get("/spaces", async (c) => {
     .all();
   // Owners see how many people are waiting to join.
   const waiting = await drizzle(c.env.DB)
-    .select({ spaceId: joinRequests.spaceId, n: count() })
+    .select({
+      spaceId: joinRequests.spaceId,
+      n: count(),
+      // Milliseconds, as the server wrote them: Activity compares it with what was seen, never with a device clock.
+      newest: sql<number>`max(${joinRequests.createdAt})`,
+    })
     .from(joinRequests)
     .innerJoin(spaces, eq(spaces.id, joinRequests.spaceId))
     .where(and(eq(spaces.ownerId, c.get("userId")), gt(joinRequests.createdAt, weekAgo())))
     .groupBy(joinRequests.spaceId)
     .all();
   const counts = new Map(waiting.map((w) => [w.spaceId, w.n]));
+  const newest = new Map(waiting.map((w) => [w.spaceId, Number(w.newest)]));
   const shown = await drizzle(c.env.DB)
     .select({ spaceId: listings.spaceId })
     .from(listings)
@@ -602,7 +608,14 @@ app.get("/spaces", async (c) => {
   return c.json({
     spaces: rows.map(({ symbol, ...row }) => {
       const r = { ...row, symbol: symbolFromText(symbol) };
-      return r.role === "owner" ? { ...r, requests: counts.get(r.id) ?? 0, listed: listed.has(r.id) } : r;
+      return r.role === "owner"
+        ? {
+            ...r,
+            requests: counts.get(r.id) ?? 0,
+            newestRequestAt: newest.get(r.id) ?? 0,
+            listed: listed.has(r.id),
+          }
+        : r;
     }),
   });
 });

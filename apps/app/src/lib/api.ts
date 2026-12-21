@@ -70,6 +70,8 @@ export interface SpaceSummary {
   role: "owner" | "supporter";
   /** Owners only: how many people are asking to join. */
   requests?: number;
+  /** Owners only: when the newest of them asked, in milliseconds on the server's clock (0 when none). Left out by an older server. */
+  newestRequestAt?: number;
   /** Owners only: whether it's shown on Discover. */
   listed?: boolean;
 }

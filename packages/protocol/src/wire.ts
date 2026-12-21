@@ -45,6 +45,12 @@ export const ReadPositions = z.record(z.string().min(1).max(64), z.number().int(
 export type ReadPositions = z.infer<typeof ReadPositions>;
 
 /**
+ * How far someone has looked at Activity, on any of their devices: per space, the last event number they had
+ * seen there, and (`requests`) the time, as the server wrote it, of the newest join request they had seen.
+ */
+export const SeenRequests = z.number().int().nonnegative();
+
+/**
  * When to remind someone, relative to the item's own date, so it follows the item. For an item with a day and no
  * time, "1d" is 9:00 the day before and the others are 9:00 that day.
  */
@@ -76,6 +82,13 @@ export const InboxMessage = z.discriminatedUnion("t", [
   z.object({ t: z.literal("requests"), spaceId: z.string() }),
   /** `all` marks the answer to a hello: every saved position. */
   z.object({ t: z.literal("reads"), reads: ReadPositions, all: z.boolean().optional() }),
+  /** How far they have looked at Activity: what moved (which also tells a device its own arrived), or all (the answer to a hello). Left out by an older server. */
+  z.object({
+    t: z.literal("seen"),
+    spaces: ReadPositions,
+    requests: SeenRequests.optional(),
+    all: z.boolean().optional(),
+  }),
   /**
    * Reminders as the hub now holds them: the ones that changed (which also tells a device its choice arrived), or
    * every one (`all`, the answer to a hello). `full` names the ones it has no room for. `overruled` names, by item,
@@ -113,6 +126,12 @@ export const InboxClientMessage = z.discriminatedUnion("t", [
   z.object({
     t: z.literal("read"),
     reads: ReadPositions.refine((r) => Object.keys(r).length <= 200, "Too many at once."),
+    all: z.boolean().optional(),
+  }),
+  z.object({
+    t: z.literal("seen"),
+    spaces: ReadPositions.refine((r) => Object.keys(r).length <= 200, "Too many at once."),
+    requests: SeenRequests.optional(),
     all: z.boolean().optional(),
   }),
   z.object({
