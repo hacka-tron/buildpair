@@ -72,6 +72,20 @@ describe("landing site", () => {
       expect(css).not.toMatch(/https?:\/\//);
     });
 
+    it("serves both typefaces and their licenses itself", async () => {
+      const css = await page("/styles.css");
+      const files = [...css.matchAll(/url\("([^"]+)"\)/g)].map((m) => m[1] as string);
+      expect(files).toHaveLength(4);
+      for (const file of files) {
+        const res = await SELF.fetch(`http://localhost${file}`);
+        expect(res.status, file).toBe(200);
+        expect(new TextDecoder().decode((await res.arrayBuffer()).slice(0, 4)), file).toBe("wOF2");
+      }
+      for (const name of ["schibsted-grotesk", "source-serif-4"])
+        expect(await page(`/fonts/${name}-OFL.txt`)).toContain("SIL Open Font License");
+      expect(await page()).toContain('href="/fonts/schibsted-grotesk-latin.woff2"');
+    });
+
     it("keeps the sign-up fields, sign-in links and the tick button", async () => {
       const html = await page();
       for (const id of ["name", "email", "password", "code", "signup-form", "resend", "back"]) {

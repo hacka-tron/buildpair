@@ -96,6 +96,7 @@
         if (!/^\S+@\S+\.\S+$/.test(emailEl.value.trim()))
           return showError("That email doesn't look right. Check it and try again.");
         moreEl.hidden = false;
+        form.querySelector("[data-have-account]").hidden = false;
         const button = steps.details.querySelector('button[type="submit"]');
         button.dataset.label = "Create account";
         button.textContent = "Create account";
