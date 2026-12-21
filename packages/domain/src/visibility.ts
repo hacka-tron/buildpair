@@ -17,6 +17,7 @@ export function canSee(state: SpaceState, userId: UserId, event: SpaceEvent): bo
       return visibleTo(state, userId, event.payload.item.id);
     case "item.completed":
     case "item.skipped":
+    case "item.unskipped":
     case "item.wont":
     case "item.reopened":
     case "item.edited":
@@ -53,5 +54,8 @@ export function viewFor(state: SpaceState, userId: UserId): SpaceState {
   const messages = state.messages.filter((m) => !m.itemId || !gone.has(m.itemId));
   const kept = new Set(messages.map((m) => m.id));
   const reactions = Object.fromEntries(Object.entries(state.reactions).filter(([id]) => kept.has(id)));
-  return { ...state, items, messages, reactions };
+  // `rolledFrom` and `tickLines` stay: this person had them while they could see the item, and an untick after
+  // it is shared again still reads them. Taking back a skip carries its date, so those records can go.
+  const skippedFrom = Object.fromEntries(Object.entries(state.skippedFrom).filter(([id]) => !gone.has(id)));
+  return { ...state, skippedFrom, items, messages, reactions };
 }

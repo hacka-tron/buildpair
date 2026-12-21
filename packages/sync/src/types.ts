@@ -7,6 +7,12 @@ export interface PersistedSpace {
   confirmed: SpaceState;
   /** Changes made on this device that the server hasn't confirmed yet, oldest first. */
   pending: Command[];
+  /**
+   * The protocol version that saved this copy. A copy from another version may have skipped events it could
+   * not read, so it is dropped and loaded again from the log (what waits to be sent is kept). Missing means
+   * saved before this was recorded.
+   */
+  v?: number;
 }
 
 /**

@@ -1,5 +1,5 @@
-import { newId } from "@buildpair/domain";
-import { PROTOCOL_VERSION } from "@buildpair/protocol";
+import { emptySpace, newId } from "@buildpair/domain";
+import { Command, PROTOCOL_VERSION } from "@buildpair/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { MemoryStorage, SpaceSync } from "../src";
 import { FakeRoom, FakeTransport, settle } from "./fake-server";
@@ -328,5 +328,46 @@ describe("SpaceSync", () => {
     } finally {
       SpaceSync.typingMs = before;
     }
+  });
+});
+
+describe("a copy saved by another protocol version", () => {
+  const minimal = (name: string, seq: number) => ({ ...emptySpace(), name, seq });
+
+  it("is dropped and loaded again from the log, keeping what was waiting to be sent, once", async () => {
+    const room = new FakeRoom(["maya"]);
+    const storage = new MemoryStorage();
+    // An old app moved its cursor past an event it did not know, so the copy is at the room's seq but wrong.
+    const waiting = Command.parse({
+      id: newId(),
+      at: new Date().toISOString(),
+      type: "message.send",
+      payload: { messageId: newId(), body: "still waiting" },
+    });
+    await storage.save("maya", "space-1", {
+      confirmed: minimal("Stale", room.state.seq),
+      pending: [waiting],
+    });
+    const maya = device(room, "maya", storage);
+    await maya.sync.start();
+    await settle();
+    expect(maya.sync.getSnapshot().view.name).toBe("Life");
+    expect(room.state.messages.filter((m) => m.body === "still waiting")).toHaveLength(1);
+    expect(maya.sync.getSnapshot().pendingIds.size).toBe(0);
+    expect((await storage.load("maya", "space-1"))?.v).toBe(PROTOCOL_VERSION);
+  });
+
+  it("is trusted when it was saved by this version", async () => {
+    const room = new FakeRoom(["maya"]);
+    const storage = new MemoryStorage();
+    await storage.save("maya", "space-1", {
+      confirmed: minimal("Kept", room.state.seq),
+      pending: [],
+      v: PROTOCOL_VERSION,
+    });
+    const maya = device(room, "maya", storage);
+    await maya.sync.start();
+    await settle();
+    expect(maya.sync.getSnapshot().view.name).toBe("Kept");
   });
 });

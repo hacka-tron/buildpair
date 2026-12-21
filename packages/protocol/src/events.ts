@@ -77,6 +77,15 @@ export const ItemMoved = ev(
 export const ItemArrived = ev("item.arrived", z.object({ items: z.array(Item).min(1) }));
 export const ItemCompleted = ev("item.completed", z.object({ itemId: Ulid, on: LocalDate }));
 export const ItemSkipped = ev("item.skipped", z.object({ itemId: Ulid, on: LocalDate }));
+/**
+ * A skip taken back within its few seconds: the item gets `dueOn` again (the date it had before the skip, which
+ * the room worked out from its own record, never from a device) and loses that skipped day, and the chat line
+ * the skip posted (`messageId`, if it is still there) goes.
+ */
+export const ItemUnskipped = ev(
+  "item.unskipped",
+  z.object({ itemId: Ulid, on: LocalDate, dueOn: LocalDate.nullable(), messageId: Ulid.nullable() }),
+);
 export const ItemWontDo = ev("item.wont", z.object({ itemId: Ulid }));
 /** A tick or "won't do" taken back. `messageId` is the chat line it posted, which goes with it. */
 export const ItemReopened = ev(
@@ -115,6 +124,7 @@ export const SpaceEvent = z.discriminatedUnion("type", [
   ItemArrived,
   ItemCompleted,
   ItemSkipped,
+  ItemUnskipped,
   ItemWontDo,
   ItemReopened,
   ItemDeleted,

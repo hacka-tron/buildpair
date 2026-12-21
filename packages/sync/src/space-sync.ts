@@ -69,8 +69,14 @@ export class SpaceSync {
     const saved = await this.storage.load(this.userId, this.spaceId);
     if (generation !== this.generation) return;
     if (saved) {
-      this.confirmed = normalizeSpace(saved.confirmed);
       this.pending = saved.pending;
+      if (saved.v === PROTOCOL_VERSION) this.confirmed = normalizeSpace(saved.confirmed);
+      else {
+        // Saved by another version: start from nothing so the whole log is read again, keep what waits to be
+        // sent (the room ignores a command it already has, so sending it again costs nothing).
+        this.confirmed = emptySpace();
+        this.persist();
+      }
       this.recompute();
     }
     this.connection = this.transport.connect(
@@ -253,7 +259,11 @@ export class SpaceSync {
   }
 
   private persist() {
-    const data: PersistedSpace = { confirmed: this.confirmed, pending: [...this.pending] };
+    const data: PersistedSpace = {
+      confirmed: this.confirmed,
+      pending: [...this.pending],
+      v: PROTOCOL_VERSION,
+    };
     this.saving = this.saving
       .then(() => this.storage.save(this.userId, this.spaceId, data))
       .catch(() => undefined);
