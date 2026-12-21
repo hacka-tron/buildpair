@@ -10,13 +10,26 @@ import { PASSWORD, signIn } from "./helpers";
 
 const ORIGIN = "http://localhost:8081";
 
-function post(path: string, body: unknown, overrides: Partial<typeof env> = {}, cookie = "") {
+// The device keeps the confirmation cookies it was given (one per address) and sends them back, as a browser or
+// the phone app would.
+const confirmCookies = new Map<string, string>();
+async function post(path: string, body: unknown, overrides: Partial<typeof env> = {}, cookie = "") {
+  const kept = [...confirmCookies].map(([name, value]) => `${name}=${value}`);
   const req = new Request(`http://localhost:8787${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", origin: ORIGIN, ...(cookie ? { cookie } : {}) },
+    headers: {
+      "content-type": "application/json",
+      origin: ORIGIN,
+      ...(cookie || kept.length ? { cookie: [cookie, ...kept].filter(Boolean).join("; ") } : {}),
+    },
     body: JSON.stringify(body),
   });
-  return app.fetch(req, { ...env, ...overrides });
+  const res = await app.fetch(req, { ...env, ...overrides });
+  for (const set of res.headers.getSetCookie()) {
+    const [pair = ""] = set.split(";");
+    if (pair.startsWith("better-auth.confirm_")) confirmCookies.set(...(pair.split("=") as [string, string]));
+  }
+  return res;
 }
 
 const address = () => `maya-${newId()}@example.com`;
