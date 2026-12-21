@@ -54,7 +54,7 @@ const SNAPSHOT_MAX_BYTES = 1_500_000;
 const SNAPSHOT_PART_BYTES = 1_000_000;
 /**
  * The most a split copy may hold in total (UTF-8 bytes of JSON). A room has 128 MB of memory. Saving holds the
- * state, the encoded bytes and one piece at once, and waking holds the text and the parsed state, and text
+ * state, its text and the encoded bytes at once, and waking holds the text and the parsed state, and text
  * with one emoji takes two bytes a character in memory. Near 16 MB that measured 103 to 117 MB, so the
  * ceiling is 8 MB. A space that grows past it keeps its last copy and replays only what came after.
  */
