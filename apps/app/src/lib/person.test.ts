@@ -2,7 +2,19 @@ import { useEffect } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const log: string[] = [];
-vi.mock("react", () => ({ useEffect: vi.fn() }));
+let kept: unknown;
+vi.mock("react", () => ({
+  useEffect: vi.fn(),
+  useState: (first: unknown) => {
+    kept ??= first;
+    return [
+      kept,
+      (next: unknown) => {
+        kept = next;
+      },
+    ];
+  },
+}));
 vi.mock("./config", () => ({ API_URL: "http://api.test" }));
 vi.mock("./auth", () => ({ authHeaders: async () => ({}) }));
 vi.mock("./blocks", () => ({ resetBlocks: () => log.push("blocks reset") }));
@@ -15,11 +27,12 @@ vi.mock("./ticks", () => ({
 const { asQuery } = await import("./api");
 const { usePerson: drawLayout } = await import("./person");
 
-/** One draw of the root layout, with its effects run. */
+/** One draw of the root layout, with its effects run after it. Whether it drew the screens. */
 function draw(userId: string, answered = true) {
-  const key = drawLayout(userId, answered);
+  const screens = drawLayout(userId, answered);
+  if (!screens) expect(log).toEqual([]);
   for (const call of vi.mocked(useEffect).mock.calls.splice(0)) call[0]();
-  return key;
+  return screens;
 }
 
 beforeEach(() => {
@@ -35,19 +48,19 @@ it("tells requests whom the screen was drawn for", () => {
 });
 
 it("keeps the screens when someone signs in or out, or the same person is checked again", () => {
-  const first = draw("maya");
-  expect(draw("maya")).toBe(first);
-  expect(draw("")).toBe(first);
-  expect(draw("jordan")).toBe(first);
+  expect(draw("maya")).toBe(true);
+  expect(draw("maya")).toBe(true);
+  expect(draw("")).toBe(true);
+  expect(draw("jordan")).toBe(true);
   // Only the sign-out cleared the earlier person's lists. Nobody was told anything.
   expect(log).toEqual(["deletes sent", "blocks reset", "spaces reset"]);
 });
 
-it("starts the screens again, with one plain line, when the session goes straight to someone else", () => {
-  const first = draw("maya");
-  const second = draw("jordan");
-  expect(second).not.toBe(first);
-  expect(draw("jordan")).toBe(second);
+it("draws nobody's screens until the earlier person's things are put away, then says so in one line", () => {
+  draw("maya");
+  expect(draw("jordan")).toBe(false);
+  expect(draw("jordan")).toBe(true);
+  expect(draw("jordan")).toBe(true);
   expect(log).toEqual([
     "deletes sent",
     "blocks reset",
@@ -65,7 +78,7 @@ it("forgets the earlier person's lists when the session ends some other way, wit
 
 it("changes nothing while the session check has no answer yet", () => {
   draw("maya");
-  const key = draw("", false);
-  expect(draw("maya")).toBe(key);
+  expect(draw("", false)).toBe(true);
+  expect(draw("maya")).toBe(true);
   expect(log).toEqual([]);
 });

@@ -54,12 +54,12 @@ export default function RootLayout() {
   }, []);
   const { data: session, isPending } = authClient.useSession();
   // Requests name the person this screen is drawn for, and the screens start again when it changes to someone else.
-  const person = usePerson(session?.user.id ?? "", !isPending);
+  const ready = usePerson(session?.user.id ?? "", !isPending);
   useInbox(session?.user.id ?? "");
   // Only the first check shows the spinner. Later checks (after signing up, say) keep the screen and its state.
   const loaded = useRef(false);
   if (!isPending) loaded.current = true;
-  if (isPending && !loaded.current) {
+  if ((isPending && !loaded.current) || !ready) {
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.bg }}>
         <ActivityIndicator color={colors.blue} />
@@ -75,10 +75,7 @@ export default function RootLayout() {
       <GestureHandlerRootView style={{ flex: 1 }} {...(Platform.OS === "web" ? {} : nativeTouches)}>
         <SafeAreaProvider>
           <StatusBar style={scheme === "dark" ? "light" : "dark"} />
-          <Stack
-            key={person}
-            screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}
-          >
+          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
             <Stack.Protected guard={signedIn}>
               <Stack.Screen name="index" options={{ animation: "none" }} />
               <Stack.Screen name="spaces/index" options={{ animation: "none" }} />
