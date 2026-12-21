@@ -2,7 +2,8 @@ import type { Item } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const { deleteLater, isTicked, toggle, flushDeletes, SETTLE_MS, UNDO_MS } = await import("./ticks");
+const { currentNotice, deleteLater, isTicked, skipItem, toggle, flushDeletes, SETTLE_MS, UNDO_MS } =
+  await import("./ticks");
 
 const item = (over: Partial<Item> = {}): Item => ({
   id: "01JZ8Q2V9W3X4Y5Z6A7B8C9D00",
@@ -59,5 +60,57 @@ describe("ticks", () => {
     expect(later).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(UNDO_MS + SETTLE_MS);
     expect(later).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("skipping", () => {
+  const apply = () => {
+    const sent: Change[] = [];
+    return {
+      sent,
+      apply: (c: Change) => {
+        sent.push(c);
+        return null;
+      },
+    };
+  };
+
+  it("shows Undo for five seconds, and Undo sends the unskip for the same day", () => {
+    vi.useFakeTimers();
+    const { sent, apply: send } = apply();
+    const bins = item({ dueOn: "2026-10-16", repeat: { kind: "days", every: 1 } });
+    expect(skipItem(bins, "2026-10-16", "busy", send)).toBeNull();
+    expect(sent).toEqual([
+      { type: "item.skip", payload: { itemId: bins.id, on: "2026-10-16", reason: "busy" } },
+    ]);
+    const shown = currentNotice();
+    expect(shown?.text).toBe("Skipped");
+    vi.advanceTimersByTime(UNDO_MS - 1);
+    expect(currentNotice()).toBe(shown);
+    shown?.undo?.();
+    expect(sent.at(-1)).toEqual({ type: "item.unskip", payload: { itemId: bins.id, on: "2026-10-16" } });
+    vi.advanceTimersByTime(1);
+    expect(currentNotice()).toBeNull();
+  });
+
+  it("offers no Undo for a habit, whose skip can't be taken back", () => {
+    vi.useFakeTimers();
+    const { sent, apply: send } = apply();
+    const run = item({ kind: "habit", timesPerWeek: 3 });
+    expect(skipItem(run, "2026-10-16", null, send)).toBeNull();
+    expect(sent).toHaveLength(1);
+    expect(currentNotice()).toBeNull();
+  });
+
+  it("shows no Undo when the skip didn't happen, and says why when Undo can't", () => {
+    vi.useFakeTimers();
+    expect(skipItem(item(), "2026-10-16", null, () => "Nope")).toBe("Nope");
+    expect(currentNotice()?.undo).toBeUndefined();
+    const sent: string[] = [];
+    skipItem(item(), "2026-10-16", null, (c) =>
+      c.type === "item.unskip" ? "Changed since" : (sent.push(c.type), null),
+    );
+    currentNotice()?.undo?.();
+    expect(currentNotice()?.text).toBe("Changed since");
   });
 });

@@ -1,5 +1,5 @@
 import { newId } from "@buildpair/domain";
-import { Ulid } from "@buildpair/protocol";
+import { MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, Ulid } from "@buildpair/protocol";
 import { APIError } from "better-auth/api";
 import { and, count, desc, eq, gt, inArray, isNotNull, isNull, like, lt, notInArray, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
@@ -665,6 +665,11 @@ app.get("/spaces/:id/events", async (c) => {
   const after = Number(c.req.query("after") ?? 0);
   if (!Number.isInteger(after) || after < 0)
     return c.json(err("invalid", "after must be a whole number."), 400);
+  // Like the socket's hello: a client that can't read this version's events must update, not move its cursor
+  // past them. An app from before this check sends no version at all.
+  const v = Number(c.req.query("v"));
+  if (!Number.isInteger(v) || v < MIN_PROTOCOL_VERSION || v > PROTOCOL_VERSION)
+    return c.json(err("update_required", "Please update Buildpair to keep syncing."), 426);
   const batch = await room(c.env, c.req.param("id")).eventsAfter(after, c.get("userId"));
   if (!batch) return c.json(err("not_found", "Space not found."), 404);
   return c.json(batch);

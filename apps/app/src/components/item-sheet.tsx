@@ -8,7 +8,7 @@ import { dueLabel } from "../lib/format";
 import { leaveStep, NOTES_MAX, type NotesState, settleNotes, startNotes, startSave } from "../lib/notes";
 import { dispatchChange, useSpaces } from "../lib/spaces";
 import { colors, radius, space } from "../lib/theme";
-import { deleteItem, toggle } from "../lib/ticks";
+import { deleteItem, skipItem, toggle } from "../lib/ticks";
 import { usePendingIds } from "../lib/use-space";
 import { ItemRow, Sheet, Tag } from "./kit";
 import { type Schedule, SchedulePanel } from "./schedule";
@@ -167,8 +167,12 @@ export function ItemSheet(props: {
   const confirm = () => {
     if (!readyToLeave()) return;
     const reason = text.trim() || null;
-    if (mode === "skip")
-      run({ type: "item.skip", payload: { itemId: live.id, on: props.today, reason } }, props.onClose);
+    if (mode === "skip") {
+      const problem = skipItem(live, props.today, reason, props.apply);
+      if (problem) return setError(problem);
+      setError("");
+      props.onClose();
+    }
     if (mode === "wont") run({ type: "item.wont", payload: { itemId: live.id, reason } }, props.onClose);
     if (mode === "update" && reason)
       run({ type: "item.update", payload: { itemId: live.id, body: reason } }, props.onClose);
