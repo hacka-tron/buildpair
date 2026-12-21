@@ -10,10 +10,10 @@ import { PASSWORD, signIn } from "./helpers";
 
 const ORIGIN = "http://localhost:8081";
 
-function post(path: string, body: unknown, overrides: Partial<typeof env> = {}) {
+function post(path: string, body: unknown, overrides: Partial<typeof env> = {}, cookie = "") {
   const req = new Request(`http://localhost:8787${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", origin: ORIGIN },
+    headers: { "content-type": "application/json", origin: ORIGIN, ...(cookie ? { cookie } : {}) },
     body: JSON.stringify(body),
   });
   return app.fetch(req, { ...env, ...overrides });
@@ -300,14 +300,21 @@ describe("password sign-in", () => {
     const to = address();
     await signIn(to);
     const send = vi.spyOn(email, "sendEmail");
-    expect((await post("/api/auth/email-otp/request-password-reset", { email: to })).status).toBe(200);
+    const asked = await post("/api/auth/email-otp/request-password-reset", { email: to });
+    expect(asked.status).toBe(200);
     expect(send).toHaveBeenCalledTimes(1);
+    // The code works on the device that asked, which sends the cookie it was given back.
+    const device = asked.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
     const fresh = "a whole new password";
-    const reset = await post("/api/auth/email-otp/reset-password", {
-      email: to,
-      otp: TEST_OTP,
-      password: fresh,
-    });
+    const reset = await post(
+      "/api/auth/email-otp/reset-password",
+      { email: to, otp: TEST_OTP, password: fresh },
+      {},
+      device,
+    );
     expect(reset.status).toBe(200);
     expect((await post("/api/auth/sign-in/email", { email: to, password: PASSWORD })).status).toBe(401);
     expect((await post("/api/auth/sign-in/email", { email: to, password: fresh })).status).toBe(200);

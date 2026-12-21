@@ -15,6 +15,7 @@ Read this before exploring, and update it in the same commit when a top-level pa
 | `apps/edge/src/user-hub.ts` | One Durable Object per person: inbox socket, pokes from spaces. |
 | `apps/edge/src/app.ts` | Hono routes: auth, spaces, tickets, commands, invites. |
 | `apps/edge/src/account.ts` | Deleting an account, and the "being deleted" mark every reader shares (`accountGoing`, counts for 15 minutes): removes owned spaces and erases the person from spaces they joined (`member.erased`, and their events are deleted from each log). |
+| `apps/edge/src/reset-codes.ts` | Password reset codes: a code belongs to the device that asked for it (cookie secret, 5 tries and 10 minutes per request). Better Auth's own routes for it are switched off in `auth.ts`. |
 | `apps/edge/src/db/schema.ts` | D1 schema (Drizzle). Change it, then `pnpm --filter @buildpair/edge db:generate`. |
 | `apps/site` | Landing page and sign-up (`public/`), plus a Worker for per-environment config and invite redirects. |
 | `apps/app/src/app` | Expo Router screens: Today (`index`), Spaces (`spaces/index`), a space (`spaces/[id]`), Supporting, Activity, profile, sign-in, invite join. |

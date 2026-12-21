@@ -136,6 +136,11 @@ export async function eraseCodes(env: Env, userId: string, email: string) {
     await db
       .delete(verification)
       .where(sql`substr(${verification.identifier}, 1, ${prefix.length}) = ${prefix}`);
+    // Password reset requests (reset-codes.ts) are held under the account's id.
+    const resets = `reset-code-${userId}:`;
+    await db
+      .delete(verification)
+      .where(sql`substr(${verification.identifier}, 1, ${resets.length}) = ${resets}`);
   } catch {
     // The database error carries the query's values, so the address. Better Auth logs what is thrown here.
     throw new Error("Couldn't delete the waiting email codes");
