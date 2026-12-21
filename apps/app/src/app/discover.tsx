@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
-import { Card, SpaceTile, Tag } from "../components/kit";
-import { PageHeader, Shell, useWide } from "../components/shell";
+import { Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { Block, SpaceTile, Tag } from "../components/kit";
+import { PageHeader, pageStyle, Shell, useWide } from "../components/shell";
+import { Text, TextInput } from "../components/text";
 import { Button, ErrorText } from "../components/ui";
 import { pressedState } from "../lib/accessibility";
 import { type Listing, listDiscover, offerSupport } from "../lib/api";
@@ -43,14 +44,7 @@ export default function Discover() {
             }}
           />
         }
-        contentContainerStyle={{
-          padding: wide ? space.xxl : space.lg,
-          paddingBottom: 120,
-          maxWidth: 760,
-          width: "100%",
-          alignSelf: wide ? "flex-start" : "center",
-          gap: space.md,
-        }}
+        contentContainerStyle={{ ...pageStyle(wide), gap: space.md }}
       >
         <PageHeader title="Discover" sub="People building things who'd like support" />
         <TextInput
@@ -61,19 +55,19 @@ export default function Discover() {
           accessibilityLabel="Search Discover"
           style={{
             borderWidth: 1,
-            borderColor: colors.line,
+            borderColor: colors.control,
             borderRadius: radius.control,
             paddingHorizontal: space.md,
             paddingVertical: 11,
             fontSize: 16,
             color: colors.ink,
             backgroundColor: colors.card,
-            outlineColor: colors.royal,
+            outlineColor: colors.outline,
           }}
         />
         <ErrorText>{error}</ErrorText>
         {listings && listings.length === 0 ? (
-          <Text style={{ fontSize: 14, color: colors.sub, lineHeight: 20 }}>
+          <Text style={{ fontSize: 15, color: colors.sub, lineHeight: 21 }}>
             {query.trim()
               ? "Nothing matches that yet."
               : "No spaces here yet. Owners can show theirs from the space's settings."}
@@ -118,21 +112,19 @@ function ListingCard({ listing: l, onOffered }: { listing: Listing; onOffered: (
     }
   };
   return (
-    <Card>
+    <Block>
       <View style={{ gap: space.sm }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
-          <SpaceTile id={l.spaceId} name={l.name} size={40} color={null} />
+          <SpaceTile id={l.spaceId} symbol={l.symbol} size={40} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: "700", color: colors.ink }}>
-              {l.name}
-            </Text>
-            <Text style={{ fontSize: 13, color: colors.sub }}>
+            <Text style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>{l.name}</Text>
+            <Text style={{ fontSize: 14, color: colors.sub }}>
               {l.ownerName}
               {l.people > 1 ? ` + ${l.people - 1} ${l.people === 2 ? "supporter" : "supporters"}` : ""}
             </Text>
           </View>
         </View>
-        <Text style={{ fontSize: 14, color: colors.ink, lineHeight: 20 }}>{l.purpose}</Text>
+        <Text style={{ fontSize: 15, color: colors.ink, lineHeight: 21 }}>{l.purpose}</Text>
         {l.goals.length ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
             {l.goals
@@ -160,7 +152,7 @@ function ListingCard({ listing: l, onOffered }: { listing: Listing; onOffered: (
               maxLength={280}
               style={{
                 borderWidth: 1,
-                borderColor: colors.line,
+                borderColor: colors.control,
                 borderRadius: radius.control,
                 paddingHorizontal: space.md,
                 paddingVertical: 10,
@@ -168,7 +160,7 @@ function ListingCard({ listing: l, onOffered }: { listing: Listing; onOffered: (
                 minHeight: 64,
                 textAlignVertical: "top",
                 color: colors.ink,
-                outlineColor: colors.royal,
+                outlineColor: colors.outline,
               }}
             />
             {mine.length ? (
@@ -193,16 +185,16 @@ function ListingCard({ listing: l, onOffered }: { listing: Listing; onOffered: (
                           alignItems: "center",
                           gap: 6,
                           borderWidth: 1,
-                          borderColor: on ? colors.royal : colors.line,
+                          borderColor: on ? colors.outline : colors.line,
                           backgroundColor: on ? colors.tint : colors.card,
                           borderRadius: 999,
                           paddingHorizontal: 10,
                           paddingVertical: 5,
                         }}
                       >
-                        <SpaceTile id={s.id} name={s.name} size={14} />
+                        <SpaceTile id={s.id} symbol={s.symbol} size={14} />
                         <Text
-                          style={{ fontSize: 12, fontWeight: "600", color: on ? colors.blue : colors.sub }}
+                          style={{ fontSize: 12, fontWeight: "600", color: on ? colors.deep : colors.sub }}
                         >
                           {s.name}
                         </Text>
@@ -215,7 +207,7 @@ function ListingCard({ listing: l, onOffered }: { listing: Listing; onOffered: (
             <ErrorText>{error}</ErrorText>
             <View style={{ flexDirection: "row", gap: space.sm }}>
               <View style={{ flex: 1 }}>
-                <Button label="Cancel" kind="secondary" onPress={() => setWriting(false)} />
+                <Button label="Cancel" kind="secondary" onBlock onPress={() => setWriting(false)} />
               </View>
               <View style={{ flex: 1 }}>
                 <Button label="Send offer" busy={busy} onPress={send} />
@@ -223,9 +215,9 @@ function ListingCard({ listing: l, onOffered }: { listing: Listing; onOffered: (
             </View>
           </View>
         ) : (
-          <Button label="Offer support" kind="secondary" onPress={() => setWriting(true)} />
+          <Button label="Offer support" kind="secondary" onBlock onPress={() => setWriting(true)} />
         )}
       </View>
-    </Card>
+    </Block>
   );
 }

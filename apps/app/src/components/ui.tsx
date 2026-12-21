@@ -1,18 +1,10 @@
 import { type ReactNode, useMemo } from "react";
-import {
-  ActivityIndicator,
-  Linking,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  type TextInputProps,
-  View,
-} from "react-native";
+import { ActivityIndicator, Linking, Pressable, StyleSheet, type TextInputProps, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { pressedState } from "../lib/accessibility";
 import { SITE_URL } from "../lib/config";
 import { type Palette, radius, space, type, useColors } from "../lib/theme";
+import { Text, TextInput } from "./text";
 
 export function Screen({ children }: { children: ReactNode }) {
   const styles = useStyles();
@@ -30,6 +22,7 @@ export function Button({
   busy = false,
   disabled = false,
   selected,
+  onBlock = false,
 }: {
   label: string;
   onPress: () => void;
@@ -37,6 +30,8 @@ export function Button({
   busy?: boolean;
   disabled?: boolean;
   selected?: boolean;
+  /** The quiet button sits in a `Block`, so it takes the hover shade to stay visible against it. */
+  onBlock?: boolean;
 }) {
   const colors = useColors();
   const styles = useStyles();
@@ -50,15 +45,23 @@ export function Button({
       style={({ pressed }) => [
         styles.button,
         primary ? styles.primary : styles.secondary,
+        !primary && onBlock && { backgroundColor: colors.hover },
         kind === "danger" && { backgroundColor: colors.danger },
         (disabled || busy) && { opacity: 0.5 },
         pressed && { opacity: 0.8 },
       ]}
     >
       {busy ? (
-        <ActivityIndicator color={primary ? "#fff" : colors.blue} />
+        <ActivityIndicator color={kind === "danger" ? colors.onDanger : primary ? "#fff" : colors.deep} />
       ) : (
-        <Text style={[styles.buttonText, { color: primary ? "#fff" : colors.blue }]}>{label}</Text>
+        <Text
+          style={[
+            styles.buttonText,
+            { color: kind === "danger" ? colors.onDanger : primary ? "#fff" : colors.deep },
+          ]}
+        >
+          {label}
+        </Text>
       )}
     </Pressable>
   );
@@ -90,19 +93,20 @@ const makeStyles = (colors: Palette) =>
     screen: { flex: 1, backgroundColor: colors.bg },
     button: {
       borderRadius: radius.control,
-      minHeight: 46,
-      paddingVertical: 12,
-      paddingHorizontal: space.lg,
+      minHeight: 44,
+      paddingVertical: 10,
+      paddingHorizontal: 18,
       alignItems: "center",
       justifyContent: "center",
     },
-    primary: { backgroundColor: colors.blue },
-    secondary: { backgroundColor: "transparent", borderWidth: 1, borderColor: colors.line },
-    buttonText: { fontSize: type.body, fontWeight: "600" },
+    primary: { backgroundColor: colors.solid },
+    // A pale fill with deep blue words, like Select on the canvas.
+    secondary: { backgroundColor: colors.tint },
+    buttonText: { fontSize: type.body, fontWeight: "700" },
     label: { fontSize: 13, fontWeight: "600", color: colors.sub },
     field: {
       borderWidth: 1,
-      borderColor: colors.line,
+      borderColor: colors.control,
       borderRadius: radius.control,
       paddingHorizontal: space.md,
       paddingVertical: 12,
@@ -110,7 +114,7 @@ const makeStyles = (colors: Palette) =>
       fontSize: 16,
       color: colors.ink,
       backgroundColor: colors.card,
-      outlineColor: colors.royal,
+      outlineColor: colors.outline,
     },
     error: { color: colors.danger, fontSize: type.secondary },
     title: { fontSize: type.title, fontWeight: "700", letterSpacing: -0.4, color: colors.ink },

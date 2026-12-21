@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { pressedState } from "../lib/accessibility";
 import { type ComplimentTag, getProfile, type PersonProfile, setCompliment } from "../lib/api";
 import { space, useColors } from "../lib/theme";
 import { Tag } from "./kit";
+import { Text } from "./text";
 
 export const COMPLIMENT_LABELS: Record<ComplimentTag, string> = {
   honest: "Honest takes",
@@ -32,7 +33,16 @@ export function statsLine(s: PersonProfile["stats"]): string {
  * What someone's building, their numbers, badges and compliments. On someone else's profile you can give
  * or take back your own compliments.
  */
-export function ProfileSummary({ userId, self }: { userId: string; self: boolean }) {
+export function ProfileSummary({
+  userId,
+  self,
+  showBuilding = true,
+}: {
+  userId: string;
+  self: boolean;
+  /** Your own profile page already shows what you're building under your name, so it leaves it out here. */
+  showBuilding?: boolean;
+}) {
   const colors = useColors();
   const [profile, setProfile] = useState<PersonProfile | null>(null);
   const [error, setError] = useState("");
@@ -77,7 +87,7 @@ export function ProfileSummary({ userId, self }: { userId: string; self: boolean
   };
   return (
     <View style={{ gap: space.sm }}>
-      {profile.building ? (
+      {showBuilding && profile.building ? (
         <Text style={{ fontSize: 14, color: colors.ink, lineHeight: 20 }}>Building {profile.building}</Text>
       ) : null}
       <Text style={{ fontSize: 13, color: colors.sub }}>{statsLine(profile.stats)}</Text>
@@ -118,14 +128,14 @@ export function ProfileSummary({ userId, self }: { userId: string; self: boolean
                   accessibilityLabel={`${COMPLIMENT_LABELS[tag]}${mine ? ", from you" : ""}`}
                   style={{
                     borderWidth: 1,
-                    borderColor: mine ? colors.royal : colors.line,
+                    borderColor: mine ? colors.outline : colors.line,
                     backgroundColor: mine ? colors.tint : colors.card,
                     borderRadius: 999,
                     paddingHorizontal: 10,
                     paddingVertical: 5,
                   }}
                 >
-                  <Text style={{ fontSize: 12, fontWeight: "600", color: mine ? colors.blue : colors.sub }}>
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: mine ? colors.deep : colors.sub }}>
                     {COMPLIMENT_LABELS[tag]}
                     {n ? ` · ${n}` : ""}
                   </Text>

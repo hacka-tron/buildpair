@@ -327,6 +327,128 @@ describe("space details", () => {
   });
 });
 
+describe("a symbol this version doesn't know, in the log", () => {
+  // The room reads its log as stored, a device reads it parsed, and both load saved copies. All must agree.
+  it("reads the same from a replay as from a saved copy", () => {
+    const before = space();
+    const event = {
+      id: newId(),
+      seq: before.seq + 1,
+      at: AT,
+      actorId: "maya",
+      commandId: null,
+      type: "space.edited",
+      payload: { changes: { name: "Home", symbol: { kind: "emoji", value: "not yet known" } } },
+    } as unknown as SpaceEvent;
+    const replayed = applyEvents(before, [event]);
+    expect(replayed).toMatchObject({ name: "Home", symbol: null });
+    expect(normalizeSpace(JSON.parse(JSON.stringify(replayed))).symbol).toEqual(replayed.symbol);
+  });
+});
+
+describe("a space's symbol", () => {
+  const edit = (payload: Record<string, unknown>) => cmd({ type: "space.edit", payload } as never);
+  /** A command that skipped the schema, as a hand-made or future client could send it. */
+  const raw = (symbol: unknown) =>
+    ({ id: newId(), at: AT, type: "space.edit", payload: { symbol } }) as unknown as Command;
+  const icon = { kind: "icon", name: "boat" } as const;
+
+  it("starts without one, and the owner picks an icon or an emoji", () => {
+    expect(space().symbol).toBeNull();
+    const first = run(space(), edit({ symbol: icon }));
+    expect(first.state.symbol).toEqual(icon);
+    expect(first.events[0]).toMatchObject({ type: "space.edited", payload: { changes: { symbol: icon } } });
+    const emoji = { kind: "emoji", value: "💪🏽" } as const;
+    expect(run(first.state, edit({ symbol: emoji })).state.symbol).toEqual(emoji);
+  });
+
+  it("everyone in the space gets the event", () => {
+    const { state, events } = run(space(), edit({ symbol: icon }));
+    expect(canSee(state, "jordan", events[0]!)).toBe(true);
+    expect(viewFor(state, "jordan").symbol).toEqual(icon);
+  });
+
+  it("is for owners only", () => {
+    const d = decide(space(), edit({ symbol: icon }), "jordan");
+    expect(d.ok).toBe(false);
+    expect(decide(space(), edit({ symbol: null }), "jordan").ok).toBe(false);
+    expect(decide(space(), edit({ symbol: icon }), "stranger").ok).toBe(false);
+  });
+
+  it("ignores a no-op, returns to automatic with null, and keeps color and name untouched", () => {
+    const picked = run(space(), edit({ color: "teal", symbol: icon })).state;
+    expect(run(picked, edit({ symbol: icon })).events).toEqual([]);
+    const renamed = run(picked, edit({ name: "Home" })).state;
+    expect(renamed).toMatchObject({ symbol: icon, color: "teal", name: "Home" });
+    const auto = run(renamed, edit({ symbol: null }));
+    expect(auto.state).toMatchObject({ symbol: null, color: "teal" });
+    expect(auto.events[0]).toMatchObject({ payload: { changes: { symbol: null } } });
+    expect(run(auto.state, edit({ symbol: null })).events).toEqual([]);
+    // Picking the same emoji twice is also nothing.
+    const e = run(space(), edit({ symbol: { kind: "emoji", value: "🌿" } })).state;
+    expect(run(e, edit({ symbol: { kind: "emoji", value: "🌿" } })).events).toEqual([]);
+  });
+
+  const refused: unknown[] = [
+    { kind: "icon", name: "rocket" },
+    { kind: "icon", name: "" },
+    { kind: "icon", name: "😀" },
+    { kind: "emoji", value: "house" },
+    { kind: "emoji", value: "" },
+    { kind: "emoji", value: "a" },
+    { kind: "emoji", value: "7" },
+    { kind: "emoji", value: "😀😀" },
+    { kind: "emoji", value: "🇨🇦🇨🇦" },
+    { kind: "emoji", value: "😀​" },
+    { kind: "emoji", value: "👩".repeat(30) },
+    { kind: "emoji", value: Array(40).fill("😀").join("‍") },
+    { kind: "emoji", value: "👍🏽🏽" },
+    { kind: "emoji", value: "🏠🏽" },
+    { kind: "emoji", value: "😀‍🏠‍🚗‍🍕" },
+    { kind: "emoji", value: "🇫🇺" },
+    { kind: "emoji", value: "🏴\u{E0068}\u{E0065}\u{E006C}\u{E006C}\u{E006F}\u{E007F}" },
+    { kind: "emoji", value: 5 },
+    { kind: "mystery", value: "🏠" },
+    "🏠",
+    "house",
+    5,
+    [],
+    {},
+  ];
+  it("refuses, in decide itself, anything that is not a listed icon or one emoji", () => {
+    for (const symbol of refused) {
+      expect(decide(space(), raw(symbol), "maya").ok, JSON.stringify(symbol)).toBe(false);
+    }
+  });
+
+  it("refuses them at the schema too", () => {
+    for (const symbol of refused) {
+      expect(Command.safeParse(raw(symbol)).success, JSON.stringify(symbol)).toBe(false);
+    }
+  });
+
+  it("stores only what was checked", () => {
+    const d = decide(space(), raw({ kind: "emoji", value: "🏠", name: "house", extra: 1 }), "maya");
+    if (!d.ok) throw new Error(d.reason);
+    expect(d.events[0]).toMatchObject({ payload: { changes: { symbol: { kind: "emoji", value: "🏠" } } } });
+    expect(JSON.stringify(d.events[0])).not.toContain("extra");
+  });
+
+  it("reads old edit events, and old saved copies, without a symbol", () => {
+    const old = { seq: 4, type: "space.edited", actorId: "maya", commandId: null, at: AT };
+    const events = [
+      SpaceEvent.parse({ ...old, payload: { changes: { color: "amber" } } }),
+      SpaceEvent.parse({ ...old, seq: 5, payload: { changes: { symbol: icon } } }),
+    ];
+    expect(applyEvents(space(), events)).toMatchObject({ color: "amber", symbol: icon });
+    const { symbol: _, ...before } = space();
+    expect(normalizeSpace(before as SpaceState).symbol).toBeNull();
+    expect(normalizeSpace({ ...space(), symbol: icon }).symbol).toEqual(icon);
+    // A copy that holds something that is not a symbol reads as no symbol.
+    expect(normalizeSpace({ ...space(), symbol: { kind: "emoji", value: "zz" } as never }).symbol).toBeNull();
+  });
+});
+
 describe("a member deleting their account", () => {
   const erased = (s: SpaceState, userId: string): SpaceEvent => ({
     seq: s.seq + 1,

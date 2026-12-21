@@ -1,8 +1,10 @@
 import { router } from "expo-router";
 import { useMemo } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
-import { type HoverState, SpaceTile } from "../components/kit";
-import { PageHeader, Shell, useWide } from "../components/shell";
+import { Pressable, ScrollView, View } from "react-native";
+import { BackLink, Faces, SpaceTile } from "../components/kit";
+import { Panel } from "../components/people";
+import { PageHeader, pageStyle, Shell, useWide } from "../components/shell";
+import { Text } from "../components/text";
 import { ErrorText } from "../components/ui";
 import { authClient } from "../lib/auth";
 import { useBlocked } from "../lib/blocks";
@@ -26,25 +28,14 @@ export default function Activity() {
 
   return (
     <Shell active="activity" tabs={false}>
-      <ScrollView
-        contentContainerStyle={{
-          padding: wide ? space.xxl : space.lg,
-          paddingBottom: 60,
-          maxWidth: 760,
-          width: "100%",
-          alignSelf: wide ? "flex-start" : "center",
-          gap: space.xs,
-        }}
-      >
-        {!wide ? (
-          <Pressable onPress={() => router.back()} accessibilityRole="button" hitSlop={8}>
-            <Text style={{ fontSize: 14, color: colors.blue, paddingBottom: space.sm }}>‹ Back</Text>
-          </Pressable>
-        ) : null}
-        <PageHeader title="Activity" sub="Requests and reactions aimed at you" />
+      <ScrollView contentContainerStyle={{ ...pageStyle(wide), gap: space.sm }}>
+        <View>
+          {!wide ? <BackLink /> : null}
+          <PageHeader title="Activity" sub="Requests and reactions aimed at you" />
+        </View>
         <ErrorText>{error}</ErrorText>
         {spaces && entries.length === 0 ? (
-          <Text style={{ fontSize: 14, color: colors.sub }}>
+          <Text style={{ fontSize: 15, color: colors.sub, lineHeight: 21 }}>
             Nothing new. Reactions to what you say show up here.
           </Text>
         ) : null}
@@ -53,37 +44,35 @@ export default function Activity() {
             key={e.kind === "requests" ? `req-${e.spaceId}` : e.message.id}
             accessibilityRole="link"
             onPress={() => open(e.spaceId)}
-            style={({ hovered }: HoverState) => ({
-              flexDirection: "row",
-              alignItems: "center",
-              gap: space.md,
-              paddingVertical: space.md,
-              paddingHorizontal: space.sm,
-              borderRadius: 10,
-              backgroundColor: hovered ? colors.hover : "transparent",
-            })}
+            style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
           >
-            <SpaceTile id={e.spaceId} name={e.spaceName} size={36} />
-            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Panel row tone="page">
               {e.kind === "requests" ? (
-                <Text style={{ fontSize: 14, color: colors.ink }}>
-                  <Text style={{ fontWeight: "700" }}>
-                    {e.count} {e.count === 1 ? "person" : "people"}
-                  </Text>{" "}
-                  asking to join {e.spaceName}
-                </Text>
+                <SpaceTile id={e.spaceId} symbol={e.symbol} size={36} />
               ) : (
-                <>
-                  <Text style={{ fontSize: 14, color: colors.ink }}>
-                    {e.byEmoji.map(([emoji, names]) => `${namesLine(names)} reacted ${emoji}`).join(" · ")}
-                  </Text>
-                  <Text numberOfLines={1} style={{ fontSize: 13, color: colors.sub }}>
-                    {e.message.kind === "reflection" ? "Your weekly reflection" : `"${e.message.body}"`} ·{" "}
-                    {e.spaceName} · {ago(e.message.createdAt)}
-                  </Text>
-                </>
+                <Faces people={e.people} size={36} max={3} />
               )}
-            </View>
+              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                {e.kind === "requests" ? (
+                  <Text style={{ fontSize: 16, color: colors.ink, lineHeight: 22 }}>
+                    <Text style={{ fontWeight: "700" }}>
+                      {e.count} {e.count === 1 ? "person" : "people"}
+                    </Text>{" "}
+                    asking to join {e.spaceName}
+                  </Text>
+                ) : (
+                  <>
+                    <Text style={{ fontSize: 16, fontWeight: "700", color: colors.ink, lineHeight: 22 }}>
+                      {e.byEmoji.map(([emoji, names]) => `${namesLine(names)} reacted ${emoji}`).join(" · ")}
+                    </Text>
+                    <Text numberOfLines={1} style={{ fontSize: 14, color: colors.sub }}>
+                      {e.message.kind === "reflection" ? "Your weekly reflection" : `"${e.message.body}"`} ·{" "}
+                      {e.spaceName} · {ago(e.message.createdAt)}
+                    </Text>
+                  </>
+                )}
+              </View>
+            </Panel>
           </Pressable>
         ))}
       </ScrollView>

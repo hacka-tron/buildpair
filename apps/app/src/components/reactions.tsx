@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Animated, Platform, Pressable, Text, View } from "react-native";
+import { Animated, Platform, Pressable, View } from "react-native";
 import { pressedState } from "../lib/accessibility";
 import { useColors } from "../lib/theme";
 import { Emoji } from "./emoji";
 import { type HoverState, Icon, type IconName } from "./kit";
+import { Text } from "./text";
 
 /**
  * Reactions the way Teams does them: a small floating bar of quick reactions appears on a message's top
@@ -30,7 +31,7 @@ function MenuItem(props: { icon: IconName; label: string; danger?: boolean; onPr
         alignItems: "center",
         gap: 8,
         paddingHorizontal: 12,
-        paddingVertical: 8,
+        minHeight: 44,
         // The web adds `hovered`; React Native's type doesn't list it.
         backgroundColor: (state as HoverState).hovered ? colors.hover : "transparent",
       })}
@@ -55,10 +56,10 @@ function BarEmoji(props: { emoji: string; onPress: () => void }) {
       onPressOut={() => to(1)}
       accessibilityRole="button"
       accessibilityLabel={`React ${props.emoji}`}
-      style={{ paddingHorizontal: 5, paddingVertical: 4 }}
+      style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
     >
       <Animated.View style={{ transform: [{ scale }] }}>
-        <Emoji emoji={props.emoji} size={26} />
+        <Emoji emoji={props.emoji} size={24} />
       </Animated.View>
     </Pressable>
   );
@@ -100,20 +101,21 @@ export function ReactionBar(props: {
       onPointerLeave={props.onHoverOut}
       style={{
         position: "absolute",
-        top: -34,
-        [props.side]: 6,
+        top: -36,
+        [props.side]: 8,
         zIndex: 10,
         flexDirection: "row",
         alignItems: "center",
         paddingHorizontal: 4,
-        borderRadius: 999,
+        borderRadius: 14,
         backgroundColor: colors.card,
+        // A hairline keeps its edge in dark mode, where a shadow doesn't show.
         borderWidth: 1,
         borderColor: colors.line,
-        shadowColor: "#000",
-        shadowOpacity: 0.18,
-        shadowRadius: 10,
-        shadowOffset: { width: 0, height: 3 },
+        shadowColor: "#151A26",
+        shadowOpacity: 0.16,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 4 },
         elevation: 6,
         opacity: v,
         transform: [
@@ -131,22 +133,15 @@ export function ReactionBar(props: {
         accessibilityRole="button"
         accessibilityLabel="More actions"
         aria-expanded={menu}
-        hitSlop={6}
-        style={{
-          paddingHorizontal: 7,
-          paddingVertical: 6,
-          borderLeftWidth: 1,
-          borderColor: colors.line,
-          marginLeft: 2,
-        }}
+        style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
       >
-        <Icon name="more-horizontal" size={16} color={colors.sub} />
+        <Icon name="more-horizontal" size={20} color={colors.sub} />
       </Pressable>
       {menu ? (
         <View
           style={{
             position: "absolute",
-            top: 40,
+            top: 46,
             [props.side]: 0,
             minWidth: 150,
             paddingVertical: 4,
@@ -218,7 +213,7 @@ function Pill(props: {
           pointerEvents="none"
           style={{
             position: "absolute",
-            bottom: 30,
+            bottom: 34,
             left: 0,
             zIndex: 20,
             backgroundColor: colors.bar,
@@ -238,6 +233,8 @@ function Pill(props: {
         onPress={props.onPress}
         onHoverIn={() => setTip(true)}
         onHoverOut={() => setTip(false)}
+        // 28 tall to look like the canvas, 44 to touch.
+        hitSlop={{ top: 8, bottom: 8, left: 2, right: 2 }}
         accessibilityRole="button"
         {...pressedState(props.mine)}
         accessibilityLabel={`${props.emoji} ${props.users.length}, from ${props.names}`}
@@ -245,20 +242,20 @@ function Pill(props: {
           flexDirection: "row",
           alignItems: "center",
           gap: 3,
-          height: 24,
-          paddingHorizontal: 7,
-          borderRadius: 999,
-          // A ring in the page color makes the pill look cut into the bubble it hangs from.
-          borderWidth: 2,
-          borderColor: colors.bg,
+          minHeight: 28,
+          paddingHorizontal: 9,
+          borderRadius: 9,
+          // Yours is filled and outlined in blue; others' are quiet. It hangs off the bubble's bottom edge.
+          borderWidth: 1.5,
+          borderColor: props.mine ? colors.outline : colors.line,
           backgroundColor: props.mine ? colors.tint : colors.card,
           transform: [{ scale: pressed ? 0.92 : 1 }],
         })}
       >
         <Animated.View style={{ transform: [{ scale: emojiScale }] }}>
-          <Emoji emoji={props.emoji} size={16} />
+          <Emoji emoji={props.emoji} size={17} />
         </Animated.View>
-        <Text style={{ fontSize: 12, fontWeight: "600", color: props.mine ? colors.blue : colors.sub }}>
+        <Text style={{ fontSize: 14, fontWeight: "700", color: props.mine ? colors.deep : colors.ink }}>
           {props.users.length}
         </Text>
       </Pressable>
@@ -287,10 +284,10 @@ export function ReactionSummary(props: {
       style={{
         flexDirection: "row",
         flexWrap: "wrap",
-        gap: 3,
+        gap: 4,
         alignSelf: props.align,
-        marginTop: -10,
-        marginHorizontal: 8,
+        marginTop: -9,
+        marginHorizontal: 10,
         zIndex: 5,
       }}
     >

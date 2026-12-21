@@ -1,12 +1,15 @@
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
-import { type HoverState, SectionHeader, SpaceTile, UnreadDot } from "../components/kit";
-import { PageHeader, Shell, useWide } from "../components/shell";
+import { Pressable, ScrollView, View } from "react-native";
+import { Avatar, type HoverState, SectionHeader, UnreadDot } from "../components/kit";
+import { QuietCard } from "../components/people";
+import { PageHeader, pageStyle, Shell, useWide } from "../components/shell";
+import { Text } from "../components/text";
 import { ErrorText } from "../components/ui";
 import { authClient } from "../lib/auth";
 import { useBlocked } from "../lib/blocks";
 import { ago } from "../lib/format";
+import { quietFor } from "../lib/people";
 import { useSpaces, useSpaceViews } from "../lib/spaces";
 import { checkIns, supportedRows } from "../lib/supporting";
 import { space, useColors } from "../lib/theme";
@@ -29,104 +32,99 @@ export default function Supporting() {
   const rows = supportedRows(theirs, views, userId, blocked);
   const open = (id: string) => router.push({ pathname: "/spaces/[id]", params: { id } });
 
+  const sayHi = (id: string) => router.push({ pathname: "/spaces/[id]", params: { id, hi: "1" } });
+  const quietDays = new Map(quiet.map((q) => [q.spaceId, q.quietDays]));
+
   return (
     <Shell active="supporting">
-      <ScrollView
-        contentContainerStyle={{
-          padding: wide ? space.xxl : space.lg,
-          paddingBottom: 120,
-          maxWidth: 760,
-          width: "100%",
-          alignSelf: wide ? "flex-start" : "center",
-          gap: space.md,
-        }}
-      >
+      <ScrollView contentContainerStyle={pageStyle(wide)}>
         <PageHeader title="Supporting" sub="Spaces other people share with you" />
         <ErrorText>{error}</ErrorText>
         {spaces && rows.length === 0 ? (
-          <Text style={{ fontSize: 14, color: colors.sub, lineHeight: 20 }}>
+          <Text style={{ fontSize: 15, color: colors.sub, lineHeight: 21 }}>
             Nobody has shared a space with you yet. When someone sends you an invite link and lets you in,
             their space shows up here.
           </Text>
         ) : null}
         {quiet.length ? (
-          <View style={{ gap: space.sm }}>
+          <View style={{ marginTop: space.md, gap: space.sm }}>
             <SectionHeader open={!collapsed} onToggle={() => setCollapsed((c) => !c)}>
-              <Text style={{ fontSize: 15, fontWeight: "700", color: colors.ink }}>
+              <Text style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>
                 Check in on · {quiet.length}
               </Text>
             </SectionHeader>
             {!collapsed
               ? quiet.map((q) => (
-                  <View
-                    key={q.spaceId}
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: space.md,
-                      padding: space.md,
-                      borderRadius: 12,
-                      backgroundColor: colors.tint,
-                    }}
-                  >
-                    <SpaceTile id={q.spaceId} name={q.spaceName} size={36} />
-                    <Text style={{ flex: 1, fontSize: 14, color: colors.ink, lineHeight: 20 }}>
-                      <Text style={{ fontWeight: "700" }}>{q.ownerName}</Text> · {q.spaceName} has been quiet
-                      for {q.quietDays} days
-                    </Text>
-                    <Pressable onPress={() => open(q.spaceId)} accessibilityRole="button" hitSlop={8}>
-                      <Text style={{ fontSize: 14, fontWeight: "700", color: colors.blue }}>Check in</Text>
-                    </Pressable>
-                  </View>
+                  <QuietCard key={q.spaceId} person={q} tone="page" onSayHi={sayHi} onOpen={open} />
                 ))
               : null}
           </View>
         ) : null}
-        {rows.map((r) => (
-          <Pressable
-            key={r.spaceId}
-            accessibilityRole="link"
-            onPress={() => open(r.spaceId)}
-            style={({ hovered }: HoverState) => ({
-              flexDirection: "row",
-              alignItems: "center",
-              gap: space.md,
-              paddingVertical: space.md,
-              paddingHorizontal: space.sm,
-              borderRadius: 10,
-              backgroundColor: hovered ? colors.hover : "transparent",
-            })}
-          >
-            <SpaceTile id={r.spaceId} name={r.spaceName} size={44} />
-            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-                <Text
-                  numberOfLines={1}
-                  style={{ flexShrink: 1, fontSize: 16, fontWeight: "700", color: colors.ink }}
+        {rows.length ? (
+          <View style={{ marginTop: 28 }}>
+            <Text
+              accessibilityRole="header"
+              style={{ fontSize: 19, fontWeight: "800", letterSpacing: -0.4, color: colors.ink }}
+            >
+              The people you support
+            </Text>
+            {rows.map((r) => {
+              const days = quietDays.get(r.spaceId);
+              const person = r.ownerName || r.spaceName;
+              return (
+                <Pressable
+                  key={r.spaceId}
+                  accessibilityRole="link"
+                  onPress={() => open(r.spaceId)}
+                  style={({ hovered }: HoverState) => ({
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: space.md,
+                    minHeight: 64,
+                    paddingVertical: 12,
+                    borderBottomWidth: 1,
+                    borderColor: colors.line,
+                    backgroundColor: hovered ? colors.hover : "transparent",
+                  })}
                 >
-                  {r.spaceName}
-                  {r.ownerName ? (
-                    <Text style={{ fontWeight: "500", color: colors.sub }}>
-                      {" "}
-                      · {r.ownerName}
-                      {r.othersCount ? ` + ${r.othersCount}` : ""}
+                  <Avatar id={r.ownerId || r.spaceId} name={person} size={44} />
+                  <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+                      <Text style={{ flexShrink: 1, fontSize: 17, fontWeight: "700", color: colors.ink }}>
+                        {person}
+                        {r.ownerName && r.othersCount ? (
+                          <Text style={{ fontWeight: "500", color: colors.sub }}> + {r.othersCount}</Text>
+                        ) : null}
+                      </Text>
+                      <View style={{ flex: 1 }} />
+                      {r.last ? (
+                        <Text
+                          style={{ fontSize: 13, color: unread.has(r.spaceId) ? colors.deep : colors.sub }}
+                        >
+                          {ago(r.last.createdAt)}
+                        </Text>
+                      ) : null}
+                      {unread.has(r.spaceId) ? <UnreadDot /> : null}
+                    </View>
+                    {days ? (
+                      <Text style={{ fontSize: 15, fontWeight: "700", color: colors.ink }}>
+                        Quiet for {quietFor(days)}
+                        <Text style={{ fontWeight: "500", color: colors.sub }}> · {r.spaceName}</Text>
+                      </Text>
+                    ) : (
+                      <Text style={{ fontSize: 15, fontWeight: "600", color: colors.ink }} numberOfLines={1}>
+                        {r.spaceName}
+                      </Text>
+                    )}
+                    <Text numberOfLines={1} style={{ fontSize: 14, color: colors.sub }}>
+                      {r.last ? lastLine(r.lastBy, r.last.kind, r.last.body) : "Nothing here yet"}
                     </Text>
-                  ) : null}
-                </Text>
-                <View style={{ flex: 1 }} />
-                {r.last ? (
-                  <Text style={{ fontSize: 12, color: unread.has(r.spaceId) ? colors.blue : colors.faint }}>
-                    {ago(r.last.createdAt)}
-                  </Text>
-                ) : null}
-                {unread.has(r.spaceId) ? <UnreadDot /> : null}
-              </View>
-              <Text numberOfLines={1} style={{ fontSize: 13, color: colors.sub }}>
-                {r.last ? lastLine(r.lastBy, r.last.kind, r.last.body) : "Nothing here yet"}
-              </Text>
-            </View>
-          </Pressable>
-        ))}
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
       </ScrollView>
     </Shell>
   );

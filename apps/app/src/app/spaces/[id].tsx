@@ -1,31 +1,20 @@
-import { newId, parseQuickAdd, readReflection, type SpaceState, weekProgress } from "@buildpair/domain";
-import type { Item, Message } from "@buildpair/protocol";
+import { newId, parseQuickAdd, type SpaceState, sameSymbol, weekProgress } from "@buildpair/domain";
+import type { Item } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  AppState,
-  FlatList,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  Share,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
-import { HeartBurst, PopIn, Rain, stillMotion, TypingDots } from "../../components/chat-fx";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, View } from "react-native";
+import { Chat } from "../../components/chat";
+import { GoalCard, GoalStrip } from "../../components/goal";
 import { ItemSheet } from "../../components/item-sheet";
-import { Avatar, Card, Faces, Icon, ItemRow, SectionHeader, Sheet, SpaceTile } from "../../components/kit";
-import { EndingEditor, NudgeAvatar } from "../../components/nudge";
+import { Avatar, Faces, Icon, ItemRow, Sheet, SpaceTile } from "../../components/kit";
+import { EndingEditor } from "../../components/nudge";
 import { ProfileSummary } from "../../components/profile-summary";
-import { ReactionBar, ReactionSummary } from "../../components/reactions";
 import { SelectionBar, useSelection } from "../../components/selection";
 import { Shell, useWide } from "../../components/shell";
 import { SpaceSettings } from "../../components/space-settings";
+import { Text, TextInput, type TextInputHandle } from "../../components/text";
 import { Button, ErrorText } from "../../components/ui";
-import { pressedState } from "../../lib/accessibility";
 import {
   answerRequest,
   createInvite,
@@ -37,20 +26,17 @@ import {
   sendReport,
 } from "../../lib/api";
 import { authClient } from "../../lib/auth";
-import { isBigEmoji } from "../../lib/big-emoji";
 import { block, unblock, useBlocked } from "../../lib/blocks";
-import { effectFor } from "../../lib/celebrate";
-import { runs } from "../../lib/chat";
-import { chatBox } from "../../lib/chat-box";
-import { ago, dueLabel, localToday, peopleLine, personName } from "../../lib/format";
-import { nudgeLine } from "../../lib/nudge";
+import { cheersByItem } from "../../lib/cheers";
+import { dueLabel, localToday, namesLine, personName } from "../../lib/format";
+import { goalProgress, pickGoal, toDoCount } from "../../lib/goal";
 import { onRequestsChanged } from "../../lib/request-notices";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
 import { sparkFor, sparkLabel } from "../../lib/spark";
-import { nudgeFor } from "../../lib/supporting";
+import { shownSymbol } from "../../lib/symbols";
 import { radius, space, useColors } from "../../lib/theme";
 import { deleteItem, notify, toggle, useHeld, useHidden } from "../../lib/ticks";
-import { markRead, useReadPositions } from "../../lib/unread";
+import { markRead, useReadAtOpen } from "../../lib/unread";
 import { useSpace } from "../../lib/use-space";
 
 export default function SpaceScreen() {
@@ -59,7 +45,9 @@ export default function SpaceScreen() {
     id,
     item: itemParam,
     edit: editParam,
-  } = useLocalSearchParams<{ id: string; item?: string; edit?: string }>();
+    hi: hiParam,
+    invite: inviteParam,
+  } = useLocalSearchParams<{ id: string; item?: string; edit?: string; hi?: string; invite?: string }>();
   const wide = useWide();
   const today = localToday();
   const { data: session } = authClient.useSession();
@@ -70,7 +58,15 @@ export default function SpaceScreen() {
   const name = view.name || summary?.name || "";
   const purpose = view.purpose || summary?.purpose || "";
   const color = view.seq > 0 ? view.color : (summary?.color ?? null);
-  const [inviting, setInviting] = useState(false);
+  const symbol = shownSymbol(summary?.symbol, view);
+  // Opened from Today's "Invite someone": the invite sheet is already open.
+  const [inviting, setInviting] = useState(inviteParam === "1");
+  // "Say hi" and "Invite someone" are used once, when the screen opens. They are then taken out of the address,
+  // so a reload or Back does not do them again.
+  const focusBox = useRef(hiParam === "1");
+  useEffect(() => {
+    if (hiParam || inviteParam) router.setParams({ hi: undefined, invite: undefined });
+  }, [hiParam, inviteParam]);
   const [settings, setSettings] = useState(false);
   const isOwner = view.members[userId]?.role === "owner";
   const waiting = isOwner ? (summary?.requests ?? 0) : 0;
@@ -85,9 +81,15 @@ export default function SpaceScreen() {
     // Only once connected: a copy saved on the device can be older than the list.
     if (!summary || !view.name || !connected) return;
     const color = view.color ?? null;
-    if (view.name !== summary.name || view.purpose !== summary.purpose || color !== (summary.color ?? null))
-      patchSpace(id, { name: view.name, purpose: view.purpose, color });
-  }, [id, summary, connected, view.name, view.purpose, view.color]);
+    const symbol = view.symbol ?? null;
+    if (
+      view.name !== summary.name ||
+      view.purpose !== summary.purpose ||
+      color !== (summary.color ?? null) ||
+      !sameSymbol(symbol, summary.symbol)
+    )
+      patchSpace(id, { name: view.name, purpose: view.purpose, color, symbol });
+  }, [id, summary, connected, view.name, view.purpose, view.color, view.symbol]);
   const [opened, setOpened] = useState<Item | null>(null);
   // Set when a swipe's Reschedule sent us here: the item opens on its Edit form.
   const [openInEdit, setOpenInEdit] = useState(false);
@@ -106,12 +108,13 @@ export default function SpaceScreen() {
     }
   }, [view.items]);
   const blocked = useBlocked();
-  // Everything in the chat counts as seen while the space is open.
-  useReadPositions(userId);
+  // Where this person had read to when the space opened, kept for the "new messages" line. Everything in
+  // the chat counts as seen while the space is open, but only once that position has been taken.
+  const readAt = useReadAtOpen(id, userId, view.seq > 0);
   const lastSeq = view.messages.at(-1)?.seq ?? 0;
   useEffect(() => {
-    if (view.seq > 0) markRead(id, lastSeq);
-  }, [id, lastSeq, view.seq]);
+    if (view.seq > 0 && readAt.settled) markRead(id, lastSeq);
+  }, [id, lastSeq, view.seq, readAt.settled]);
   /** The person whose sheet is open (report, block, remove), and the message being reported if any. */
   const [person, setPerson] = useState<{ userId: string; messageId?: string } | null>(null);
   const [peopleOpen, setPeopleOpen] = useState(false);
@@ -122,11 +125,23 @@ export default function SpaceScreen() {
   const items = useMemo(() => Object.values(view.items).filter((i) => !i.parentId), [view.items]);
   const held = useHeld();
   const hidden = useHidden();
-  // A just-ticked item keeps its place for a moment; finished ones fold into Done, newest first.
-  const open = items.filter((i) => !hidden.has(i.id) && (i.status === "open" || held.has(i.id)));
-  const finished = items
-    .filter((i) => !hidden.has(i.id) && i.status !== "open" && !held.has(i.id))
+  // The goal on top (a phone's strip, a wide screen's card) leaves the list; other goals stay in it.
+  const goal = useMemo(() => pickGoal(items.filter((i) => !hidden.has(i.id))), [items, hidden]);
+  const progress = useMemo(() => (goal ? goalProgress(goal, view.items) : null), [goal, view.items]);
+  // A just-ticked item keeps its place for a moment. Ones finished today stay in the list, quiet, below the
+  // open ones; older ones fold into Done, newest first.
+  const listed = items.filter((i) => !hidden.has(i.id) && i.id !== goal?.id);
+  const open = listed.filter((i) => i.status === "open" || held.has(i.id));
+  const finished = listed
+    .filter((i) => i.status !== "open" && !held.has(i.id))
     .sort((a, b) => (b.doneOn.at(-1) ?? b.createdAt).localeCompare(a.doneOn.at(-1) ?? a.createdAt));
+  const finishedToday = finished.filter((i) => i.status === "done" && i.doneOn.at(-1) === today);
+  const finishedBefore = finished.filter((i) => !finishedToday.includes(i));
+  // Who high fived each finished item, from the chat's finished-item lines (people you blocked left out).
+  const cheers = useMemo(
+    () => cheersByItem(view.messages, view.reactions, blocked),
+    [view.messages, view.reactions, blocked],
+  );
 
   const [notice, setNotice] = useState("");
   const run = (change: Change): boolean => {
@@ -164,6 +179,7 @@ export default function SpaceScreen() {
     });
   };
   const selection = useSelection();
+  const peopleDescription = namesLine(others.map((m) => m.name));
 
   const status = connected
     ? online.filter((u) => u !== userId).length
@@ -171,10 +187,20 @@ export default function SpaceScreen() {
       : ""
     : "Connecting… your changes are saved and will send";
 
+  const [addFocus, setAddFocus] = useState(0);
+  const people = (uids: readonly string[]) => uids.map((u) => ({ id: u, name: personName(view, u) }));
   const itemsPanel = (
     <ItemsPanel
       items={open}
-      finished={finished}
+      finishedToday={finishedToday}
+      finished={finishedBefore}
+      cheersFor={(item) => people(cheers.get(item.id) ?? [])}
+      goalCard={
+        wide && goal && progress ? (
+          <GoalCard goal={goal} progress={progress} today={today} onOpen={() => setOpened(goal)} />
+        ) : null
+      }
+      focusAdd={addFocus}
       spaceName={name}
       today={today}
       view={view}
@@ -200,8 +226,24 @@ export default function SpaceScreen() {
       pendingIds={pendingIds}
       userId={userId}
       nameOf={nameOf}
+      nameFor={(uid) => personName(view, uid)}
       spaceName={name}
+      wide={wide}
+      // Opened from "Say hi" on Today: the message box is ready to type in. Nothing is sent by itself.
+      focusOnOpen={focusBox.current}
       header={wide ? undefined : itemsPanel}
+      empty={
+        view.seq > 0 && members.length === 1 && members[0]?.userId === userId ? (
+          <EmptySpace
+            wide={wide}
+            hasItems={items.length > 0}
+            onInvite={() => setInviting(true)}
+            onAdd={() => setAddFocus((n) => n + 1)}
+          />
+        ) : undefined
+      }
+      readUpTo={readAt.at}
+      openedAt={readAt.since}
       blocked={blocked}
       connected={connected}
       loaded={view.seq > 0}
@@ -302,6 +344,7 @@ export default function SpaceScreen() {
           name={name}
           purpose={purpose}
           color={color}
+          symbol={symbol}
           listed={Boolean(summary?.listed)}
           wide={wide}
           onClose={() => setSettings(false)}
@@ -343,77 +386,94 @@ export default function SpaceScreen() {
     );
   }
 
-  const sparkCount = spark ? (
+  const flame = spark ? (
     <Text
       accessibilityRole="image"
       accessibilityLabel={sparkLabel(spark)}
       numberOfLines={1}
-      style={{
-        flexShrink: 0,
-        fontSize: 15,
-        fontWeight: "700",
-        color: colors.ink,
-        opacity: spark.dimmed ? 0.4 : 1,
-      }}
+      style={{ opacity: spark.dimmed ? 0.4 : 1 }}
     >
       🔥 {spark.days}
     </Text>
   ) : null;
+  const waitingLabel = waiting ? `Invite people, ${waiting} waiting to join` : "Invite people";
+  const settingsButton = isOwner ? (
+    <Pressable
+      onPress={() => setSettings(true)}
+      accessibilityRole="button"
+      accessibilityLabel="Space settings"
+      style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+    >
+      {/* The canvas's settings icon is two horizontal sliders: this glyph's vertical ones, turned. */}
+      <View style={{ transform: [{ rotate: "90deg" }] }}>
+        <Icon name="sliders" size={22} color={colors.ink} />
+      </View>
+    </Pressable>
+  ) : null;
 
   if (wide) {
+    const faces = [...members].sort((a, b) => Number(b.userId === userId) - Number(a.userId === userId));
     return (
       <Shell active={{ spaceId: id }}>
         <View
           style={{
             flexDirection: "row",
             alignItems: "center",
-            gap: space.md,
-            paddingHorizontal: space.xl,
-            paddingVertical: space.lg,
+            gap: space.lg,
+            paddingHorizontal: 32,
+            paddingVertical: 14,
             borderBottomWidth: 1,
             borderColor: colors.line,
           }}
         >
-          <SpaceTile id={id} name={name || "?"} size={40} color={color} />
+          <SpaceTile id={id} symbol={symbol} size={46} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-              <Text
-                numberOfLines={1}
-                style={{ flexShrink: 1, fontSize: 19, fontWeight: "700", color: colors.ink }}
-              >
-                {name || "Loading…"}
-              </Text>
-              {sparkCount}
-            </View>
-            <Text numberOfLines={1} style={{ fontSize: 13, color: colors.sub }}>
-              {purpose}
-              {members.length ? ` · ${members.length} ${members.length === 1 ? "person" : "people"}` : ""}
-              {status ? ` · ${status}` : ""}
+            <Text
+              numberOfLines={1}
+              accessibilityRole="header"
+              style={{
+                fontSize: 26,
+                lineHeight: 30,
+                fontWeight: "800",
+                letterSpacing: -0.8,
+                color: colors.ink,
+              }}
+            >
+              {name || "Loading…"}
+            </Text>
+            <Text numberOfLines={1} style={{ marginTop: 2, fontSize: 15, color: colors.sub }}>
+              {[purpose, status].filter(Boolean).join(" · ")}
             </Text>
           </View>
-          {isOwner ? (
-            <Pressable
-              onPress={() => setSettings(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Space settings"
-              hitSlop={8}
-              style={{ padding: space.sm }}
+          {flame ? (
+            <Text style={{ flexShrink: 0, fontSize: 17, fontWeight: "700", color: colors.ink }}>{flame}</Text>
+          ) : null}
+          {faces.length ? (
+            <View
+              accessible
+              accessibilityLabel={`${faces.length} ${faces.length === 1 ? "person" : "people"}: ${faces.map((m) => (m.userId === userId ? "You" : m.name)).join(", ")}`}
+              style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
             >
-              <Icon name="settings" size={18} color={colors.sub} />
-            </Pressable>
+              <Faces people={faces.map((m) => ({ id: m.userId, name: m.name }))} size={34} max={4} />
+              {faces.length > 4 ? (
+                <Text style={{ fontSize: 13, fontWeight: "700", color: colors.sub }}>
+                  +{faces.length - 4}
+                </Text>
+              ) : null}
+            </View>
           ) : null}
           <Button
             label={waiting ? `Invite · ${waiting} waiting` : "Invite"}
-            kind="secondary"
             onPress={() => setInviting(true)}
           />
+          {settingsButton}
         </View>
         {errorBar}
         <View style={{ flex: 1, flexDirection: "row" }}>
           <View style={{ flex: 1, minWidth: 0 }}>{chat}</View>
           <ScrollView
-            style={{ width: 330, flexGrow: 0, borderLeftWidth: 1, borderColor: colors.line }}
-            contentContainerStyle={{ padding: space.xl, gap: space.xl }}
+            style={{ width: 340, flexGrow: 0, borderLeftWidth: 1, borderColor: colors.line }}
+            contentContainerStyle={{ paddingVertical: 22, paddingHorizontal: 26, gap: space.xl }}
           >
             {itemsPanel}
             <People
@@ -436,108 +496,95 @@ export default function SpaceScreen() {
   return (
     <Shell active={{ spaceId: id }} tabs={false}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
-        <View style={{ paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space.md, gap: 4 }}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            paddingVertical: 10,
+            paddingLeft: 4,
+            paddingRight: 6,
+            borderBottomWidth: 1,
+            borderColor: colors.line,
+          }}
+        >
           <Pressable
             onPress={() => (router.canGoBack() ? router.back() : router.replace("/spaces"))}
             accessibilityRole="button"
             accessibilityLabel="Back to spaces"
-            hitSlop={10}
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              alignSelf: "flex-start",
-              paddingVertical: 4,
-            }}
+            style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
           >
-            <Icon name="chevron-left" size={18} color={colors.sub} />
-            <Text style={{ fontSize: 14, color: colors.sub }}>Spaces</Text>
+            <Icon name="chevron-left" size={26} color={colors.ink} />
           </Pressable>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
-            <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.sm }}>
-              <Text
-                numberOfLines={1}
+          <SpaceTile id={id} symbol={symbol} size={36} />
+          <Pressable
+            onPress={() => setPeopleOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel={`${name}, ${peopleDescription}. Open the people in this space.`}
+            style={{ flex: 1, minWidth: 0, marginLeft: 10, minHeight: 44, justifyContent: "center" }}
+          >
+            <Text
+              numberOfLines={1}
+              style={{
+                fontSize: 20,
+                lineHeight: 24,
+                fontWeight: "800",
+                letterSpacing: -0.4,
+                color: colors.ink,
+              }}
+            >
+              {name || "Loading…"}
+            </Text>
+            <Text numberOfLines={1} style={{ fontSize: 14, color: colors.sub }}>
+              {namesLine(others.map((m) => m.name))}
+              {flame ? (
+                <Text>
+                  {others.length ? ", " : ""}
+                  {flame}
+                </Text>
+              ) : null}
+              {status ? ` · ${status}` : ""}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setInviting(true)}
+            accessibilityRole="button"
+            accessibilityLabel={waitingLabel}
+            style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+          >
+            <Icon name="user-plus" size={22} color={colors.ink} />
+            {waiting ? (
+              <View
                 style={{
-                  flexShrink: 1,
-                  fontSize: 28,
-                  fontWeight: "800",
-                  letterSpacing: -0.6,
-                  color: colors.ink,
-                }}
-              >
-                {name || "Loading…"}
-              </Text>
-              {sparkCount}
-            </View>
-            {others.length ? (
-              <Faces people={others.map((m) => ({ id: m.userId, name: m.name }))} size={26} />
-            ) : null}
-            {isOwner ? (
-              <Pressable
-                onPress={() => setSettings(true)}
-                accessibilityRole="button"
-                accessibilityLabel="Space settings"
-                hitSlop={8}
-                style={{
-                  width: 36,
-                  height: 36,
-                  borderRadius: 18,
-                  borderWidth: 1,
-                  borderColor: colors.line,
+                  position: "absolute",
+                  top: 4,
+                  right: 2,
+                  minWidth: 18,
+                  height: 18,
+                  borderRadius: 9,
+                  paddingHorizontal: 4,
+                  backgroundColor: colors.solid,
                   alignItems: "center",
                   justifyContent: "center",
                 }}
               >
-                <Icon name="settings" size={16} color={colors.ink} />
-              </Pressable>
+                <Text style={{ color: "#fff", fontSize: 11, fontWeight: "700" }}>{waiting}</Text>
+              </View>
             ) : null}
-            <Pressable
-              onPress={() => setInviting(true)}
-              accessibilityRole="button"
-              accessibilityLabel={waiting ? `Invite people, ${waiting} waiting to join` : "Invite people"}
-              hitSlop={8}
-              style={{
-                width: 36,
-                height: 36,
-                borderRadius: 18,
-                borderWidth: 1,
-                borderColor: colors.line,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Icon name="user-plus" size={16} color={colors.ink} />
-              {waiting ? (
-                <View
-                  style={{
-                    position: "absolute",
-                    top: -4,
-                    right: -4,
-                    minWidth: 16,
-                    height: 16,
-                    borderRadius: 8,
-                    paddingHorizontal: 4,
-                    backgroundColor: colors.blue,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Text style={{ color: "#fff", fontSize: 10, fontWeight: "700" }}>{waiting}</Text>
-                </View>
-              ) : null}
-            </Pressable>
-          </View>
-          <Pressable
-            onPress={() => setPeopleOpen(true)}
-            accessibilityRole="button"
-            accessibilityLabel="People"
-          >
-            <Text numberOfLines={1} style={{ fontSize: 13, color: colors.sub }}>
-              {peopleLine(["You", ...others.map((m) => m.name)])}
-              {status ? ` · ${status}` : ""}
-            </Text>
           </Pressable>
+          {settingsButton}
         </View>
         {errorBar}
+        {goal && progress ? (
+          <GoalStrip
+            goal={goal}
+            progress={progress}
+            toDo={toDoCount(
+              items.filter((i) => !hidden.has(i.id)),
+              goal,
+            )}
+            onOpen={() => setOpened(goal)}
+          />
+        ) : null}
         {chat}
       </KeyboardAvoidingView>
       {sheets}
@@ -555,10 +602,18 @@ function finishedMeta(item: Item, today: string): string {
   return `Done ${text === "Yesterday" ? "yesterday" : text}`;
 }
 
+/** The space's to-do list: the goal on top (wide screens), "To do", the rows, then "Add to this space". */
 function ItemsPanel(props: {
   items: Item[];
-  /** Finished and won't-do items, newest first. */
+  /** Finished today: they stay in the list under the open ones, with who cheered. */
+  finishedToday: Item[];
+  /** Finished before today and won't-do items, newest first. */
   finished: Item[];
+  cheersFor: (item: Item) => { id: string; name: string }[];
+  /** The goal's card, on a wide screen. */
+  goalCard: React.ReactNode;
+  /** Changes when something asks for the add field (the empty space's button). */
+  focusAdd: number;
   spaceName: string;
   today: string;
   view: SpaceState;
@@ -575,86 +630,155 @@ function ItemsPanel(props: {
   const [open, setOpen] = useState(true);
   const [showDone, setShowDone] = useState(false);
   const [title, setTitle] = useState("");
+  const input = useRef<TextInputHandle>(null);
+  const { focusAdd } = props;
+  useEffect(() => {
+    if (!focusAdd) return;
+    setOpen(true);
+    // After the list has opened, so the field exists.
+    setTimeout(() => input.current?.focus(), 0);
+  }, [focusAdd]);
   const add = () => {
     if (!title.trim()) return;
     if (props.onAdd(title.trim())) setTitle("");
   };
+  const row = (
+    item: Item,
+    meta: string | undefined,
+    cheers?: { id: string; name: string }[],
+    selectable = false,
+  ) => (
+    <ItemRow
+      key={item.id}
+      item={item}
+      today={props.today}
+      onToggle={() => props.onToggle(item)}
+      onOpen={() => props.onOpen(item)}
+      swipe={{ ...props.swipeFor(item), background: colors.bg }}
+      meta={meta}
+      cheers={cheers}
+      selection={selectable ? props.selectionFor(item) : undefined}
+    />
+  );
+  const nothing = props.items.length + props.finishedToday.length + props.finished.length === 0;
   const body = (
     <>
-      {props.items.length === 0 ? (
-        <Text style={{ fontSize: 13, color: colors.faint, paddingVertical: space.md }}>
-          Nothing open. Add the first thing below.
-        </Text>
+      {nothing ? (
+        <Text style={{ fontSize: 15, color: colors.sub, paddingVertical: space.sm }}>Nothing here yet.</Text>
+      ) : props.items.length === 0 && props.finishedToday.length === 0 ? (
+        <Text style={{ fontSize: 15, color: colors.sub, paddingVertical: space.sm }}>Nothing open.</Text>
       ) : null}
-      {props.items.map((item) => (
-        <ItemRow
-          key={item.id}
-          item={item}
-          today={props.today}
-          onToggle={() => props.onToggle(item)}
-          onOpen={() => props.onOpen(item)}
-          swipe={{ ...props.swipeFor(item), background: props.wide ? colors.bg : colors.card }}
-          meta={itemMeta(item, props.today, props.view)}
-          selection={props.selectionFor(item)}
-        />
-      ))}
+      {props.items.map((item) => row(item, itemMeta(item, props.today, props.view), undefined, true))}
+      {props.finishedToday.map((item) => row(item, undefined, props.cheersFor(item)))}
       {props.finished.length ? (
-        <View style={{ borderBottomWidth: 1, borderColor: colors.line }}>
-          <SectionHeader open={showDone} onToggle={() => setShowDone((v) => !v)}>
-            <Text style={{ fontSize: 13, color: colors.sub }}>Done · {props.finished.length}</Text>
-          </SectionHeader>
+        <View>
+          <Pressable
+            onPress={() => setShowDone((v) => !v)}
+            accessibilityRole="button"
+            aria-expanded={showDone}
+            style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44 }}
+          >
+            <Icon name={showDone ? "chevron-down" : "chevron-right"} size={14} color={colors.faint} />
+            <Text style={{ fontSize: 15, color: colors.sub }}>Done · {props.finished.length}</Text>
+          </Pressable>
           {showDone
-            ? props.finished.map((item, i) => (
-                <ItemRow
-                  key={item.id}
-                  item={item}
-                  today={props.today}
-                  last={i === props.finished.length - 1}
-                  onToggle={() => props.onToggle(item)}
-                  onOpen={() => props.onOpen(item)}
-                  swipe={{ ...props.swipeFor(item), background: props.wide ? colors.bg : colors.card }}
-                  meta={finishedMeta(item, props.today)}
-                />
-              ))
+            ? props.finished.map((item) =>
+                row(
+                  item,
+                  finishedMeta(item, props.today),
+                  item.status === "done" ? props.cheersFor(item) : undefined,
+                ),
+              )
             : null}
         </View>
       ) : null}
-      <TextInput
-        value={title}
-        onChangeText={setTitle}
-        onSubmitEditing={add}
-        submitBehavior="submit"
-        // The web only reads this one; without it the box loses focus after each add.
-        blurOnSubmit={false}
-        placeholder={`+ Add to ${props.spaceName || "this space"}`}
-        placeholderTextColor={colors.blue}
-        accessibilityLabel={`Add to ${props.spaceName}`}
-        style={{
-          paddingVertical: 12,
-          fontSize: 16,
-          color: colors.ink,
-          fontWeight: "500",
-          outlineColor: colors.royal,
-        }}
-      />
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 14, minHeight: 48 }}>
+        <Icon name="plus" size={24} color={colors.blueText} />
+        <TextInput
+          ref={input}
+          value={title}
+          onChangeText={setTitle}
+          onSubmitEditing={add}
+          submitBehavior="submit"
+          // The web only reads this one; without it the box loses focus after each add.
+          blurOnSubmit={false}
+          placeholder="Add to this space"
+          placeholderTextColor={colors.blueText}
+          accessibilityLabel={`Add to ${props.spaceName || "this space"}`}
+          style={{
+            flex: 1,
+            minHeight: 44,
+            fontSize: 17,
+            color: colors.ink,
+            fontWeight: "700",
+            outlineColor: colors.outline,
+          }}
+        />
+      </View>
     </>
   );
   return (
     <View style={{ paddingHorizontal: props.wide ? 0 : space.lg, paddingBottom: props.wide ? 0 : space.md }}>
-      <SectionHeader
-        open={open}
-        onToggle={() => setOpen((o) => !o)}
-        right={<Text style={{ fontSize: 12, color: colors.faint }}>{props.items.length} open</Text>}
-      >
-        <Text style={{ fontSize: 13, fontWeight: "700", color: colors.ink }}>In this space</Text>
-      </SectionHeader>
-      {open ? props.wide ? <View>{body}</View> : <Card>{body}</Card> : null}
-      {!props.wide ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, marginTop: space.lg }}>
-          <Icon name="chevron-down" size={14} color={colors.faint} />
-          <Text style={{ fontSize: 13, fontWeight: "700", color: colors.ink }}>Chat</Text>
-        </View>
-      ) : null}
+      {props.goalCard}
+      {props.wide ? (
+        <Text
+          accessibilityRole="header"
+          style={{
+            marginTop: props.goalCard ? 22 : 0,
+            marginBottom: 2,
+            fontSize: 18,
+            fontWeight: "700",
+            letterSpacing: -0.4,
+            color: colors.ink,
+          }}
+        >
+          To do
+        </Text>
+      ) : (
+        <Pressable
+          onPress={() => setOpen((o) => !o)}
+          accessibilityRole="button"
+          aria-expanded={open}
+          style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44 }}
+        >
+          <Icon name={open ? "chevron-down" : "chevron-right"} size={16} color={colors.faint} />
+          <Text style={{ fontSize: 18, fontWeight: "700", letterSpacing: -0.4, color: colors.ink }}>
+            To do
+          </Text>
+        </Pressable>
+      )}
+      {open || props.wide ? <View>{body}</View> : null}
+    </View>
+  );
+}
+
+/** A space with only you in it: what to do first. */
+function EmptySpace(props: { wide: boolean; hasItems: boolean; onInvite: () => void; onAdd: () => void }) {
+  const colors = useColors();
+  return (
+    <View style={{ gap: 18 }}>
+      <View>
+        <Text
+          accessibilityRole="header"
+          style={{
+            fontSize: props.wide ? 32 : 28,
+            lineHeight: props.wide ? 36 : 31,
+            fontWeight: "800",
+            letterSpacing: -0.9,
+            color: colors.ink,
+          }}
+        >
+          It's just you in here
+        </Text>
+        <Text style={{ marginTop: 10, fontSize: 17, lineHeight: 25, color: colors.sub }}>
+          Bring one person who would notice if you went quiet. What you finish shows up in this chat, and they
+          can cheer you on.
+        </Text>
+      </View>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+        <Button label="Invite someone" onPress={props.onInvite} />
+        {props.hasItems ? null : <Button label="Add a first to-do" kind="secondary" onPress={props.onAdd} />}
+      </View>
     </View>
   );
 }
@@ -710,20 +834,24 @@ function People(props: {
             onPress={() => props.onPerson(m.userId)}
             accessibilityRole={self ? undefined : "button"}
             accessibilityLabel={self ? undefined : `${m.name}: nudge, report, block or remove`}
-            style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 4 }}
+            style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44 }}
           >
             <Avatar id={m.userId} name={m.name} size={28} online={here} />
-            <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, color: colors.ink }}>
+            <Text style={{ flex: 1, fontSize: 14, color: colors.ink }}>
               {self ? `${m.name} (you)` : m.name}
             </Text>
-            <Text style={{ fontSize: 12, color: here ? colors.online : colors.faint }}>
+            <Text style={{ fontSize: 12, color: here ? colors.blueText : colors.faint }}>
               {here ? "Here now" : m.role === "owner" ? "Owner" : "Supporter"}
             </Text>
           </Pressable>
         );
       })}
-      <Pressable onPress={props.onInvite} accessibilityRole="button" style={{ paddingVertical: 6 }}>
-        <Text style={{ fontSize: 14, fontWeight: "600", color: colors.blue }}>+ Invite people</Text>
+      <Pressable
+        onPress={props.onInvite}
+        accessibilityRole="button"
+        style={{ minHeight: 44, justifyContent: "center" }}
+      >
+        <Text style={{ fontSize: 14, fontWeight: "600", color: colors.deep }}>+ Invite people</Text>
       </Pressable>
       {me ? <EndingEditor key={props.ending} ending={props.ending} onSave={props.onEnding} /> : null}
       {me?.role === "supporter" ? (
@@ -746,7 +874,7 @@ function People(props: {
           <Pressable
             onPress={() => setLeaving(true)}
             accessibilityRole="button"
-            style={{ paddingVertical: 6 }}
+            style={{ minHeight: 44, justifyContent: "center" }}
           >
             <Text style={{ fontSize: 13, color: colors.sub }}>Leave this space</Text>
           </Pressable>
@@ -829,7 +957,7 @@ function PersonSheet(props: {
             maxLength={1000}
             style={{
               borderWidth: 1,
-              borderColor: colors.line,
+              borderColor: colors.control,
               borderRadius: radius.control,
               paddingHorizontal: space.md,
               paddingVertical: 12,
@@ -837,7 +965,7 @@ function PersonSheet(props: {
               minHeight: 70,
               textAlignVertical: "top",
               color: colors.ink,
-              outlineColor: colors.royal,
+              outlineColor: colors.outline,
             }}
           />
           <ErrorText>{error}</ErrorText>
@@ -899,731 +1027,6 @@ function PersonSheet(props: {
         </>
       )}
     </Sheet>
-  );
-}
-
-/** A chat row. Messages know whether they start or end a run from one person, to group them. */
-type Row =
-  | { kind: "message"; message: Message; first: boolean; last: boolean }
-  | { kind: "day"; label: string; key: string };
-
-/** Reactions with blocked people taken out (and emoji nobody else used dropped). */
-function withoutBlocked(byEmoji: Record<string, string[]>, blocked: ReadonlySet<string>) {
-  if (blocked.size === 0) return byEmoji;
-  return Object.fromEntries(
-    Object.entries(byEmoji)
-      .map(([emoji, users]) => [emoji, users.filter((u) => !blocked.has(u))] as const)
-      .filter(([, users]) => users.length > 0),
-  );
-}
-
-function dayLabel(iso: string) {
-  const d = new Date(iso);
-  const today = localToday();
-  const day = localToday(d);
-  if (day === today) return "Today";
-  if (day === localToday(new Date(Date.now() - 86400000))) return "Yesterday";
-  return d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
-}
-
-/**
- * A chat row's cell. Each sits above the one over it, so a reaction bar can float over the line above.
- * Defined once out here: a new function each render would make the list rebuild every row on every update.
- */
-function ChatCell({ index, style, ...cell }: React.ComponentProps<typeof View> & { index: number }) {
-  return <View {...cell} style={[style, { zIndex: 100_000 - index }]} />;
-}
-
-/**
- * Whether a line pops in: it's being sent, or it arrived while the chat was open (not in the set taken when
- * it opened) and is recent. The age check covers lines that were still loading when that set was taken.
- */
-function isNew(m: Message, seen: ReadonlySet<string> | null, pending: ReadonlySet<string>): boolean {
-  if (pending.has(m.id)) return true;
-  if (seen?.has(m.id)) return false;
-  return Date.now() - Date.parse(m.createdAt) < 30_000;
-}
-
-function Chat(props: {
-  view: SpaceState;
-  pendingIds: ReadonlySet<string>;
-  userId: string;
-  nameOf: (uid: string) => string;
-  spaceName: string;
-  header?: React.ReactElement;
-  /** People this person blocked: their messages and reactions don't show. */
-  blocked: ReadonlySet<string>;
-  /** Whether the space's socket is open (lines that come in just after it opens are catch-up, not news). */
-  connected: boolean;
-  /** Whether the space has loaded: until then sending is off. */
-  loaded: boolean;
-  /** Other people typing now. */
-  typing: readonly string[];
-  onReport: (message: Message) => void;
-  onReact: (messageId: string, emoji: string) => void;
-  onNudge: (userId: string) => void;
-  /** Returns false when the message didn't go through, so the draft stays. */
-  onSend: (body: string) => boolean;
-  onTyping: () => void;
-}) {
-  const colors = useColors();
-  const [draft, setDraft] = useState("");
-  const [picker, setPicker] = useState<string | null>(null);
-  const nudge = useMemo(() => nudgeFor(props.view, props.userId), [props.view, props.userId]);
-  const [nudgeHidden, setNudgeHidden] = useState(false);
-  const lastTyping = useRef(0);
-  // Never yourself, never someone you blocked, and only people still in the space.
-  const typers = props.typing
-    .filter((u) => u !== props.userId && !props.blocked.has(u) && props.view.members[u])
-    .map((u) => props.nameOf(u));
-  const rows = useMemo(() => {
-    const out: Row[] = [];
-    let lastDay = "";
-    const shown = props.view.messages.filter((m) => !props.blocked.has(m.authorId));
-    shown.forEach((m, i) => {
-      const day = localToday(new Date(m.createdAt));
-      if (day !== lastDay) {
-        out.push({ kind: "day", label: dayLabel(m.createdAt), key: `day-${day}` });
-        lastDay = day;
-      }
-      out.push({ kind: "message", message: m, first: !runs(shown[i - 1], m), last: !runs(m, shown[i + 1]) });
-    });
-    return out.reverse();
-  }, [props.view.messages, props.blocked]);
-  // Messages already here when the chat opened stay still; ones that arrive or are sent pop in.
-  const seen = useRef<Set<string> | null>(null);
-  if (seen.current === null) seen.current = new Set(props.view.messages.map((m) => m.id));
-  // Celebrations: emoji falling for a line with the right words, confetti for a finished goal. One at a
-  // time, once per line, and only for lines that arrive live. Every line already here when the chat opened,
-  // or that comes in while offline or just after reconnecting (catch-up), is marked handled without playing.
-  const [fx, setFx] = useState<{ key: string; emoji: string | null } | null>(null);
-  const [area, setArea] = useState(0);
-  const handled = useRef<Set<string> | null>(null);
-  if (handled.current === null) handled.current = new Set(props.view.messages.map((m) => m.id));
-  const openedAt = useRef(Date.now());
-  const liveSince = useRef<number | null>(props.connected ? Date.now() : null);
-  useEffect(() => {
-    liveSince.current = props.connected ? Date.now() : null;
-  }, [props.connected]);
-  useEffect(() => {
-    const done = handled.current as Set<string>;
-    for (const m of props.view.messages) {
-      if (done.has(m.id)) continue;
-      done.add(m.id);
-      const mine = m.authorId === props.userId;
-      // Your own line counts when you sent it since opening this chat (its time is the moment of the tap), so
-      // a reload right after doesn't play it again. Someone else's counts when it's recent and the
-      // connection has been open a few seconds, so catch-up doesn't count.
-      const at = Date.parse(m.createdAt);
-      const age = Date.now() - at;
-      const live = mine
-        ? at >= openedAt.current && age < 5000
-        : liveSince.current !== null && Date.now() - liveSince.current > 3000 && age < 30_000;
-      if (!live) continue;
-      if (props.blocked.has(m.authorId) || stillMotion() || AppState.currentState !== "active") continue;
-      if (Platform.OS === "web" && typeof document !== "undefined" && document.hidden) continue;
-      // Only what a person wrote has words; the room's own lines never do.
-      let emoji: string | null | undefined;
-      if (m.kind === "text" || m.kind === "update") emoji = effectFor(m.body);
-      else if (m.kind === "completion" && m.itemId && props.view.items[m.itemId]?.kind === "goal")
-        emoji = null;
-      if (emoji === undefined || (emoji === null && m.kind !== "completion")) continue;
-      // Already one going: skip this one rather than stack.
-      setFx((cur) => cur ?? { key: m.id, emoji });
-    }
-  }, [props.view.messages, props.view.items, props.userId, props.blocked]);
-  // Names over other people's runs only matter when there's more than one other person.
-  const showNames = Object.keys(props.view.members).length > 2;
-  const box = chatBox({ loaded: props.loaded, draft, spaceName: props.spaceName });
-  const send = () => {
-    const { body } = box;
-    if (!body) return;
-    if (props.onSend(body)) {
-      setDraft("");
-      // The next message's first keystroke tells people again.
-      lastTyping.current = 0;
-    }
-  };
-  return (
-    <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setArea(e.nativeEvent.layout.height)}>
-      <FlatList
-        inverted
-        data={rows}
-        extraData={[picker, props.pendingIds, props.view.reactions, props.view.items, props.userId]}
-        keyExtractor={(r) => (r.kind === "day" ? r.key : r.message.id)}
-        // Each row sits above the one over it, so a reaction bar can float over the line above.
-        CellRendererComponent={ChatCell}
-        ListFooterComponent={props.header}
-        // Inverted, so the bottom padding shows at the top: room for a reaction bar over the oldest line.
-        contentContainerStyle={{ paddingTop: space.md, paddingBottom: 44 }}
-        ListFooterComponentStyle={{ zIndex: 0 }}
-        ListEmptyComponent={
-          <Text style={{ fontSize: 13, color: colors.faint, textAlign: "center", padding: space.xl }}>
-            No messages yet. Say hello, or tick something off to post it here.
-          </Text>
-        }
-        renderItem={({ item: r }) =>
-          r.kind === "day" ? (
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: space.md,
-                paddingHorizontal: space.lg,
-                paddingVertical: space.md,
-              }}
-            >
-              <View style={{ flex: 1, height: 1, backgroundColor: colors.line }} />
-              <Text style={{ fontSize: 12, color: colors.sub }}>{r.label}</Text>
-              <View style={{ flex: 1, height: 1, backgroundColor: colors.line }} />
-            </View>
-          ) : (
-            <MessageRow
-              message={r.message}
-              first={r.first}
-              last={r.last}
-              animate={isNew(r.message, seen.current, props.pendingIds)}
-              showNames={showNames}
-              itemTitle={r.message.itemId ? props.view.items[r.message.itemId]?.title : undefined}
-              author={props.nameOf(r.message.authorId)}
-              nameOf={props.nameOf}
-              authorName={personName(props.view, r.message.authorId)}
-              pending={props.pendingIds.has(r.message.id)}
-              nudge={
-                r.message.kind === "nudge" && r.message.targetId
-                  ? nudgeLine({
-                      // Real names on every screen, so the ending ("and owes them a coffee") reads right.
-                      author: personName(props.view, r.message.authorId),
-                      target: props.view.members[r.message.targetId]?.name ?? "someone",
-                      ending: props.view.endings[r.message.targetId],
-                      targetBlocked: props.blocked.has(r.message.targetId),
-                    })
-                  : undefined
-              }
-              onNudge={props.onNudge}
-              reactions={withoutBlocked(props.view.reactions[r.message.id] ?? {}, props.blocked)}
-              userId={props.userId}
-              picking={picker === r.message.id}
-              onPick={() => setPicker((p) => (p === r.message.id ? null : r.message.id))}
-              onReact={(emoji) => {
-                setPicker(null);
-                props.onReact(r.message.id, emoji);
-              }}
-              onReport={
-                r.message.authorId === props.userId
-                  ? undefined
-                  : () => {
-                      setPicker(null);
-                      props.onReport(r.message);
-                    }
-              }
-            />
-          )
-        }
-      />
-      {typers.length ? <TypingDots names={typers} /> : null}
-      {fx ? <Rain key={fx.key} emoji={fx.emoji} height={area} onDone={() => setFx(null)} /> : null}
-      {nudge && !nudgeHidden && !draft ? (
-        <View style={{ gap: space.sm, paddingHorizontal: space.md, paddingTop: space.md }}>
-          <View style={{ flexDirection: "row", alignItems: "center" }}>
-            <Text style={{ flex: 1, fontSize: 13, color: colors.sub }}>
-              {nudge.ownerName} has been quiet for {nudge.quietDays} days. Send a nudge?
-            </Text>
-            <Pressable
-              onPress={() => setNudgeHidden(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Hide suggestions"
-              hitSlop={8}
-            >
-              <Icon name="x" size={14} color={colors.faint} />
-            </Pressable>
-          </View>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: space.sm }}
-          >
-            {nudge.suggestions.map((text) => (
-              <Pressable
-                key={text}
-                onPress={() => setDraft(text)}
-                accessibilityRole="button"
-                accessibilityLabel={`Start a message: ${text}`}
-                style={{
-                  borderWidth: 1,
-                  borderColor: colors.line,
-                  borderRadius: 999,
-                  paddingHorizontal: 12,
-                  paddingVertical: 7,
-                  maxWidth: 320,
-                  backgroundColor: colors.card,
-                }}
-              >
-                <Text numberOfLines={1} style={{ fontSize: 13, color: colors.ink }}>
-                  {text}
-                </Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </View>
-      ) : null}
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: space.sm,
-          padding: space.md,
-          borderTopWidth: 1,
-          borderColor: colors.line,
-        }}
-      >
-        <TextInput
-          value={draft}
-          onChangeText={(t) => {
-            setDraft(t);
-            if (t.trim() && Date.now() - lastTyping.current > 3000) {
-              lastTyping.current = Date.now();
-              props.onTyping();
-            }
-          }}
-          placeholder={box.placeholder}
-          placeholderTextColor={colors.faint}
-          onSubmitEditing={send}
-          submitBehavior="submit"
-          // The web only reads this one; without it the box loses focus after each add.
-          blurOnSubmit={false}
-          style={{
-            flex: 1,
-            borderWidth: 1,
-            borderColor: colors.line,
-            borderRadius: 999,
-            paddingHorizontal: space.lg,
-            paddingVertical: 11,
-            fontSize: 16,
-            color: colors.ink,
-            backgroundColor: colors.card,
-            outlineColor: colors.royal,
-          }}
-        />
-        <Pressable
-          onPress={send}
-          disabled={!box.body}
-          accessibilityRole="button"
-          accessibilityLabel="Send"
-          style={{
-            width: 42,
-            height: 42,
-            borderRadius: 21,
-            backgroundColor: box.body ? colors.royal : colors.line,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Icon name="arrow-up" size={20} color="#fff" />
-        </Pressable>
-      </View>
-    </View>
-  );
-}
-
-function MessageRow(props: {
-  message: Message;
-  /** Starts or ends a run of lines from one person. */
-  first: boolean;
-  last: boolean;
-  /** Pop in (it arrived or was sent while the chat is open). */
-  animate: boolean;
-  /** Show names above other people's runs (more than two people in the space). */
-  showNames: boolean;
-  itemTitle?: string;
-  author: string;
-  /** The author's real name, for their avatar (author says "You" for your own). */
-  authorName: string;
-  pending: boolean;
-  /** For a nudge: the whole line, ending included. */
-  nudge?: string;
-  onNudge: (userId: string) => void;
-  reactions: Record<string, string[]>;
-  userId: string;
-  picking: boolean;
-  onPick: () => void;
-  onReact: (emoji: string) => void;
-  /** Missing for your own messages. */
-  onReport?: () => void;
-  /** "You" or a person's name, for who reacted. */
-  nameOf: (userId: string) => string;
-}) {
-  const colors = useColors();
-  const { message: m } = props;
-  const [hovered, setHovered] = useState(false);
-  // The bar lingers a moment after the pointer leaves, so moving onto it (or across a gap) doesn't lose it.
-  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hoverIn = () => {
-    if (hideTimer.current) clearTimeout(hideTimer.current);
-    hideTimer.current = null;
-    setHovered(true);
-  };
-  const hoverOut = () => {
-    if (hideTimer.current) clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(() => setHovered(false), 250);
-  };
-  useEffect(
-    () => () => {
-      if (hideTimer.current) clearTimeout(hideTimer.current);
-    },
-    [],
-  );
-  const hasReactions = Object.keys(props.reactions).length > 0;
-  // Double-tap sends a ❤️ (never takes one back): two taps within 300 ms, a burst over the bubble.
-  const lastTap = useRef(0);
-  const heartSent = useRef(0);
-  const [bursts, setBursts] = useState<number[]>([]);
-  const tap = () => {
-    if (props.picking) return props.onPick();
-    const now = Date.now();
-    if (now - lastTap.current > 300) {
-      lastTap.current = now;
-      return;
-    }
-    lastTap.current = 0;
-    // A browser's double-click selects a word; the double-tap is a heart, so drop that accidental selection.
-    if (Platform.OS === "web") window.getSelection?.()?.removeAllRanges();
-    // Toggling would take it off: only send when it isn't there, and not again while a send is settling.
-    if (!props.reactions["❤️"]?.includes(props.userId) && now - heartSent.current > 2000) {
-      heartSent.current = now;
-      props.onReact("❤️");
-    }
-    if (!stillMotion()) setBursts((b) => [...b, now + b.length]);
-  };
-  const mine = m.authorId === props.userId;
-  // Teams style: the quick bar floats on the message's top edge on hover (or press and hold on a phone),
-  // and the reactions hang off its bottom edge as pills.
-  const bar = (
-    <ReactionBar
-      visible={hovered || props.picking}
-      // Anchored on the bubble's outer edge, so it grows into the empty side of the chat.
-      side={mine ? "right" : "left"}
-      onHoverIn={hoverIn}
-      onHoverOut={hoverOut}
-      onReact={props.onReact}
-      onReport={props.onReport}
-      text={m.kind === "text" || m.kind === "update" ? m.body : undefined}
-    />
-  );
-  // While its bar shows, the message sits above its own pills and time, so the More menu covers them.
-  const lifted = hovered || props.picking ? 20 : 0;
-  const reactions = (
-    <ReactionSummary
-      reactions={props.reactions}
-      userId={props.userId}
-      nameOf={props.nameOf}
-      align={mine ? "flex-end" : "flex-start"}
-      onReact={props.onReact}
-    />
-  );
-  const time = props.pending ? "Sending…" : ago(m.createdAt);
-  const big = m.kind === "text" && isBigEmoji(m.body);
-
-  // A nudge is a small line of its own, centered, with nothing to react to.
-  if (m.kind === "nudge") {
-    return (
-      <PopIn animate={props.animate} from="center">
-        <View
-          accessible
-          accessibilityLabel={props.nudge}
-          style={{
-            alignItems: "center",
-            paddingHorizontal: space.lg,
-            paddingVertical: 6,
-            opacity: props.pending ? 0.6 : 1,
-          }}
-        >
-          <Text style={{ fontSize: 13, color: colors.sub, textAlign: "center" }}>{props.nudge}</Text>
-        </View>
-      </PopIn>
-    );
-  }
-
-  const reflection = readReflection(m);
-  if (reflection) {
-    const parts = [
-      ["Went well", reflection.wins],
-      ["Got in the way", reflection.blockers],
-      ["Next week", reflection.next],
-    ].filter(([, text]) => text);
-    return (
-      <Pressable
-        onLongPress={props.onPick}
-        onPress={props.picking ? props.onPick : undefined}
-        style={{
-          flexDirection: "row",
-          gap: space.md,
-          paddingHorizontal: space.lg,
-          paddingVertical: 6,
-          opacity: props.pending ? 0.6 : 1,
-        }}
-      >
-        {mine ? (
-          <Avatar id={m.authorId} name={props.authorName} size={28} />
-        ) : (
-          <NudgeAvatar
-            id={m.authorId}
-            name={props.authorName}
-            onNudge={() => props.onNudge(m.authorId)}
-            onTap={props.picking ? props.onPick : undefined}
-          />
-        )}
-        <View style={{ flex: 1, minWidth: 0, gap: 6, alignItems: "flex-start" }}>
-          <View
-            onPointerEnter={hoverIn}
-            onPointerLeave={hoverOut}
-            style={{
-              zIndex: lifted,
-              borderWidth: 1,
-              borderColor: colors.line,
-              borderRadius: radius.card,
-              padding: 14,
-              gap: 10,
-              maxWidth: 560,
-              backgroundColor: colors.card,
-            }}
-          >
-            {bar}
-            <Text style={{ fontSize: 13, color: colors.sub }}>
-              {props.author} wrote a weekly reflection · {time}
-            </Text>
-            {parts.map(([label, text]) => (
-              <View key={label} style={{ gap: 2 }}>
-                <Text style={{ fontSize: 12, fontWeight: "700", color: colors.ink }}>{label}</Text>
-                <Text style={{ fontSize: 15, color: colors.ink, lineHeight: 21 }}>{text}</Text>
-              </View>
-            ))}
-          </View>
-          {reactions}
-        </View>
-      </Pressable>
-    );
-  }
-
-  // A finished item: a bright, compact card with a one-tap high five (a 🙌 reaction; tapping again takes it back).
-  // Your own finished items have no button: a high five takes someone else.
-  if (m.kind === "completion") {
-    const fived = Boolean(props.reactions["🙌"]?.includes(props.userId));
-    return (
-      <Pressable
-        onLongPress={props.onPick}
-        onPress={props.picking ? props.onPick : undefined}
-        style={{
-          paddingHorizontal: space.lg,
-          paddingVertical: 4,
-          opacity: props.pending ? 0.6 : 1,
-        }}
-      >
-        <View
-          onPointerEnter={hoverIn}
-          onPointerLeave={hoverOut}
-          style={{ alignSelf: "flex-start", maxWidth: 560, zIndex: lifted }}
-        >
-          {bar}
-          <PopIn animate={props.animate} from="left">
-            <View
-              style={{
-                flexDirection: "row",
-                flexWrap: "wrap",
-                alignItems: "center",
-                gap: space.sm,
-                backgroundColor: colors.tint,
-                borderWidth: 1.5,
-                borderColor: colors.blue,
-                borderRadius: radius.card,
-                paddingVertical: 6,
-                paddingLeft: 8,
-                paddingRight: 8,
-              }}
-            >
-              <View
-                style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: 12,
-                  backgroundColor: colors.blue,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <Icon name="check" size={14} color={colors.bg} />
-              </View>
-              <Text style={{ flexShrink: 1, fontSize: 14, color: colors.noteInk, lineHeight: 20 }}>
-                {props.author} completed{" "}
-                <Text style={{ fontWeight: "700" }}>{props.itemTitle ?? m.body}</Text>
-                <Text style={{ fontSize: 12, color: colors.sub }}> {time}</Text>
-              </Text>
-              {mine ? null : (
-                <Pressable
-                  onPress={() => props.onReact("🙌")}
-                  accessibilityRole="button"
-                  {...pressedState(fived)}
-                  accessibilityLabel={fived ? "Take back your high five" : "High five"}
-                  style={{
-                    borderRadius: 999,
-                    borderWidth: 1.5,
-                    borderColor: colors.blue,
-                    backgroundColor: fived ? colors.blue : colors.card,
-                    paddingHorizontal: 10,
-                    paddingVertical: 3,
-                  }}
-                >
-                  <Text style={{ fontSize: 13, fontWeight: "600", color: fived ? colors.bg : colors.ink }}>
-                    {fived ? "🙌 High fived" : "🙌 High five"}
-                  </Text>
-                </Pressable>
-              )}
-            </View>
-          </PopIn>
-        </View>
-        <View style={{ marginTop: 6 }}>
-          <ReactionSummary
-            reactions={props.reactions}
-            userId={props.userId}
-            nameOf={props.nameOf}
-            align="flex-start"
-            onReact={props.onReact}
-          />
-        </View>
-      </Pressable>
-    );
-  }
-
-  if (m.kind !== "text") {
-    const verb = m.kind === "skip" ? "skipped" : "posted an update on";
-    const icon = m.kind === "skip" ? "minus" : "edit-2";
-    return (
-      <Pressable
-        onLongPress={props.onPick}
-        onPress={props.picking ? props.onPick : undefined}
-        style={{
-          flexDirection: "row",
-          gap: space.md,
-          paddingHorizontal: space.lg,
-          paddingVertical: 6,
-          opacity: props.pending ? 0.6 : 1,
-        }}
-      >
-        <View
-          style={{
-            width: 28,
-            height: 28,
-            borderRadius: 14,
-            backgroundColor: colors.card,
-            borderWidth: 1.5,
-            borderColor: colors.faint,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Icon name={icon} size={14} color={colors.sub} />
-        </View>
-        <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
-          <View
-            onPointerEnter={hoverIn}
-            onPointerLeave={hoverOut}
-            style={{ alignSelf: "flex-start", maxWidth: 560, zIndex: lifted }}
-          >
-            {bar}
-            <Text style={{ fontSize: 14, color: colors.ink, lineHeight: 28 }}>
-              {props.author} {verb} <Text style={{ fontWeight: "700" }}>{props.itemTitle ?? m.body}</Text>
-              <Text style={{ fontSize: 12, color: colors.faint }}> {time}</Text>
-            </Text>
-          </View>
-          {m.body ? (
-            <View
-              style={{
-                backgroundColor: colors.surface,
-                borderRadius: radius.card,
-                paddingHorizontal: 14,
-                paddingVertical: 10,
-                alignSelf: "flex-start",
-                maxWidth: 560,
-              }}
-            >
-              <Text style={{ fontSize: 15, color: colors.ink }}>{m.body}</Text>
-            </View>
-          ) : null}
-          {m.body ? reactions : <View style={{ marginTop: 6 }}>{reactions}</View>}
-        </View>
-      </Pressable>
-    );
-  }
-  return (
-    <PopIn animate={props.animate} from={mine ? "right" : "left"}>
-      <Pressable
-        onLongPress={props.onPick}
-        onPress={props.picking ? props.onPick : undefined}
-        style={{
-          flexDirection: mine ? "row-reverse" : "row",
-          gap: space.sm,
-          paddingHorizontal: space.lg,
-          paddingTop: props.first ? 6 : 1,
-          paddingBottom: props.last ? 6 : 1,
-          opacity: props.pending ? 0.6 : 1,
-        }}
-      >
-        {/* Your lines sit on the right. Other people's runs carry one avatar, at the bottom, like iMessage. */}
-        {mine ? null : props.last ? (
-          <View style={{ alignSelf: "flex-end", marginBottom: hasReactions ? 32 : 18 }}>
-            <NudgeAvatar
-              id={m.authorId}
-              name={props.authorName}
-              onNudge={() => props.onNudge(m.authorId)}
-              onTap={props.picking ? props.onPick : undefined}
-            />
-          </View>
-        ) : (
-          <View style={{ width: 28 }} />
-        )}
-        <View style={{ flex: 1, minWidth: 0, gap: 3, alignItems: mine ? "flex-end" : "flex-start" }}>
-          {!mine && props.first && props.showNames ? (
-            <Text style={{ fontSize: 12, color: colors.sub, marginLeft: 4 }}>{props.authorName}</Text>
-          ) : null}
-          {/* Only the message itself (not the whole row) brings up the bar. */}
-          <View onPointerEnter={hoverIn} onPointerLeave={hoverOut} style={{ maxWidth: 520, zIndex: lifted }}>
-            {bar}
-            {/* The row is already the keyboard and screen reader stop, so the bubble isn't a second one. */}
-            <Pressable onPress={tap} onLongPress={props.onPick} accessible={false} tabIndex={-1}>
-              {big ? (
-                <Text style={{ fontSize: 44, lineHeight: 54, paddingHorizontal: 4 }}>{m.body}</Text>
-              ) : (
-                <View
-                  style={{
-                    backgroundColor: mine ? colors.royal : colors.tint,
-                    borderRadius: 18,
-                    // The tail sits on the last line of a run, toward the sender.
-                    borderBottomRightRadius: mine && props.last ? 5 : 18,
-                    borderBottomLeftRadius: !mine && props.last ? 5 : 18,
-                    paddingHorizontal: 14,
-                    paddingVertical: 9,
-                    maxWidth: 520,
-                  }}
-                >
-                  <Text style={{ fontSize: 15, color: mine ? "#fff" : colors.noteInk, lineHeight: 21 }}>
-                    {m.body}
-                  </Text>
-                </View>
-              )}
-            </Pressable>
-            {bursts.map((k) => (
-              <HeartBurst key={k} onDone={() => setBursts((b) => b.filter((x) => x !== k))} />
-            ))}
-          </View>
-          {reactions}
-          {props.last ? (
-            <Text style={{ fontSize: 11, color: colors.faint, marginHorizontal: 4 }}>
-              {mine || props.showNames ? time : `${props.author} · ${time}`}
-            </Text>
-          ) : null}
-        </View>
-      </Pressable>
-    </PopIn>
   );
 }
 
@@ -1754,9 +1157,7 @@ function InviteSheet(props: {
             <View key={r.userId} style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
               <Avatar id={r.userId} name={r.name} size={28} />
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} style={{ fontSize: 14, color: colors.ink }}>
-                  {r.name}
-                </Text>
+                <Text style={{ fontSize: 14, color: colors.ink }}>{r.name}</Text>
                 {r.note ? (
                   <Text numberOfLines={3} style={{ fontSize: 12, color: colors.sub }}>
                     From Discover: "{r.note}"
@@ -1774,7 +1175,7 @@ function InviteSheet(props: {
                     accessibilityRole="button"
                     hitSlop={6}
                   >
-                    <Text style={{ fontSize: 12, fontWeight: "700", color: colors.blue }}>
+                    <Text style={{ fontSize: 12, fontWeight: "700", color: colors.deep }}>
                       Let in and support {r.mutual.name} back
                     </Text>
                   </Pressable>
@@ -1797,7 +1198,7 @@ function InviteSheet(props: {
       ) : null}
       {props.isOwner ? (
         <Pressable onPress={reset} accessibilityRole="button" hitSlop={8} style={{ alignSelf: "center" }}>
-          <Text style={{ fontSize: 13, fontWeight: "600", color: colors.blue }}>Stop all old links</Text>
+          <Text style={{ fontSize: 13, fontWeight: "600", color: colors.deep }}>Stop all old links</Text>
         </Pressable>
       ) : null}
       <ErrorText>{error}</ErrorText>

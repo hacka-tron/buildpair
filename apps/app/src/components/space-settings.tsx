@@ -1,34 +1,42 @@
-import { SpaceColor } from "@buildpair/protocol";
+import type { SpaceColor, SpaceSymbol } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
 import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { setListing } from "../lib/api";
-import { colorPatch } from "../lib/space-settings";
 import { refreshSpaces } from "../lib/spaces";
-import { SPACE_SHADES, space, useColors } from "../lib/theme";
-import { Chip, Icon, Sheet } from "./kit";
+import { space, useColors } from "../lib/theme";
+import { Sheet, SpaceTile } from "./kit";
+import { SymbolSheet } from "./symbol-sheet";
+import { Text } from "./text";
 import { Button, ErrorText, Field } from "./ui";
 
-/** The owner's settings for a space: its name, what it's for, and its color. */
+/** The owner's settings for a space: its name and what it's for. */
 export function SpaceSettings(props: {
   spaceId: string;
   name: string;
   purpose: string;
   color: SpaceColor | null;
+  /** The owner's pick; null means the automatic symbol. */
+  symbol: SpaceSymbol | null;
   /** Shown on Discover right now. */
   listed: boolean;
   wide: boolean;
   onClose: () => void;
   /** Applies a change; returns why it didn't happen, or null. */
   apply: (change: Change) => string | null;
-  onSaved: (patch: { name: string; purpose: string; color: SpaceColor | null }) => void;
+  onSaved: (patch: {
+    name: string;
+    purpose: string;
+    color: SpaceColor | null;
+    symbol: SpaceSymbol | null;
+  }) => void;
 }) {
   const colors = useColors();
   const [name, setName] = useState(props.name);
   const [purpose, setPurpose] = useState(props.purpose);
-  const [chosenColor, setColor] = useState<SpaceColor | null>();
-  const color = chosenColor === undefined ? props.color : chosenColor;
   const [error, setError] = useState("");
+  const [symbol, setSymbol] = useState(props.symbol);
+  const [choosing, setChoosing] = useState(false);
   const [listed, setListed] = useState(props.listed);
   const [listing, setListingBusy] = useState(false);
   const toggleListing = async () => {
@@ -48,10 +56,10 @@ export function SpaceSettings(props: {
     if (!name.trim() || !purpose.trim()) return;
     const problem = props.apply({
       type: "space.edit",
-      payload: { name: name.trim(), purpose: purpose.trim(), ...colorPatch(chosenColor, props.color) },
+      payload: { name: name.trim(), purpose: purpose.trim() },
     });
     if (problem) return setError(problem);
-    props.onSaved({ name: name.trim(), purpose: purpose.trim(), color });
+    props.onSaved({ name: name.trim(), purpose: purpose.trim(), color: props.color, symbol });
     props.onClose();
   };
   return (
@@ -78,48 +86,43 @@ export function SpaceSettings(props: {
             height: 28,
             borderRadius: 14,
             padding: 3,
-            backgroundColor: listed ? colors.royal : colors.line,
+            backgroundColor: listed ? colors.solid : colors.line,
             alignItems: listed ? "flex-end" : "flex-start",
           }}
         >
           <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: "#fff" }} />
         </Pressable>
       </View>
-      <View style={{ gap: space.sm }}>
-        <Text style={{ fontSize: 12, fontWeight: "600", color: colors.sub }}>Color</Text>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
-          <Chip on={color === null} onPress={() => setColor(null)}>
-            Automatic
-          </Chip>
-          {SpaceColor.options.map((c) => {
-            const on = color === c;
-            return (
-              <Pressable
-                key={c}
-                onPress={() => setColor(c)}
-                accessibilityRole="radio"
-                aria-checked={on}
-                accessibilityLabel={c}
-                style={{
-                  width: 36,
-                  height: 36,
-                  borderRadius: 10,
-                  backgroundColor: SPACE_SHADES[c],
-                  alignItems: "center",
-                  justifyContent: "center",
-                  borderWidth: on ? 3 : 0,
-                  borderColor: "#fff",
-                  outlineColor: SPACE_SHADES[c],
-                  outlineWidth: on ? 2 : 0,
-                  outlineStyle: "solid",
-                }}
-              >
-                {on ? <Icon name="check" size={16} color="#fff" /> : null}
-              </Pressable>
-            );
-          })}
-        </View>
+      {/* The color picker is hidden: spaces have no colors in the new look, so it would change nothing you can
+          see. A symbol replaces it. A color already picked stays as it is. */}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
+        <SpaceTile id={props.spaceId} symbol={symbol} size={44} />
+        <Text style={{ flex: 1, fontSize: 14, fontWeight: "600", color: colors.ink }}>Symbol</Text>
+        <Pressable
+          onPress={() => setChoosing(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Change the symbol"
+          style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.md }}
+        >
+          <Text style={{ fontSize: 14, fontWeight: "700", color: colors.blueText }}>Change</Text>
+        </Pressable>
       </View>
+      {choosing ? (
+        <SymbolSheet
+          spaceId={props.spaceId}
+          name={name.trim() || props.name}
+          symbol={symbol}
+          wide={props.wide}
+          onClose={() => setChoosing(false)}
+          onSave={(picked) => {
+            const problem = props.apply({ type: "space.edit", payload: { symbol: picked } });
+            if (problem) return problem;
+            setSymbol(picked);
+            props.onSaved({ name: props.name, purpose: props.purpose, color: props.color, symbol: picked });
+            return null;
+          }}
+        />
+      ) : null}
       <ErrorText>{error}</ErrorText>
       <Button label="Save" onPress={save} disabled={!name.trim() || !purpose.trim()} />
     </Sheet>

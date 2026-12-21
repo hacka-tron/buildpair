@@ -20,6 +20,12 @@ export function ago(iso: string, now = Date.now()): string {
   return then.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+/** The exact time of day a message was sent, in the viewer's own time zone: "1:50 PM". */
+export function clockTime(iso: string): string {
+  const d = new Date(iso);
+  return timeLabel(`${d.getHours()}:${d.getMinutes()}`);
+}
+
 /** "15:30" as "3:30 PM". */
 export function timeLabel(time: string): string {
   const [h = 0, m = 0] = time.split(":").map(Number);
@@ -27,13 +33,17 @@ export function timeLabel(time: string): string {
   return `${hour}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
 }
 
-/** A due date relative to today: "Today", "Tomorrow", "Yesterday", "Fri", "Oct 20", with the time if set. */
+/**
+ * A due date relative to today: "Today", "Tomorrow", "Yesterday", "Fri" (the next few days; the last few too
+ * with `pastWeekday`), "Oct 20", with the time if set.
+ */
 export function dueLabel(
   dueOn: string,
   today = localToday(),
   dueTime: string | null = null,
+  options: { pastWeekday?: boolean } = {},
 ): { text: string; late: boolean } {
-  const day = dayLabel(dueOn, today);
+  const day = dayLabel(dueOn, today, options.pastWeekday);
   return dueTime ? { ...day, text: `${day.text} ${timeLabel(dueTime)}` } : day;
 }
 
@@ -43,7 +53,7 @@ export function daysBetween(from: string, to: string): number {
   return day(to) - day(from);
 }
 
-function dayLabel(dueOn: string, today: string): { text: string; late: boolean } {
+function dayLabel(dueOn: string, today: string, pastWeekday = false): { text: string; late: boolean } {
   const day = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 86400000;
   const diff = day(dueOn) - day(today);
   const late = diff < 0;
@@ -51,8 +61,21 @@ function dayLabel(dueOn: string, today: string): { text: string; late: boolean }
   if (diff === 1) return { text: "Tomorrow", late };
   if (diff === -1) return { text: "Yesterday", late };
   const date = new Date(`${dueOn}T12:00:00`);
-  if (diff > 1 && diff < 7) return { text: date.toLocaleDateString(undefined, { weekday: "short" }), late };
+  // The next few days read as a weekday ("Wed"). The last few do only when asked (Today's overdue block),
+  // since "due Mon" elsewhere reads like a coming Monday.
+  if ((diff > 1 && diff < 7) || (pastWeekday && diff < -1 && diff > -7))
+    return { text: date.toLocaleDateString(undefined, { weekday: "short" }), late };
   return { text: date.toLocaleDateString(undefined, { month: "short", day: "numeric" }), late };
+}
+
+/** The other people in a space: "Only you", "Jordan", "Jordan and Priya", "Jordan, Priya and Sam", "Jordan, Priya and 2 others". */
+export function namesLine(others: string[]): string {
+  const [a, b, c] = others;
+  if (!a) return "Only you";
+  if (!b) return a;
+  if (!c) return `${a} and ${b}`;
+  if (others.length === 3) return `${a}, ${b} and ${c}`;
+  return `${a}, ${b} and ${others.length - 2} others`;
 }
 
 /** "You", "You and Jordan", "You, Jordan and 3 friends" */
@@ -80,6 +103,23 @@ export function repeatLabel(repeat: Repeat): string {
     .sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7))
     .map((d) => DAY_SHORT[d])
     .join(", ")}`;
+}
+
+const DAY_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** "Repeats every Friday", "Repeats on weekdays", "Repeats every month": the sentence under a repeating to-do. */
+export function repeatsLine(repeat: Repeat): string {
+  if (repeat.kind === "month") return "Repeats every month";
+  if (repeat.kind === "days")
+    return repeat.every === 1 ? "Repeats every day" : `Repeats every ${repeat.every} days`;
+  const days = [...repeat.days].sort();
+  const key = days.join(",");
+  if (key === "1,2,3,4,5") return "Repeats on weekdays";
+  if (key === "0,6") return "Repeats on weekends";
+  if (days.length === 7) return "Repeats every day";
+  const names = [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((d) => DAY_LONG[d] as string);
+  const last = names.pop() as string;
+  return `Repeats every ${names.length ? `${names.join(", ")} and ${last}` : last}`;
 }
 
 /** What to call someone in a space: their name, or the one they had when they left, or "Someone". */

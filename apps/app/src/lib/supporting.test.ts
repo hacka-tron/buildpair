@@ -90,7 +90,14 @@ describe("checking in", () => {
   it("flags a space whose owner has been quiet a week with something open", () => {
     const view = space({ items: [{}], messages: [{ createdAt: daysAgo(9) }] });
     expect(checkIns(supporting, { run: view }, NOW)).toEqual([
-      { spaceId: "run", spaceName: "Running", ownerName: "Alex", quietDays: 9 },
+      {
+        spaceId: "run",
+        spaceName: "Running",
+        symbol: null,
+        ownerId: "alex",
+        ownerName: "Alex",
+        quietDays: 9,
+      },
     ]);
   });
 
@@ -146,7 +153,13 @@ describe("activity", () => {
       reactions: { [mine]: { "🔥": ["sam", "me", "pest"], "👏": ["me"] }, [old]: { "🔥": ["sam"] } },
     });
     const entries = activity(owned, { run: view }, "me", new Set(["pest"]), NOW);
-    expect(entries[0]).toEqual({ kind: "requests", spaceId: "run", spaceName: "Running", count: 2 });
+    expect(entries[0]).toEqual({
+      kind: "requests",
+      spaceId: "run",
+      spaceName: "Running",
+      symbol: null,
+      count: 2,
+    });
     expect(entries).toHaveLength(2);
     expect(entries[1]).toMatchObject({ kind: "reactions", byEmoji: [["🔥", ["Sam"]]] });
   });
@@ -175,5 +188,21 @@ describe("nudges", () => {
     const quiet = space({ items: [{}], messages: [{ createdAt: daysAgo(9) }] });
     expect(nudgeFor(quiet, "alex", NOW)).toBeNull();
     expect(nudgeFor(space({ items: [{}], messages: [{ createdAt: daysAgo(1) }] }), "me", NOW)).toBeNull();
+  });
+});
+
+describe("a space's symbol on Supporting and Activity", () => {
+  const picked = { kind: "emoji", value: "💪" } as const;
+  const boat = { kind: "icon", name: "boat" } as const;
+  it("carries the list's symbol, and the live space's once it has loaded", () => {
+    const spaces = [
+      { id: "run", name: "Running", purpose: "", role: "supporter", symbol: boat },
+      { id: "gym", name: "Gym", purpose: "", role: "owner", requests: 1, symbol: boat },
+    ] as SpaceSummary[];
+    expect(supportedRows(spaces, {}, "me")[0]?.symbol).toEqual(boat);
+    const live = { ...emptySpace(), seq: 4, name: "Running", symbol: picked };
+    expect(supportedRows(spaces, { run: live }, "me")[0]?.symbol).toEqual(picked);
+    expect(activity(spaces, { gym: { ...live, symbol: null } }, "me")[0]).toMatchObject({ symbol: null });
+    expect(activity(spaces, {}, "me")[0]).toMatchObject({ symbol: boat });
   });
 });

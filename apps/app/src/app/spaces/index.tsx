@@ -1,14 +1,14 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 import type { HoverState } from "../../components/kit";
-import { Fab, Faces, Sheet, SpaceTile, Tag, UnreadDot } from "../../components/kit";
-import { PageHeader, Shell, useWide } from "../../components/shell";
+import { Avatar, Faces, Sheet, SpaceTile, Tag, UnreadDot } from "../../components/kit";
+import { PageHeader, pageStyle, Shell, useWide } from "../../components/shell";
+import { Text } from "../../components/text";
 import { Button, ErrorText, Field } from "../../components/ui";
 import { authClient } from "../../lib/auth";
 import { useBlocked } from "../../lib/blocks";
 import { ago } from "../../lib/format";
-import { signOut } from "../../lib/sign-out";
 import { addSpace, refreshSpaces, useSpaces, useSpaceViews } from "../../lib/spaces";
 import { space, useColors } from "../../lib/theme";
 import { useUnread } from "../../lib/unread";
@@ -46,7 +46,7 @@ export default function Spaces() {
     .sort((a, b) => (b.last?.createdAt ?? "").localeCompare(a.last?.createdAt ?? ""));
 
   return (
-    <Shell active="spaces">
+    <Shell active="spaces" add={{ label: "New space", onPress: () => setCreating(true) }}>
       <ScrollView
         refreshControl={
           <RefreshControl
@@ -58,13 +58,7 @@ export default function Spaces() {
             }}
           />
         }
-        contentContainerStyle={{
-          padding: wide ? space.xxl : space.lg,
-          paddingBottom: 120,
-          maxWidth: 760,
-          width: "100%",
-          alignSelf: wide ? "flex-start" : "center",
-        }}
+        contentContainerStyle={pageStyle(wide, 32)}
       >
         <PageHeader
           title="Spaces"
@@ -72,8 +66,14 @@ export default function Spaces() {
             wide ? (
               <Button label="New space" onPress={() => setCreating(true)} />
             ) : (
-              <Pressable onPress={signOut} accessibilityRole="button" hitSlop={10} style={{ paddingTop: 10 }}>
-                <Text style={{ fontSize: 13, color: colors.sub }}>Sign out</Text>
+              // Your profile, where Sign out lives (on a phone it is not offered anywhere else).
+              <Pressable
+                onPress={() => router.push("/profile")}
+                accessibilityRole="link"
+                accessibilityLabel="Your profile"
+                hitSlop={8}
+              >
+                <Avatar id={userId || "me"} name={session?.user.name || "?"} size={34} />
               </Pressable>
             )
           }
@@ -100,13 +100,10 @@ export default function Spaces() {
               backgroundColor: hovered ? colors.surface : "transparent",
             })}
           >
-            <SpaceTile id={s.id} name={s.name} size={44} />
+            <SpaceTile id={s.id} symbol={s.symbol} size={48} />
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-                <Text
-                  numberOfLines={1}
-                  style={{ flexShrink: 1, fontSize: 16, fontWeight: "700", color: colors.ink }}
-                >
+                <Text style={{ flexShrink: 1, fontSize: 16, fontWeight: "700", color: colors.ink }}>
                   {s.name}
                 </Text>
                 {s.listed ? <Tag>On Discover</Tag> : null}
@@ -115,7 +112,7 @@ export default function Spaces() {
                 ) : null}
                 <View style={{ flex: 1 }} />
                 {last ? (
-                  <Text style={{ fontSize: 12, color: unread.has(s.id) ? colors.blue : colors.faint }}>
+                  <Text style={{ fontSize: 12, color: unread.has(s.id) ? colors.deep : colors.faint }}>
                     {ago(last.createdAt)}
                   </Text>
                 ) : null}
@@ -129,7 +126,6 @@ export default function Spaces() {
           </Pressable>
         ))}
       </ScrollView>
-      {!wide ? <Fab label="New space" onPress={() => setCreating(true)} /> : null}
       <NewSpace
         visible={creating}
         wide={wide}

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { ago, dueLabel, localToday, peopleLine, timeLabel } from "./format";
+import {
+  ago,
+  clockTime,
+  dueLabel,
+  localToday,
+  namesLine,
+  peopleLine,
+  repeatsLine,
+  timeLabel,
+} from "./format";
 
 describe("format", () => {
   it("writes local dates as YYYY-MM-DD", () => {
@@ -14,11 +23,46 @@ describe("format", () => {
     expect(dueLabel("2026-12-24", "2026-10-15").late).toBe(false);
   });
 
+  it("names a late day by its weekday only when asked, otherwise by date", () => {
+    // Friday, December 18, 2026
+    const asked = { pastWeekday: true };
+    expect(dueLabel("2026-12-16", "2026-12-18", null, asked)).toEqual({ text: "Wed", late: true });
+    expect(dueLabel("2026-12-12", "2026-12-18", null, asked)).toEqual({ text: "Sat", late: true });
+    expect(dueLabel("2026-12-11", "2026-12-18", null, asked)).toEqual({ text: "Dec 11", late: true });
+    expect(dueLabel("2026-12-17", "2026-12-18", null, asked).text).toBe("Yesterday");
+    expect(dueLabel("2026-12-16", "2026-12-18")).toEqual({ text: "Dec 16", late: true });
+    expect(dueLabel("2026-12-21", "2026-12-18")).toEqual({ text: "Mon", late: false });
+  });
+
+  it("says in a sentence how a to-do repeats", () => {
+    expect(repeatsLine({ kind: "week", days: [5] })).toBe("Repeats every Friday");
+    expect(repeatsLine({ kind: "week", days: [4, 1] })).toBe("Repeats every Monday and Thursday");
+    expect(repeatsLine({ kind: "week", days: [0, 1, 3] })).toBe("Repeats every Monday, Wednesday and Sunday");
+    expect(repeatsLine({ kind: "week", days: [1, 2, 3, 4, 5] })).toBe("Repeats on weekdays");
+    expect(repeatsLine({ kind: "week", days: [6, 0] })).toBe("Repeats on weekends");
+    expect(repeatsLine({ kind: "days", every: 1 })).toBe("Repeats every day");
+    expect(repeatsLine({ kind: "days", every: 3 })).toBe("Repeats every 3 days");
+    expect(repeatsLine({ kind: "month" })).toBe("Repeats every month");
+  });
+
   it("adds the time when there is one", () => {
     expect(dueLabel("2026-10-16", "2026-10-15", "15:30")).toEqual({ text: "Tomorrow 3:30 PM", late: false });
     expect(timeLabel("00:05")).toBe("12:05 AM");
     expect(timeLabel("12:00")).toBe("12:00 PM");
     expect(timeLabel("09:00")).toBe("9:00 AM");
+  });
+
+  it("writes the exact time a message was sent", () => {
+    expect(clockTime(new Date(2026, 11, 21, 13, 50).toISOString())).toBe("1:50 PM");
+    expect(clockTime(new Date(2026, 11, 21, 0, 5).toISOString())).toBe("12:05 AM");
+  });
+
+  it("names the other people for a space's header", () => {
+    expect(namesLine([])).toBe("Only you");
+    expect(namesLine(["Jordan"])).toBe("Jordan");
+    expect(namesLine(["Jordan", "Priya"])).toBe("Jordan and Priya");
+    expect(namesLine(["Jordan", "Priya", "Sam"])).toBe("Jordan, Priya and Sam");
+    expect(namesLine(["Jordan", "Priya", "Sam", "Kim", "Lee"])).toBe("Jordan, Priya and 3 others");
   });
 
   it("says how long ago something happened", () => {

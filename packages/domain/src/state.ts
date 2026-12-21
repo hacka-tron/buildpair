@@ -1,4 +1,12 @@
-import type { Item, Member, Message, SpaceColor, SpaceEvent, UserId } from "@buildpair/protocol";
+import {
+  type Item,
+  type Member,
+  type Message,
+  type SpaceColor,
+  type SpaceEvent,
+  SpaceSymbol,
+  type UserId,
+} from "@buildpair/protocol";
 import { nextRepeat } from "./habits";
 
 export interface SpaceState {
@@ -8,6 +16,8 @@ export interface SpaceState {
   purpose: string;
   /** Picked by the owner; null means the automatic color. */
   color: SpaceColor | null;
+  /** Picked by the owner; null means the automatic symbol, worked out from the space's ID. */
+  symbol: SpaceSymbol | null;
   members: Record<UserId, Member>;
   /** userId -> the name of someone who left or was removed, so their old messages still say who wrote them. */
   former: Record<UserId, string>;
@@ -46,6 +56,7 @@ export function emptySpace(): SpaceState {
     name: "",
     purpose: "",
     color: null,
+    symbol: null,
     members: {},
     former: {},
     items: {},
@@ -127,10 +138,12 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       next.purpose = event.payload.purpose;
       break;
     case "space.edited": {
-      const { name, purpose, color } = event.payload.changes;
+      const { name, purpose, color, symbol } = event.payload.changes;
       if (name !== undefined) next.name = name;
       if (purpose !== undefined) next.purpose = purpose;
       if (color !== undefined) next.color = color;
+      // The room reads its log as stored, so an unknown symbol becomes automatic here, as in a saved copy.
+      if (symbol !== undefined) next.symbol = readSymbol(symbol);
       break;
     }
     case "member.joined":
@@ -485,11 +498,26 @@ export function normalizeItem(item: Item): Item {
   };
 }
 
+/** What a saved space holds as its symbol, or null when it holds none or something that is not one. */
+function readSymbol(saved: unknown): SpaceSymbol | null {
+  const parsed = SpaceSymbol.safeParse(saved);
+  return parsed.success ? parsed.data : null;
+}
+
+/** Two symbols are the same pick (or both automatic). */
+export function sameSymbol(a: SpaceSymbol | null, b: SpaceSymbol | null | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  return a.kind === "icon"
+    ? b.kind === "icon" && a.name === b.name
+    : b.kind === "emoji" && a.value === b.value;
+}
+
 /** The same, for a whole saved space. */
 export function normalizeSpace(state: SpaceState): SpaceState {
   const s: SpaceState = {
     ...state,
     color: state.color ?? null,
+    symbol: readSymbol(state.symbol),
     former: state.former ?? {},
     tickLines: state.tickLines ?? {},
     rolledFrom: state.rolledFrom ?? {},

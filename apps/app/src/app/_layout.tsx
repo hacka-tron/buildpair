@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { ActivityIndicator, type GestureResponderEvent, Platform, useColorScheme, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { useAppFonts } from "../lib/app-fonts";
 import { authClient } from "../lib/auth";
 import { usePerson } from "../lib/person";
 import { pointerSeen, touchEnded, touchMoved, touchStarted } from "../lib/swipe";
@@ -21,6 +22,7 @@ const nativeTouches = {
 };
 
 export default function RootLayout() {
+  const fontsReady = useAppFonts();
   const device = useColorScheme();
   // Worked out before anything renders, so the first paint has the right palette.
   const scheme = pickScheme(device, search);
@@ -59,10 +61,12 @@ export default function RootLayout() {
   // Only the first check shows the spinner. Later checks (after signing up, say) keep the screen and its state.
   const loaded = useRef(false);
   if (!isPending) loaded.current = true;
+  // On a phone the splash screen is still showing until the typeface is in, so draw nothing yet.
+  if (!fontsReady) return null;
   if ((isPending && !loaded.current) || !ready) {
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.bg }}>
-        <ActivityIndicator color={colors.blue} />
+        <ActivityIndicator color={colors.blueText} />
       </View>
     );
   }

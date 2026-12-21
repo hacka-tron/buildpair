@@ -3,3 +3,7 @@ https://app-staging.buildpair.app/*
   X-Robots-Tag: noindex
 https://:worker.:subdomain.workers.dev/*
   X-Robots-Tag: noindex
+
+# The typeface files change rarely, so a week is fine.
+/fonts/*
+  Cache-Control: public, max-age=604800

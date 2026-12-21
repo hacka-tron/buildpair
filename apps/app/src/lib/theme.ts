@@ -1,51 +1,78 @@
-import type { SpaceColor } from "@buildpair/protocol";
 import { createContext, useContext } from "react";
 
-/** Buildpair design tokens (Margin Notes direction), in a light and a dark palette. */
+/**
+ * Buildpair design tokens (new look, card #260): blue, white and grey, and black in dark mode. Emoji are the only
+ * other colors. The solid blue (fills: you, buttons, ticks), the outline blue (borders and focus rings) and the
+ * blue for text differ in dark mode, so each has its own token.
+ */
 const LIGHT = {
   bg: "#FFFFFF",
-  surface: "#F7F8FB",
-  sidebar: "#F7F8FB",
+  /** A quiet fill for chips, tags and wells. */
+  surface: "#F2F4FD",
+  sidebar: "#F2F4FD",
   /** Cards, sheets, inputs and chips that sit on the background. */
   card: "#FFFFFF",
   /** Rows under the pointer. */
-  hover: "#F1F2F6",
+  hover: "#E9EDFB",
+  /** The open page's row in the sidebar. */
+  navOn: "#FFFFFF",
   ink: "#151A26",
+  /** Quiet text. */
   sub: "#5D6474",
-  faint: "#8A90A0",
+  /** Hints, placeholders and quiet icons. Still readable as text. */
+  faint: "#5D6474",
   line: "#E6E8EF",
-  /** Unticked circles and boxes. */
-  control: "#B4BAC8",
-  blue: "#3557D6",
-  royal: "#4169E1",
-  tint: "#EEF2FE",
-  noteInk: "#1D2C66",
+  /** The border of an unticked box or an empty field (the canvas's #8A90A0, a shade deeper so it holds 3 to 1 on the pale tint). */
+  control: "#878D9E",
+  /** Fills: you, primary buttons, ticks. White text sits on it. */
+  solid: "#1C34B8",
+  /** Borders and focus rings: everyone else, chips that are on. */
+  outline: "#1C34B8",
+  /** Blue words on the page. */
+  blueText: "#1C34B8",
+  /** Links, the pressed state, and the symbol on a tile. */
+  deep: "#14268A",
+  /** The pale square behind a space's letter or symbol. */
+  tile: "#DEE4FC",
+  tint: "#F2F4FD",
+  /** The block overdue items sit in. */
+  block: "#F5F7FC",
+  noteInk: "#16225E",
   danger: "#B3261E",
   dangerBg: "#FDECEA",
-  online: "#2F9E5B",
-  /** The dark floating bar (selection) in either theme. */
+  /** Words on a red button. */
+  onDanger: "#FFFFFF",
+  /** The dark floating bar (selection, undo) in either theme. */
   bar: "#151A26",
+  /** Blue words on that bar. */
+  onBar: "#98A5FF",
 };
 
 const DARK: typeof LIGHT = {
-  bg: "#0F1218",
-  surface: "#151922",
-  sidebar: "#12151C",
-  card: "#181C26",
-  hover: "#1F2430",
-  ink: "#E8EAF0",
+  bg: "#000000",
+  surface: "#10172E",
+  sidebar: "#10172E",
+  card: "#12151D",
+  hover: "#182244",
+  navOn: "#1E2A57",
+  ink: "#F2F4F8",
   sub: "#A3A9B8",
-  faint: "#727889",
-  line: "#272C38",
-  control: "#4A5162",
-  blue: "#8AA2FF",
-  royal: "#4169E1",
-  tint: "#1C2442",
-  noteInk: "#CBD5FF",
+  faint: "#A3A9B8",
+  line: "#262B38",
+  control: "#6B7286",
+  solid: "#3346DA",
+  outline: "#7585F7",
+  blueText: "#98A5FF",
+  deep: "#B4BEFF",
+  tile: "#1E2A57",
+  tint: "#10172E",
+  block: "#12151D",
+  noteInk: "#D5DEFF",
   danger: "#F28B82",
   dangerBg: "#3A1F1F",
-  online: "#4CC17E",
+  onDanger: "#1A0B0A",
   bar: "#2A3040",
+  onBar: "#98A5FF",
 };
 
 export type Palette = typeof LIGHT;
@@ -70,40 +97,9 @@ export const PaletteProvider = PaletteContext.Provider;
 export const useColors = () => useContext(PaletteContext);
 
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
-export const radius = { chip: 8, control: 10, card: 12, sheet: 16 } as const;
+/** `square` is the share of a face's or tile's side that its corners round (the mark's soft square). */
+export const radius = { chip: 8, control: 12, card: 12, block: 18, sheet: 16, box: 7, square: 0.29 } as const;
 export const type = { title: 28, section: 17, body: 15, secondary: 13, caption: 11 } as const;
 
 /** Width at which the app switches to the desktop layout (sidebar, side panels). */
 export const WIDE = 900;
-
-const SPACE_COLORS = ["#3557D6", "#2F8F5B", "#C0392B", "#7A4FB5", "#C47F0C", "#1F7A8C", "#5D6474"];
-const PERSON_COLORS = [
-  "#C47F0C",
-  "#2F7A6B",
-  "#8E5A2B",
-  "#B04A7E",
-  "#3557D6",
-  "#7A4FB5",
-  "#C0392B",
-  "#4A7FA8",
-];
-
-const hash = (s: string) => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
-
-/** The shade for each color an owner can pick (see SpaceColor in the protocol). */
-export const SPACE_SHADES: Record<SpaceColor, string> = {
-  blue: "#3557D6",
-  green: "#2F8F5B",
-  red: "#C0392B",
-  purple: "#7A4FB5",
-  amber: "#C47F0C",
-  teal: "#1F7A8C",
-  pink: "#B04A7E",
-  slate: "#5D6474",
-};
-
-/** A space's color: the one its owner picked, or an automatic one stable for its ID. */
-export const spaceColor = (id: string, picked?: SpaceColor | null) =>
-  picked ? SPACE_SHADES[picked] : SPACE_COLORS[hash(id) % SPACE_COLORS.length]!;
-/** A person's avatar color, stable for their ID. */
-export const personColor = (id: string) => PERSON_COLORS[hash(id) % PERSON_COLORS.length]!;

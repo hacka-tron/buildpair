@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { LocalDate, TimeOfDay, Timestamp, Ulid, UserId } from "./ids";
 import { Ending, ItemKind, Reflection, Repeat, SpaceColor, Visibility } from "./model";
+import { SpaceSymbol } from "./symbol";
 
 const cmd = <T extends string, P extends z.ZodType>(type: T, payload: P) =>
   z.object({ id: Ulid, type: z.literal(type), at: Timestamp, payload });
@@ -35,13 +36,14 @@ export const EditItem = cmd(
   }),
 );
 
-/** Change a space's name, purpose or color. Owners only. */
+/** Change a space's name, purpose, color or symbol (null: back to the automatic one). Owners only. */
 export const EditSpace = cmd(
   "space.edit",
   z.object({
     name: z.string().trim().min(1).max(60).optional(),
     purpose: z.string().trim().min(1).max(280).optional(),
     color: SpaceColor.nullable().optional(),
+    symbol: SpaceSymbol.nullable().optional(),
   }),
 );
 

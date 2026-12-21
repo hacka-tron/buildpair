@@ -1,9 +1,9 @@
-import { router } from "expo-router";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
-import { Avatar, Card, Icon } from "../components/kit";
+import { ScrollView, View } from "react-native";
+import { Avatar, BackLink, Block } from "../components/kit";
 import { ProfileSummary } from "../components/profile-summary";
-import { PageHeader, Shell, useWide } from "../components/shell";
+import { PageHeader, pageStyle, Shell, useWide } from "../components/shell";
+import { Text } from "../components/text";
 import { Button, ErrorText, Field, LegalLinks } from "../components/ui";
 import { asQuery } from "../lib/api";
 import { authClient } from "../lib/auth";
@@ -57,43 +57,25 @@ export default function Profile() {
 
   return (
     <Shell active="profile">
-      <ScrollView
-        contentContainerStyle={{
-          padding: wide ? space.xxl : space.lg,
-          paddingBottom: 120,
-          maxWidth: 640,
-          width: "100%",
-          alignSelf: wide ? "flex-start" : "center",
-          gap: space.lg,
-        }}
-      >
-        {!wide ? (
-          <Pressable
-            onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-            hitSlop={10}
-            style={{ flexDirection: "row", alignItems: "center", alignSelf: "flex-start" }}
-          >
-            <Icon name="chevron-left" size={18} color={colors.sub} />
-            <Text style={{ fontSize: 14, color: colors.sub }}>Back</Text>
-          </Pressable>
-        ) : null}
-        <PageHeader title="Profile" />
-        {user?.id ? <ProfileSummary key={user.id} userId={user.id} self /> : null}
+      <ScrollView contentContainerStyle={{ ...pageStyle(wide), gap: space.lg }}>
+        <View>
+          {!wide ? <BackLink /> : null}
+          <PageHeader title="Profile" />
+        </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.lg }}>
           <Avatar id={user?.id ?? "me"} name={user?.name || "?"} size={64} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ fontSize: 20, fontWeight: "700", color: colors.ink }}>
+            <Text style={{ fontSize: 24, fontWeight: "800", letterSpacing: -0.72, color: colors.ink }}>
               {user?.name || "You"}
             </Text>
-            <Text numberOfLines={2} style={{ fontSize: 14, color: colors.sub }}>
+            <Text numberOfLines={2} style={{ fontSize: 15, color: colors.sub }}>
               {user?.building || "Say what you're building so your people know."}
             </Text>
           </View>
         </View>
+        {user?.id ? <ProfileSummary key={user.id} userId={user.id} self showBuilding={false} /> : null}
 
-        <Card style={{ gap: space.md }}>
+        <Block style={{ gap: space.md }}>
           <Field
             label="Name"
             value={name}
@@ -122,21 +104,21 @@ export default function Profile() {
             <Text style={{ fontSize: 12, color: colors.faint }}>Set from this device.</Text>
           </View>
           <ErrorText>{error}</ErrorText>
-          {saved ? <Text style={{ fontSize: 13, color: colors.online }}>{saved}</Text> : null}
+          {saved ? <Text style={{ fontSize: 13, color: colors.blueText }}>{saved}</Text> : null}
           <Button label="Save" onPress={save} busy={saving} disabled={!dirty} />
-        </Card>
+        </Block>
 
         <ChangePassword />
 
-        <Card style={{ gap: space.md }}>
-          <Text style={{ fontSize: 15, fontWeight: "700", color: colors.ink }}>Account</Text>
+        <Block style={{ gap: space.md }}>
+          <Text style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>Account</Text>
           <View style={{ gap: 2 }}>
             <Text style={{ fontSize: 12, fontWeight: "600", color: colors.sub }}>Email</Text>
             <Text style={{ fontSize: 15, color: colors.ink }}>{user?.email}</Text>
           </View>
-          <Button label="Sign out" kind="secondary" onPress={() => void signOut()} />
+          <Button label="Sign out" kind="secondary" onBlock onPress={() => void signOut()} />
           <LegalLinks />
-        </Card>
+        </Block>
 
         <DeleteAccount />
       </ScrollView>
@@ -174,10 +156,10 @@ function ChangePassword() {
     setNext("");
   };
   return (
-    <Card style={{ gap: space.md }}>
-      <Text style={{ fontSize: 15, fontWeight: "700", color: colors.ink }}>Password</Text>
+    <Block style={{ gap: space.md }}>
+      <Text style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>Password</Text>
       {done ? (
-        <Text style={{ fontSize: 13, color: colors.online }}>
+        <Text style={{ fontSize: 13, color: colors.blueText }}>
           Password changed. You're signed out everywhere else.
         </Text>
       ) : null}
@@ -204,7 +186,7 @@ function ChangePassword() {
           <ErrorText>{error}</ErrorText>
           <View style={{ flexDirection: "row", gap: space.sm }}>
             <View style={{ flex: 1 }}>
-              <Button label="Cancel" kind="secondary" onPress={() => setOpen(false)} />
+              <Button label="Cancel" kind="secondary" onBlock onPress={() => setOpen(false)} />
             </View>
             <View style={{ flex: 1 }}>
               <Button label="Change password" onPress={submit} busy={busy} disabled={!current || !next} />
@@ -215,13 +197,14 @@ function ChangePassword() {
         <Button
           label="Change password"
           kind="secondary"
+          onBlock
           onPress={() => {
             setDone(false);
             setOpen(true);
           }}
         />
       )}
-    </Card>
+    </Block>
   );
 }
 
@@ -253,8 +236,8 @@ function DeleteAccount() {
     await signOutDeleted(userId);
   };
   return (
-    <Card style={{ gap: space.md }}>
-      <Text style={{ fontSize: 15, fontWeight: "700", color: colors.ink }}>Delete account</Text>
+    <Block style={{ gap: space.md }}>
+      <Text style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>Delete account</Text>
       {open ? (
         <>
           <Text style={{ fontSize: 14, color: colors.ink }}>
@@ -283,6 +266,7 @@ function DeleteAccount() {
               <Button
                 label="Cancel"
                 kind="secondary"
+                onBlock
                 onPress={() => {
                   setOpen(false);
                   setPassword("");
@@ -306,9 +290,9 @@ function DeleteAccount() {
           <Text style={{ fontSize: 13, color: colors.sub }}>
             Removes your account and everything you added. Spaces you own are deleted for everyone in them.
           </Text>
-          <Button label="Delete account" kind="secondary" onPress={() => setOpen(true)} />
+          <Button label="Delete account" kind="secondary" onBlock onPress={() => setOpen(true)} />
         </>
       )}
-    </Card>
+    </Block>
   );
 }

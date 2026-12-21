@@ -1,5 +1,5 @@
 import { newId } from "@buildpair/domain";
-import { MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, Ulid } from "@buildpair/protocol";
+import { MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, symbolFromText, Ulid } from "@buildpair/protocol";
 import { APIError } from "better-auth/api";
 import { and, count, desc, eq, gt, inArray, isNull, like, lt, notInArray, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
@@ -544,6 +544,7 @@ app.get("/spaces", async (c) => {
       name: spaces.name,
       purpose: spaces.purpose,
       color: spaces.color,
+      symbol: spaces.symbol,
       role: memberships.role,
     })
     .from(memberships)
@@ -566,9 +567,10 @@ app.get("/spaces", async (c) => {
     .all();
   const listed = new Set(shown.map((l) => l.spaceId));
   return c.json({
-    spaces: rows.map((r) =>
-      r.role === "owner" ? { ...r, requests: counts.get(r.id) ?? 0, listed: listed.has(r.id) } : r,
-    ),
+    spaces: rows.map(({ symbol, ...row }) => {
+      const r = { ...row, symbol: symbolFromText(symbol) };
+      return r.role === "owner" ? { ...r, requests: counts.get(r.id) ?? 0, listed: listed.has(r.id) } : r;
+    }),
   });
 });
 
@@ -1300,8 +1302,9 @@ app.get("/discover", async (c) => {
     .all();
   const pending = new Set(asked.map((a) => a.spaceId));
   return c.json({
-    listings: rows.map(({ ownerId: _, updatedAt, goals, ...r }) => ({
+    listings: rows.map(({ ownerId: _, updatedAt, goals, symbol, ...r }) => ({
       ...r,
+      symbol: symbolFromText(symbol),
       goals: JSON.parse(goals) as { title: string; kind: string }[],
       updatedAt: updatedAt.toISOString(),
       asked: pending.has(r.spaceId),

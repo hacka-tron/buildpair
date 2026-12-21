@@ -67,8 +67,11 @@ export async function addSpace(name: string, purpose: string): Promise<SpaceSumm
   return created;
 }
 
-/** Update one space in the list at once (after its owner renames or recolors it). */
-export function patchSpace(id: string, patch: Partial<Pick<SpaceSummary, "name" | "purpose" | "color">>) {
+/** Update one space in the list at once (after its owner renames it or changes its symbol). */
+export function patchSpace(
+  id: string,
+  patch: Partial<Pick<SpaceSummary, "name" | "purpose" | "color" | "symbol">>,
+) {
   if (!spaces) return;
   spaces = spaces.map((s) => (s.id === id ? { ...s, ...patch } : s));
   emit();

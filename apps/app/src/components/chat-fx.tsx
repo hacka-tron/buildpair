@@ -1,6 +1,8 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Animated, Easing, Platform, Text, View } from "react-native";
+import { AccessibilityInfo, Animated, Easing, Platform, View } from "react-native";
 import { useColors } from "../lib/theme";
+import { Faces } from "./kit";
+import { Text } from "./text";
 
 /**
  * The small motions that make the chat feel alive (see docs/design/chat-study.md). Everything here stays
@@ -56,7 +58,7 @@ export function typingLine(names: string[]): string {
 }
 
 /** "Dana is typing" with three bouncing dots (still when the device asks for reduced motion). */
-export function TypingDots(props: { names: string[] }) {
+export function TypingDots(props: { people: { id: string; name: string }[]; wide?: boolean }) {
   const colors = useColors();
   const dots = useRef([0, 1, 2].map(() => new Animated.Value(0))).current;
   useEffect(() => {
@@ -86,7 +88,7 @@ export function TypingDots(props: { names: string[] }) {
       for (const l of loops) l.stop();
     };
   }, [dots]);
-  const who = typingLine(props.names);
+  const who = typingLine(props.people.map((p) => p.name));
   return (
     <View
       accessibilityLiveRegion="polite"
@@ -94,19 +96,28 @@ export function TypingDots(props: { names: string[] }) {
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 8,
-        paddingHorizontal: 16,
+        gap: 9,
+        width: "100%",
+        maxWidth: 760 + (props.wide ? 64 : 0),
+        alignSelf: "center",
+        paddingHorizontal: props.wide ? 32 : 14,
         paddingVertical: 6,
       }}
     >
+      <View aria-hidden>
+        <Faces people={props.people.slice(0, 2)} size={26} />
+      </View>
       <View
+        aria-hidden
         style={{
           flexDirection: "row",
           gap: 4,
-          backgroundColor: colors.tint,
-          borderRadius: 14,
-          paddingHorizontal: 12,
-          paddingVertical: 10,
+          backgroundColor: colors.bg,
+          borderWidth: 1.5,
+          borderColor: colors.outline,
+          borderRadius: 11,
+          paddingHorizontal: 11,
+          paddingVertical: 9,
         }}
       >
         {dots.map((d, i) => (
@@ -114,16 +125,16 @@ export function TypingDots(props: { names: string[] }) {
             // biome-ignore lint/suspicious/noArrayIndexKey: three fixed dots
             key={i}
             style={{
-              width: 7,
-              height: 7,
-              borderRadius: 4,
+              width: 6,
+              height: 6,
+              borderRadius: 3,
               backgroundColor: colors.sub,
               transform: [{ translateY: d.interpolate({ inputRange: [0, 1], outputRange: [0, -4] }) }],
             }}
           />
         ))}
       </View>
-      <Text style={{ fontSize: 12, color: colors.faint }}>{who}</Text>
+      <Text style={{ flexShrink: 1, fontSize: 14, color: colors.sub }}>{who}</Text>
     </View>
   );
 }

@@ -1,10 +1,11 @@
 import { endingLength, NUDGE_ENDING_MAX } from "@buildpair/protocol";
 import { useRef, useState } from "react";
-import { Platform, Pressable, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { clipEnding, DOUBLE_TAP_MS, endingToSave } from "../lib/nudge";
 import { radius, space, useColors } from "../lib/theme";
 import { stillMotion } from "./chat-fx";
 import { Avatar } from "./kit";
+import { Text, TextInput } from "./text";
 import { Button } from "./ui";
 
 /**
@@ -12,7 +13,13 @@ import { Button } from "./ui";
  * on to `onTap`, which the row uses to close an open reaction bar). A double tap is not something a keyboard
  * or screen reader can do, so this is not a stop for them: the person's sheet has a Nudge button.
  */
-export function NudgeAvatar(props: { id: string; name: string; onNudge: () => void; onTap?: () => void }) {
+export function NudgeAvatar(props: {
+  id: string;
+  name: string;
+  size?: number;
+  onNudge: () => void;
+  onTap?: () => void;
+}) {
   const lastTap = useRef(0);
   const onPress = () => {
     const now = Date.now();
@@ -37,7 +44,7 @@ export function NudgeAvatar(props: { id: string; name: string; onNudge: () => vo
         ...(Platform.OS === "web" ? ({ userSelect: "none" } as object) : {}),
       })}
     >
-      <Avatar id={props.id} name={props.name} size={28} />
+      <Avatar id={props.id} name={props.name} size={props.size ?? 28} />
     </Pressable>
   );
 }
@@ -64,13 +71,13 @@ export function EndingEditor(props: { ending: string; onSave: (text: string) => 
         onSubmitEditing={() => changed && props.onSave(ending)}
         style={{
           borderWidth: 1,
-          borderColor: colors.line,
+          borderColor: colors.control,
           borderRadius: radius.control,
           paddingHorizontal: space.md,
           paddingVertical: 10,
           fontSize: 16,
           color: colors.ink,
-          outlineColor: colors.royal,
+          outlineColor: colors.outline,
         }}
       />
       <View style={{ flexDirection: "row", gap: space.sm, alignItems: "center" }}>

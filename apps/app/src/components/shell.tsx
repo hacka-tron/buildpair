@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import { type ReactNode, useMemo } from "react";
-import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
+import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { currentPageState } from "../lib/accessibility";
 import { authClient } from "../lib/auth";
@@ -13,30 +13,41 @@ import { useUnread } from "../lib/unread";
 import { CommandPalette } from "./command-palette";
 import type { HoverState } from "./kit";
 import { Avatar, Icon, type IconName, SpaceTile, UnreadDot, Wordmark } from "./kit";
+import { Text } from "./text";
 
 export type Section =
   "today" | "upcoming" | "spaces" | "supporting" | "activity" | "discover" | "profile" | { spaceId: string };
 type Href = "/" | "/upcoming" | "/spaces" | "/supporting" | "/discover" | "/activity";
 
-export const TAB_BAR_HEIGHT = 58;
+export const TAB_BAR_HEIGHT = 70;
 const SIDEBAR_WIDTH = 248;
 
 export function useWide() {
   return useWindowDimensions().width >= WIDE;
 }
 
+/** What the + in the middle of the phone's tab bar does on a screen. */
+export interface AddAction {
+  /** What a screen reader says: "Add", "New space". */
+  label: string;
+  onPress: () => void;
+}
+
 /**
  * The frame around every signed-in screen. Wide screens get the sidebar (navigation, then your
- * spaces); phones get the bottom tab bar on Today, Spaces and Supporting, and nothing extra inside a space.
+ * spaces); phones get the bottom tab bar with the + in the middle, and nothing extra inside a space.
+ * `add` is what the + does on this screen. Without it the + adds a to-do, by going to Today with its Add sheet open.
  */
 export function Shell({
   active,
   children,
   tabs = true,
+  add,
 }: {
   active: Section;
   children: ReactNode;
   tabs?: boolean;
+  add?: AddAction;
 }) {
   const colors = useColors();
   const wide = useWide();
@@ -56,8 +67,8 @@ export function Shell({
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={["top"]}>
       <View style={{ flex: 1 }}>{children}</View>
-      {tabs ? <TabBar active={active} /> : <BottomInset />}
-      {/* Above the tab bar and clear of the floating + and the selection bar. */}
+      {tabs ? <TabBar active={active} add={add} /> : <BottomInset />}
+      {/* Above the tab bar and clear of the selection bar. */}
       <UndoNotice wide={false} bottom={(tabs ? TAB_BAR_HEIGHT : 0) + 84} />
     </SafeAreaView>
   );
@@ -89,7 +100,7 @@ function UndoNotice({ wide, bottom }: { wide: boolean; bottom: number }) {
           paddingLeft: space.lg,
           paddingRight: notice.undo ? space.md : space.lg,
           borderRadius: 12,
-          backgroundColor: colors.ink,
+          backgroundColor: colors.bar,
           shadowColor: "#000",
           shadowOpacity: 0.2,
           shadowRadius: 12,
@@ -97,7 +108,7 @@ function UndoNotice({ wide, bottom }: { wide: boolean; bottom: number }) {
           elevation: 6,
         }}
       >
-        <Text style={{ fontSize: 14, color: colors.bg }}>{notice.text}</Text>
+        <Text style={{ fontSize: 14, color: "#fff" }}>{notice.text}</Text>
         {notice.undo ? (
           <Pressable
             onPress={() => {
@@ -109,7 +120,7 @@ function UndoNotice({ wide, bottom }: { wide: boolean; bottom: number }) {
             hitSlop={10}
             style={{ paddingHorizontal: space.sm, paddingVertical: 2 }}
           >
-            <Text style={{ fontSize: 14, fontWeight: "700", color: colors.royal }}>Undo</Text>
+            <Text style={{ fontSize: 14, fontWeight: "700", color: colors.onBar }}>Undo</Text>
           </Pressable>
         ) : null}
       </View>
@@ -122,57 +133,86 @@ function BottomInset() {
   return <View style={{ height: insets.bottom }} />;
 }
 
-const TABS: {
-  key: "today" | "spaces" | "supporting" | "discover";
-  label: string;
-  icon: IconName;
-  href: Href;
-}[] = [
+type TabKey = "today" | "spaces" | "supporting" | "discover";
+const TABS: { key: TabKey; label: string; icon: IconName; href: Href }[] = [
   { key: "today", label: "Today", icon: "check", href: "/" },
   { key: "spaces", label: "Spaces", icon: "grid", href: "/spaces" },
   { key: "supporting", label: "Supporting", icon: "users", href: "/supporting" },
   { key: "discover", label: "Discover", icon: "compass", href: "/discover" },
 ];
 
-function TabBar({ active }: { active: Section }) {
+/** Where the + goes when a screen has no add of its own: Today, with its Add sheet open. */
+const addToDo = () => router.replace({ pathname: "/", params: { add: "1" } });
+
+/**
+ * The phone's bottom bar: two places, the + (a solid block in the middle, so it covers nothing), two places.
+ * The + does what the screen's `add` says. On Supporting and Discover, which have nothing to add to
+ * themselves, it adds a to-do, the thing most people reach for.
+ */
+function TabBar({ active, add }: { active: Section; add?: AddAction }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const action = add ?? { label: "Add", onPress: addToDo };
+  const tab = (t: (typeof TABS)[number]) => {
+    const on = active === t.key;
+    return (
+      <Pressable
+        key={t.key}
+        accessibilityRole="link"
+        {...currentPageState(on)}
+        onPress={() => router.replace(t.href)}
+        style={{
+          flex: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          minHeight: 48,
+          gap: 3,
+        }}
+      >
+        <Icon name={t.icon} size={22} color={on ? colors.blueText : colors.faint} />
+        <Text
+          style={{ fontSize: 12, fontWeight: on ? "700" : "500", color: on ? colors.deep : colors.faint }}
+        >
+          {t.label}
+        </Text>
+      </Pressable>
+    );
+  };
   return (
     <View
-      accessibilityRole="tablist"
+      role="navigation"
+      aria-label="Main"
       style={{
         flexDirection: "row",
+        alignItems: "center",
         borderTopWidth: 1,
         borderColor: colors.line,
         backgroundColor: colors.card,
-        paddingBottom: insets.bottom,
+        paddingTop: 8,
+        paddingHorizontal: 8,
+        paddingBottom: Math.max(insets.bottom, 12),
       }}
     >
-      {TABS.map((t) => {
-        const on = active === t.key;
-        return (
-          <Pressable
-            key={t.key}
-            accessibilityRole="tab"
-            aria-selected={on}
-            onPress={() => router.replace(t.href)}
-            style={{
-              flex: 1,
-              alignItems: "center",
-              justifyContent: "center",
-              height: TAB_BAR_HEIGHT,
-              gap: 3,
-            }}
-          >
-            <Icon name={t.icon} size={20} color={on ? colors.blue : colors.faint} />
-            <Text
-              style={{ fontSize: 11, fontWeight: on ? "600" : "500", color: on ? colors.blue : colors.faint }}
-            >
-              {t.label}
-            </Text>
-          </Pressable>
-        );
-      })}
+      {TABS.slice(0, 2).map(tab)}
+      <View style={{ flex: 1, alignItems: "center" }}>
+        <Pressable
+          onPress={action.onPress}
+          accessibilityRole="button"
+          accessibilityLabel={action.label}
+          style={({ pressed }) => ({
+            width: 54,
+            height: 50,
+            borderRadius: 17,
+            backgroundColor: colors.solid,
+            alignItems: "center",
+            justifyContent: "center",
+            opacity: pressed ? 0.85 : 1,
+          })}
+        >
+          <Icon name="plus" size={26} color="#fff" />
+        </Pressable>
+      </View>
+      {TABS.slice(2).map(tab)}
     </View>
   );
 }
@@ -191,13 +231,13 @@ function Sidebar({ active }: { active: Section }) {
       style={{
         width: SIDEBAR_WIDTH,
         backgroundColor: colors.sidebar,
-        borderRightWidth: 1,
-        borderColor: colors.line,
       }}
     >
-      <ScrollView contentContainerStyle={{ padding: space.lg, gap: 2 }}>
-        <View style={{ paddingHorizontal: 6, paddingTop: 4, paddingBottom: space.lg }}>
-          <Wordmark size={19} />
+      <ScrollView
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 24, paddingBottom: 18, gap: 2 }}
+      >
+        <View style={{ paddingHorizontal: 10, paddingBottom: 18 }}>
+          <Wordmark size={20} />
         </View>
         <NavRow icon="check" label="Today" href="/" on={active === "today"} />
         <NavRow icon="calendar" label="Upcoming" href="/upcoming" on={active === "upcoming"} />
@@ -210,12 +250,12 @@ function Sidebar({ active }: { active: Section }) {
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
-            paddingHorizontal: 8,
-            marginTop: space.xl,
-            marginBottom: space.xs,
+            paddingHorizontal: 12,
+            marginTop: 22,
+            marginBottom: 6,
           }}
         >
-          <Text style={{ fontSize: 12, fontWeight: "600", color: colors.faint }}>Your spaces</Text>
+          <Text style={{ fontSize: 14, fontWeight: "600", color: colors.sub }}>Your spaces</Text>
           <Pressable
             onPress={() => router.push({ pathname: "/spaces", params: { new: "1" } })}
             accessibilityRole="button"
@@ -234,17 +274,22 @@ function Sidebar({ active }: { active: Section }) {
             style={({ hovered }: HoverState) => ({
               flexDirection: "row",
               alignItems: "center",
-              gap: 10,
-              paddingVertical: 7,
-              paddingHorizontal: 8,
-              borderRadius: 8,
-              backgroundColor: activeSpace === s.id ? colors.card : hovered ? colors.hover : "transparent",
-              borderWidth: 1,
-              borderColor: activeSpace === s.id ? colors.line : "transparent",
+              gap: 12,
+              minHeight: 40,
+              paddingHorizontal: 12,
+              borderRadius: 10,
+              backgroundColor: activeSpace === s.id ? colors.navOn : hovered ? colors.hover : "transparent",
             })}
           >
-            <SpaceTile id={s.id} name={s.name} size={20} />
-            <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, color: colors.ink }}>
+            <SpaceTile id={s.id} symbol={s.symbol} size={24} />
+            <Text
+              style={{
+                flex: 1,
+                fontSize: 16,
+                fontWeight: activeSpace === s.id ? "700" : "500",
+                color: activeSpace === s.id ? colors.ink : colors.sub,
+              }}
+            >
               {s.name}
             </Text>
             {unread.has(s.id) && activeSpace !== s.id ? <UnreadDot /> : null}
@@ -257,9 +302,9 @@ function Sidebar({ active }: { active: Section }) {
           flexDirection: "row",
           alignItems: "center",
           gap: 10,
-          padding: space.lg,
-          borderTopWidth: 1,
-          borderColor: colors.line,
+          paddingHorizontal: 24,
+          paddingVertical: space.md,
+          minHeight: 64,
         }}
       >
         <Pressable
@@ -269,14 +314,13 @@ function Sidebar({ active }: { active: Section }) {
           accessibilityLabel="Your profile"
           style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10 }}
         >
-          <Avatar id={session?.user.id ?? "me"} name={name} size={28} />
+          <Avatar id={session?.user.id ?? "me"} name={name} size={34} />
           <Text
-            numberOfLines={1}
             style={{
               flex: 1,
-              fontSize: 14,
-              fontWeight: active === "profile" ? "700" : "600",
-              color: active === "profile" ? colors.blue : colors.ink,
+              fontSize: 16,
+              fontWeight: active === "profile" ? "800" : "600",
+              color: colors.ink,
             }}
           >
             {session?.user.name || "You"}
@@ -300,35 +344,80 @@ function NavRow({ icon, label, href, on }: { icon: IconName; label: string; href
       style={({ hovered }: HoverState) => ({
         flexDirection: "row",
         alignItems: "center",
-        gap: 10,
-        paddingVertical: 8,
-        paddingHorizontal: 8,
-        borderRadius: 8,
-        backgroundColor: on ? colors.card : hovered ? colors.hover : "transparent",
-        borderWidth: 1,
-        borderColor: on ? colors.line : "transparent",
+        gap: 12,
+        minHeight: 40,
+        paddingHorizontal: 12,
+        borderRadius: 10,
+        backgroundColor: on ? colors.navOn : hovered ? colors.hover : "transparent",
       })}
     >
-      <Icon name={icon} size={16} color={on ? colors.ink : colors.sub} />
-      <Text style={{ fontSize: 14, fontWeight: on ? "600" : "500", color: on ? colors.ink : colors.sub }}>
+      <Icon name={icon} size={19} color={on ? colors.ink : colors.sub} />
+      <Text style={{ fontSize: 16, fontWeight: on ? "700" : "500", color: on ? colors.ink : colors.sub }}>
         {label}
       </Text>
     </Pressable>
   );
 }
 
+/**
+ * The page around a screen's content, the same on every screen that has no side column: Today's padding
+ * (56 and 36 on a wide screen, 18 and 22 on a phone) and a 760 wide column. Spread it into a ScrollView's
+ * `contentContainerStyle`.
+ */
+export const pageStyle = (wide: boolean, bottom = 48) =>
+  ({
+    paddingHorizontal: wide ? 56 : 18,
+    paddingTop: wide ? 36 : 22,
+    paddingBottom: bottom,
+    maxWidth: wide ? 872 : 760,
+    width: "100%",
+    alignSelf: wide ? "flex-start" : "center",
+  }) as const;
+
 /** A screen's big title row, with optional actions on the right. */
-export function PageHeader({ title, sub, right }: { title: string; sub?: string; right?: ReactNode }) {
+export function PageHeader({
+  title,
+  sub,
+  right,
+  alignBottom = false,
+}: {
+  title: string;
+  sub?: string;
+  right?: ReactNode;
+  /** On a wide screen the actions sit level with the bottom of the title block, as Today's do on the canvas. */
+  alignBottom?: boolean;
+}) {
   const colors = useColors();
+  const wide = useWide();
+  // The canvas's sizes: 46 on a wide screen, 40 on a phone, tight and heavy.
+  const size = wide ? 46 : 40;
+  const subtitle = sub ? <Text style={{ fontSize: 15, color: colors.sub, marginTop: 4 }}>{sub}</Text> : null;
   return (
-    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.md, paddingBottom: space.md }}>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={{ fontSize: 28, fontWeight: "800", letterSpacing: -0.6, color: colors.ink }}>
-          {title}
-        </Text>
-        {sub ? <Text style={{ fontSize: 13, color: colors.sub, marginTop: 2 }}>{sub}</Text> : null}
+    <View style={{ paddingBottom: space.md }}>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: wide ? (alignBottom ? "flex-end" : "flex-start") : "center",
+          gap: space.md,
+        }}
+      >
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text
+            style={{
+              fontSize: size,
+              lineHeight: size * 1.1,
+              fontWeight: "800",
+              letterSpacing: -size * 0.04,
+              color: colors.ink,
+            }}
+          >
+            {title}
+          </Text>
+          {wide ? subtitle : null}
+        </View>
+        {right}
       </View>
-      {right}
+      {wide ? null : subtitle}
     </View>
   );
 }

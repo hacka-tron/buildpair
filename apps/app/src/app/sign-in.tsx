@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
 import { Wordmark } from "../components/kit";
 import { useWide } from "../components/shell";
+import { Text } from "../components/text";
 import { Button, ErrorText, Field, LegalLinks, Screen } from "../components/ui";
 import { authClient } from "../lib/auth";
 import { useDropOpenedInvite } from "../lib/invite";
@@ -179,8 +180,10 @@ export default function SignIn() {
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             flexGrow: 1,
-            justifyContent: wide ? "center" : "flex-end",
+            justifyContent: wide ? "center" : "flex-start",
             padding: space.xl,
+            // On a phone the page starts at the top like every other screen, so its steps do not jump.
+            paddingTop: wide ? space.xl : 22,
             paddingBottom: wide ? space.xl : space.xxl,
           }}
         >
