@@ -48,8 +48,9 @@ export const spaceStorage: SpaceStorage = {
   },
 };
 
-/** After sign-out: keep only changes still waiting to be sent, for when the person who made them is back. */
-export async function clearCopies(): Promise<void> {
+/** After sign-out: keep only changes still waiting to be sent, for when the person who made them is back.
+ * The person named in `keep` (signed in by now) loses nothing. */
+export async function clearCopies(keep = ""): Promise<void> {
   try {
     const db = await open();
     await new Promise<void>((resolve, reject) => {
@@ -61,7 +62,9 @@ export async function clearCopies(): Promise<void> {
         const cursor = req.result;
         if (!cursor) return;
         const { pending } = cursor.value as PersistedSpace;
-        if (pending.length > 0) cursor.update({ confirmed: emptySpace(), pending });
+        if ((cursor.key as string[])[0] === keep) {
+          // Someone signed in now: their copies are theirs to keep.
+        } else if (pending.length > 0) cursor.update({ confirmed: emptySpace(), pending });
         else cursor.delete();
         cursor.continue();
       };

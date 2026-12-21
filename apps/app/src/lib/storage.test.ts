@@ -66,6 +66,18 @@ describe.each([
     expect(await spaceStorage.load("maya", "life")).toBeNull();
     expect((await spaceStorage.load("jordan", "life"))?.pending).toEqual(jordan.pending);
   });
+
+  it("clearing leaves the copies of the person signed in by then alone", async () => {
+    const { spaceStorage, clearCopies } = await load();
+    const jordan = copy("Jordan's first save", ["mine"]);
+    await spaceStorage.save("kai", "life", copy("Kai's view"));
+    await spaceStorage.save("jordan", "life", jordan);
+    await spaceStorage.save("jordan", "work", copy("Jordan's work"));
+    await clearCopies("jordan");
+    expect(await spaceStorage.load("kai", "life")).toBeNull();
+    expect(await spaceStorage.load("jordan", "life")).toEqual(jordan);
+    expect((await spaceStorage.load("jordan", "work"))?.confirmed.name).toBe("Jordan's work");
+  });
 });
 
 it("removes copies saved by earlier versions, which don't say whose they are", async () => {

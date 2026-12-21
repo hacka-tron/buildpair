@@ -35,6 +35,12 @@ type App = { Bindings: Env; Variables: Vars };
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const err = (code: string, error: string) => ({ error, code });
+/** The answer when a request names someone other than the person signed in. `message` is what Better Auth's client shows. */
+const otherPerson = () => {
+  const words =
+    "Someone else is signed in here now. Copy anything you typed, then reload or reopen Buildpair.";
+  return { ...err("other_person", words), message: words };
+};
 
 export const app = new Hono<App>();
 
@@ -461,7 +467,20 @@ async function checkProfile(c: Context<App>, next: Next) {
   }
   return next();
 }
-app.post("/api/auth/update-user", (c, next) => checkProfile(c, next));
+// The app says whose profile this is, so a tab left open for someone who signed out can't change the next
+// person's. Earlier app versions name nobody.
+app.post(
+  "/api/auth/update-user",
+  async (c, next) => {
+    const as = c.req.query("as");
+    if (as !== undefined) {
+      const session = await createAuth(c.env).api.getSession({ headers: c.req.raw.headers });
+      if (session && session.user.id !== as) return c.json(otherPerson(), 401);
+    }
+    return next();
+  },
+  (c, next) => checkProfile(c, next),
+);
 
 // Deleting an account always takes the password, so a phone left signed in can't be used to do it. Better Auth
 // would also accept a recent session alone, or a token from an email we never send.
@@ -524,8 +543,7 @@ app.use("*", async (c, next) => {
   if (!session) return c.json(err("unauthenticated", "Please sign in."), 401);
   // Syncing says whose changes it carries. A browser tab can still be open for someone who signed out.
   const as = c.req.query("as");
-  if (as !== undefined && as !== session.user.id)
-    return c.json(err("other_person", "Someone else is signed in here now. Reload the page."), 401);
+  if (as !== undefined && as !== session.user.id) return c.json(otherPerson(), 401);
   c.set("userId", session.user.id);
   c.set("userName", session.user.name || session.user.email.split("@")[0] || "Someone");
   // Tickets only open a connection. The commands route counts each change once it knows whether it's new.

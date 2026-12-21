@@ -218,6 +218,40 @@ describe("API", () => {
     expect((await maya.post(`/spaces/${id}/commands?as=${me}`, { commands: [cmd] })).status).toBe(200);
   });
 
+  it("checks the named person on every route, and still serves requests that name nobody", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const jordan = await signIn(`jordan-${newId()}@example.com`);
+    const { id } = (await (await maya.post("/spaces", { name: "Life", purpose: "Family" })).json()) as {
+      id: string;
+    };
+    const me = ((await (await maya.get("/me")).json()) as { id: string }).id;
+    const refused = [
+      await jordan.get(`/spaces?as=${me}`),
+      await jordan.post(`/spaces?as=${me}`, { name: "Mine now", purpose: "x" }),
+      await jordan.post(`/spaces/${id}/invites?as=${me}`),
+      await jordan.post(`/spaces/${id}/members/${me}/remove?as=${me}`),
+      await jordan.post(`/me/blocks?as=${me}`, { userId: me }),
+      await jordan.post(`/reports?as=${me}`, { spaceId: id, userId: me, reason: "spam" }),
+      await jordan.post(`/people/${me}/compliments?as=${me}`, { tag: "friendly", on: true }),
+      await jordan.post(`/spaces/${id}/listing?as=${me}`, { on: true }),
+      // An app that has no ID yet still names nobody, and that is refused too.
+      await maya.get("/spaces?as="),
+      await maya.post(`/spaces/${id}/ticket?as=`),
+    ];
+    expect(refused.map((r) => r.status)).toEqual(refused.map(() => 401));
+    expect(await refused[0]!.json()).toEqual({
+      code: "other_person",
+      error: "Someone else is signed in here now. Copy anything you typed, then reload or reopen Buildpair.",
+      message:
+        "Someone else is signed in here now. Copy anything you typed, then reload or reopen Buildpair.",
+    });
+    const spaces = (await (await maya.get("/spaces")).json()) as { spaces: { name: string }[] };
+    expect(spaces.spaces.map((s) => s.name)).toEqual(["Life"]);
+    // An app from before this names nobody and keeps working, as does the right name.
+    expect((await maya.get("/spaces")).status).toBe(200);
+    expect((await maya.get(`/spaces?as=${me}`)).status).toBe(200);
+  });
+
   it("rejects a socket with a tampered ticket", async () => {
     const { maya, spaceId } = await makeSpace();
     const { ticket } = (await (await maya.post(`/spaces/${spaceId}/ticket`)).json()) as { ticket: string };

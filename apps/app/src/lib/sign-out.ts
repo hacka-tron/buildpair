@@ -3,11 +3,12 @@ import { resetBlocks } from "./blocks";
 import { resetSpaces } from "./spaces";
 import { clearCopies, forgetPerson } from "./storage";
 import { flushDeletes } from "./ticks";
-import { stopAllSyncs } from "./use-space";
+import { signedInPerson, stopAllSyncs } from "./use-space";
 
 /** Sign out and clear this device. Offline the request throws, and the device is cleared all the same. */
 export async function signOut() {
   flushDeletes();
+  const leaving = signedInPerson();
   const saved = stopAllSyncs();
   resetSpaces();
   resetBlocks();
@@ -15,7 +16,10 @@ export async function signOut() {
     await authClient.signOut();
   } finally {
     await saved;
-    await clearCopies();
+    // Someone may have signed in while this waited, and their saves are theirs to keep. If the sign-out didn't
+    // go through, the person here is still the one leaving.
+    const now = signedInPerson();
+    await clearCopies(now === leaving ? "" : now);
   }
 }
 

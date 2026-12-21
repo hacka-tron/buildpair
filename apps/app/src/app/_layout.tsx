@@ -5,6 +5,7 @@ import { ActivityIndicator, type GestureResponderEvent, Platform, useColorScheme
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { authClient } from "../lib/auth";
+import { usePerson } from "../lib/person";
 import { pointerSeen, touchEnded, touchMoved, touchStarted } from "../lib/swipe";
 import { PALETTES, PaletteProvider, pickScheme } from "../lib/theme";
 import { useInbox } from "../lib/use-space";
@@ -52,11 +53,13 @@ export default function RootLayout() {
     };
   }, []);
   const { data: session, isPending } = authClient.useSession();
+  // Requests name the person this screen is drawn for, and the screens start again when it changes to someone else.
+  const ready = usePerson(session?.user.id ?? "", !isPending);
   useInbox(session?.user.id ?? "");
   // Only the first check shows the spinner. Later checks (after signing up, say) keep the screen and its state.
   const loaded = useRef(false);
   if (!isPending) loaded.current = true;
-  if (isPending && !loaded.current) {
+  if ((isPending && !loaded.current) || !ready) {
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.bg }}>
         <ActivityIndicator color={colors.blue} />
