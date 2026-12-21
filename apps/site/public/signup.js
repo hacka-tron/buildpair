@@ -1,4 +1,4 @@
-// Account creation on the landing page: name, email and password, then the emailed code that confirms the address. The session cookie is
+// Account creation on the landing page: the email first, then name and password in the same place, then the emailed code that confirms the address. The session cookie is
 // shared across buildpair.app subdomains, so after verifying we send people straight into the app.
 (() => {
   const config = window.BUILDPAIR || {
@@ -17,6 +17,7 @@
   const emailEl = document.getElementById("email");
   const passwordEl = document.getElementById("password");
   const codeEl = document.getElementById("code");
+  const moreEl = form.querySelector("[data-more]");
   let step = "details";
   let resendAt = 0;
   let busy = false;
@@ -25,7 +26,7 @@
   if (config.googleEnabled) for (const el of document.querySelectorAll("[data-google]")) el.hidden = false;
   for (const a of document.querySelectorAll("[data-focus-signup]")) {
     a.addEventListener("click", () =>
-      setTimeout(() => (step === "details" ? nameEl : codeEl).focus({ preventScroll: true }), 350),
+      setTimeout(() => (step === "details" ? emailEl : codeEl).focus({ preventScroll: true }), 350),
     );
   }
 
@@ -90,7 +91,17 @@
     if (busy) return;
     showError("");
     try {
-      if (step === "details") {
+      if (step === "details" && moreEl.hidden) {
+        // First tap of "Start free": check the email, then ask for the name and password in the same place.
+        if (!/^\S+@\S+\.\S+$/.test(emailEl.value.trim()))
+          return showError("That email doesn't look right. Check it and try again.");
+        moreEl.hidden = false;
+        form.querySelector("[data-have-account]").hidden = false;
+        const button = steps.details.querySelector('button[type="submit"]');
+        button.dataset.label = "Create account";
+        button.textContent = "Create account";
+        nameEl.focus();
+      } else if (step === "details") {
         if (!nameEl.value.trim()) return showError("Add your name so your people know it's you.");
         if (!/^\S+@\S+\.\S+$/.test(emailEl.value.trim()))
           return showError("That email doesn't look right. Check it and try again.");

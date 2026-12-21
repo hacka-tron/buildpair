@@ -48,4 +48,70 @@ describe("landing site", () => {
       expect(real.headers.get("x-robots-tag")).toBeNull();
     }
   });
+
+  describe("the landing page", () => {
+    const page = async (path = "/") => (await SELF.fetch(`http://localhost${path}`)).text();
+
+    it("has one h1, no repeated ids and no inline script or style", async () => {
+      const html = await page();
+      expect(html.match(/<h1[ >]/g)).toHaveLength(1);
+      const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(html).not.toMatch(/<script(?![^>]*\bsrc=)/);
+      expect(html).not.toMatch(/\sstyle=/);
+      expect(html).not.toMatch(/<style/);
+    });
+
+    it("makes no requests to other sites", async () => {
+      for (const path of ["/", "/privacy", "/terms"]) {
+        const html = await page(path);
+        expect(html).not.toMatch(/(?:src|href)="https?:\/\/(?!buildpair\.app)/);
+        expect(html).not.toMatch(/fonts\.(googleapis|gstatic)/);
+      }
+      const css = await page("/styles.css");
+      expect(css).not.toMatch(/https?:\/\//);
+    });
+
+    it("serves both typefaces and their licenses itself", async () => {
+      const css = await page("/styles.css");
+      const files = [...css.matchAll(/url\("([^"]+)"\)/g)].map((m) => m[1] as string);
+      expect(files).toHaveLength(4);
+      for (const file of files) {
+        const res = await SELF.fetch(`http://localhost${file}`);
+        expect(res.status, file).toBe(200);
+        expect(new TextDecoder().decode((await res.arrayBuffer()).slice(0, 4)), file).toBe("wOF2");
+      }
+      for (const name of ["schibsted-grotesk", "source-serif-4"])
+        expect(await page(`/fonts/${name}-OFL.txt`)).toContain("SIL Open Font License");
+      expect(await page()).toContain('href="/fonts/schibsted-grotesk-latin.woff2"');
+    });
+
+    it("keeps the sign-up fields, sign-in links and the tick button", async () => {
+      const html = await page();
+      for (const id of ["name", "email", "password", "code", "signup-form", "resend", "back"]) {
+        expect(html).toContain(`id="${id}"`);
+      }
+      expect(html).toContain('href="/sign-in"');
+      expect(html).toContain('aria-pressed="false"');
+      expect(html).toContain("/try.js");
+    });
+
+    it("keeps the link preview tags", async () => {
+      const html = await page();
+      expect(html).toContain('property="og:title" content="Buildpair"');
+      expect(html).toContain('name="description"');
+      expect(html).toContain('property="og:url"');
+    });
+
+    it("sets every color, radius and outline width in custom properties", async () => {
+      const css = await page("/styles.css");
+      const afterTokens = css.slice(css.indexOf("*,\n*::before"));
+      expect(afterTokens).not.toMatch(/border-radius:\s*\d/);
+      expect(afterTokens).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
+      expect(afterTokens).not.toMatch(/border(?:-\w+)?:\s*[1-9]\d*(?:\.\d+)?px/);
+      expect(afterTokens).not.toMatch(/font-family:\s*["']/);
+      expect(css).toContain("prefers-color-scheme: dark");
+      expect(css).toContain("prefers-reduced-motion");
+    });
+  });
 });
