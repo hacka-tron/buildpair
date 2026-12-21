@@ -6,6 +6,7 @@ import { Pressable, ScrollView, View } from "react-native";
 import { ItemSheet } from "../components/item-sheet";
 import {
   Avatar,
+  BlockedNotice,
   Card,
   Chip,
   ChipRow,
@@ -103,7 +104,15 @@ function Today() {
     const list = spaces ?? [];
     const allLoaded = spaces !== null && list.every((s) => (views[s.id]?.seq ?? 0) > 0);
     if (!blocksLoaded)
-      return { notes: [], quiet: [], alone: false, noSpaces: false, loading: true, settled: false };
+      return {
+        notes: [],
+        quiet: [],
+        alone: false,
+        noSpaces: false,
+        loading: true,
+        settled: false,
+        held: true,
+      };
     const others = othersIn(list, views, userId, blocked);
     const loading = spaces === null || (others === 0 && !allLoaded);
     return {
@@ -339,7 +348,15 @@ function Today() {
         >
           {header}
           <ErrorText>{error || problem}</ErrorText>
-          {!peopleWidth ? <QuietLine person={yourPeople.quiet[0]} onSayHi={sayHi} /> : null}
+          {!peopleWidth ? (
+            yourPeople.held ? (
+              <View style={{ marginTop: 16 }}>
+                <BlockedNotice />
+              </View>
+            ) : (
+              <QuietLine person={yourPeople.quiet[0]} onSayHi={sayHi} />
+            )
+          ) : null}
           {spaces && spaces.length === 0 ? <FirstRun /> : null}
           {late.length ? (
             <View

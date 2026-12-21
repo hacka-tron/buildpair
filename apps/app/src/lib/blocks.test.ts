@@ -11,7 +11,7 @@ const api = vi.hoisted(() => ({
 vi.mock("./api", () => api);
 /** The device's small saved values, by key. */
 const saved = vi.hoisted(() => new Map<string, string>());
-const slowRead = vi.hoisted(() => ({ wait: null as Promise<void> | null }));
+const slowRead = vi.hoisted(() => ({ wait: null as Promise<void> | null, failWrites: false }));
 vi.mock("./storage", () => ({
   kvStorage: {
     get: async (k: string) => {
@@ -19,7 +19,11 @@ vi.mock("./storage", () => ({
       await slowRead.wait;
       return value;
     },
-    set: async (k: string, v: string) => void saved.set(k, v),
+    set: async (k: string, v: string) => {
+      if (slowRead.failWrites) throw new Error("disk full");
+      saved.set(k, v);
+    },
+    remove: async (k: string) => void saved.delete(k),
   },
 }));
 
@@ -169,6 +173,7 @@ describe("the blocked list kept on the device", () => {
     api.drawnPerson.mockReturnValue("maya");
     saved.clear();
     slowRead.wait = null;
+    slowRead.failWrites = false;
     resetBlocks();
   });
   afterEach(() => {
@@ -216,11 +221,20 @@ describe("the blocked list kept on the device", () => {
     expect(JSON.parse(saved.get("blocks:maya")!)).toEqual(["jordan"]);
   });
 
-  it("is not overwritten by a block made before the list is known", async () => {
+  it("is removed, not left old, by a block made before the list is known", async () => {
     saved.set("blocks:maya", JSON.stringify(["jordan", "kim"]));
     api.blockPerson.mockResolvedValue({ ok: true });
     await block("sam");
-    expect(JSON.parse(saved.get("blocks:maya")!)).toEqual(["jordan", "kim"]);
+    expect(saved.has("blocks:maya")).toBe(false);
+  });
+
+  it("is removed when saving the new list fails, so the old one is never trusted later", async () => {
+    saved.set("blocks:maya", JSON.stringify(["jordan"]));
+    api.listBlocks.mockResolvedValueOnce(list("kim"));
+    slowRead.failWrites = true;
+    await refreshBlocks();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(saved.has("blocks:maya")).toBe(false);
   });
 
   it("never applies to another person", async () => {

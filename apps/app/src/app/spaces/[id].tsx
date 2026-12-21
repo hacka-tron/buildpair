@@ -30,6 +30,7 @@ import { block, unblock, useBlocked } from "../../lib/blocks";
 import { cheersByItem } from "../../lib/cheers";
 import { dueLabel, localToday, namesLine, personName } from "../../lib/format";
 import { goalProgress, pickGoal, toDoCount } from "../../lib/goal";
+import { peopleLabel } from "../../lib/hold-back";
 import { onRequestsChanged } from "../../lib/request-notices";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
 import { sparkFor, sparkLabel } from "../../lib/spark";
@@ -205,6 +206,7 @@ export default function SpaceScreen() {
         ) : null
       }
       focusAdd={addFocus}
+      blocksKnown={blocksKnown}
       spaceName={name}
       today={today}
       view={view}
@@ -251,6 +253,7 @@ export default function SpaceScreen() {
       blocked={blocked}
       connected={connected}
       loaded={view.seq > 0}
+      blocksKnown={blocksKnown}
       typing={typing}
       onNudge={nudge}
       onReport={(m) => setPerson({ userId: m.authorId, messageId: m.id })}
@@ -333,22 +336,26 @@ export default function SpaceScreen() {
       ) : null}
       {peopleOpen && !wide ? (
         <Sheet visible onClose={() => setPeopleOpen(false)} title="People" wide={false}>
-          <People
-            members={members}
-            online={online}
-            userId={userId}
-            spaceId={id}
-            ending={view.endings[userId] ?? ""}
-            onEnding={setEnding}
-            onInvite={() => {
-              setPeopleOpen(false);
-              setInviting(true);
-            }}
-            onPerson={(uid) => {
-              setPeopleOpen(false);
-              setPerson({ userId: uid });
-            }}
-          />
+          {blocksKnown ? (
+            <People
+              members={members}
+              online={online}
+              userId={userId}
+              spaceId={id}
+              ending={view.endings[userId] ?? ""}
+              onEnding={setEnding}
+              onInvite={() => {
+                setPeopleOpen(false);
+                setInviting(true);
+              }}
+              onPerson={(uid) => {
+                setPeopleOpen(false);
+                setPerson({ userId: uid });
+              }}
+            />
+          ) : (
+            <BlockedNotice />
+          )}
         </Sheet>
       ) : null}
       {settings ? (
@@ -461,7 +468,7 @@ export default function SpaceScreen() {
           {flame ? (
             <Text style={{ flexShrink: 0, fontSize: 17, fontWeight: "700", color: colors.ink }}>{flame}</Text>
           ) : null}
-          {faces.length ? (
+          {blocksKnown && faces.length ? (
             <View
               accessible
               accessibilityLabel={`${faces.length} ${faces.length === 1 ? "person" : "people"}: ${faces.map((m) => (m.userId === userId ? "You" : m.name)).join(", ")}`}
@@ -489,16 +496,18 @@ export default function SpaceScreen() {
             contentContainerStyle={{ paddingVertical: 22, paddingHorizontal: 26, gap: space.xl }}
           >
             {itemsPanel}
-            <People
-              members={members}
-              online={online}
-              userId={userId}
-              spaceId={id}
-              ending={view.endings[userId] ?? ""}
-              onEnding={setEnding}
-              onInvite={() => setInviting(true)}
-              onPerson={(uid) => setPerson({ userId: uid })}
-            />
+            {blocksKnown ? (
+              <People
+                members={members}
+                online={online}
+                userId={userId}
+                spaceId={id}
+                ending={view.endings[userId] ?? ""}
+                onEnding={setEnding}
+                onInvite={() => setInviting(true)}
+                onPerson={(uid) => setPerson({ userId: uid })}
+              />
+            ) : null}
           </ScrollView>
         </View>
         {sheets}
@@ -532,7 +541,7 @@ export default function SpaceScreen() {
           <Pressable
             onPress={() => setPeopleOpen(true)}
             accessibilityRole="button"
-            accessibilityLabel={`${name}, ${peopleDescription}. Open the people in this space.`}
+            accessibilityLabel={peopleLabel(name, peopleDescription, blocksKnown)}
             style={{ flex: 1, minWidth: 0, marginLeft: 10, minHeight: 44, justifyContent: "center" }}
           >
             <Text
@@ -617,6 +626,8 @@ function finishedMeta(item: Item, today: string): string {
 
 /** The space's to-do list: the goal on top (wide screens), "To do", the rows, then "Add to this space". */
 function ItemsPanel(props: {
+  /** False while others' to-dos are held back: "Nothing here yet" would be untrue. */
+  blocksKnown: boolean;
   items: Item[];
   /** Finished today: they stay in the list under the open ones, with who cheered. */
   finishedToday: Item[];
@@ -676,7 +687,7 @@ function ItemsPanel(props: {
   const nothing = props.items.length + props.finishedToday.length + props.finished.length === 0;
   const body = (
     <>
-      {nothing ? (
+      {!props.blocksKnown ? null : nothing ? (
         <Text style={{ fontSize: 15, color: colors.sub, paddingVertical: space.sm }}>Nothing here yet.</Text>
       ) : props.items.length === 0 && props.finishedToday.length === 0 ? (
         <Text style={{ fontSize: 15, color: colors.sub, paddingVertical: space.sm }}>Nothing open.</Text>

@@ -110,7 +110,20 @@ export const kvStorage = {
     try {
       localStorage.setItem(`buildpair:${key}`, value);
     } catch {
-      // Storage full or blocked: read positions just won't survive a reload.
+      // Storage full or blocked: read positions just won't survive a reload. An older value is removed so
+      // it is never mistaken for this one later.
+      try {
+        localStorage.removeItem(`buildpair:${key}`);
+      } catch {
+        // Nothing more to do.
+      }
+    }
+  },
+  async remove(key: string): Promise<void> {
+    try {
+      localStorage.removeItem(`buildpair:${key}`);
+    } catch {
+      // Storage unavailable: nothing was saved.
     }
   },
 };

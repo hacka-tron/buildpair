@@ -1,7 +1,7 @@
 import { applyEvent, emptySpace, type SpaceState } from "@buildpair/domain";
 import type { Item, Message } from "@buildpair/protocol";
 import { expect, it } from "vitest";
-import { holdBack } from "./hold-back";
+import { holdBack, openSummary, peopleLabel } from "./hold-back";
 
 const ME = "maya";
 const THEM = "jordan";
@@ -70,4 +70,12 @@ it("keeps the person's own things and the space's name, and leaves the original 
   expect(held.members[ME]?.name).toBe("Maya");
   expect(full.messages).toHaveLength(3);
   expect(Object.keys(full.members)).toHaveLength(2);
+});
+
+it("says nothing about how many things are open or who is there until the blocked list is known", () => {
+  expect(openSummary(0, "Get fit", false)).toBe("Get fit");
+  expect(openSummary(0, "Get fit", true)).toBe("Nothing open · Get fit");
+  expect(openSummary(2, "Get fit", true)).toBe("2 things open · Get fit");
+  expect(peopleLabel("Life", "Jordan", false)).not.toMatch(/Jordan|people:|alone|only/i);
+  expect(peopleLabel("Life", "Jordan", true)).toContain("Jordan");
 });

@@ -110,6 +110,8 @@ export function Chat(props: {
   connected: boolean;
   /** Whether the space has loaded: until then sending is off. */
   loaded: boolean;
+  /** False while others' lines are held back: "No messages yet" would be untrue. */
+  blocksKnown: boolean;
   /** Other people typing now. */
   typing: readonly string[];
   onReport: (message: Message) => void;
@@ -243,9 +245,11 @@ export function Chat(props: {
           }}
           ListFooterComponentStyle={{ zIndex: 0 }}
           ListEmptyComponent={
-            <Text style={{ fontSize: 14, color: colors.sub, textAlign: "center", padding: space.xl }}>
-              No messages yet. Say hello, or tick something off to post it here.
-            </Text>
+            props.blocksKnown ? (
+              <Text style={{ fontSize: 14, color: colors.sub, textAlign: "center", padding: space.xl }}>
+                No messages yet. Say hello, or tick something off to post it here.
+              </Text>
+            ) : null
           }
           renderItem={({ item: r }) =>
             r.kind === "day" ? (

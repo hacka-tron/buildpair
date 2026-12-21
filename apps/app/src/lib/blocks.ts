@@ -51,7 +51,13 @@ function retryLater() {
 /** Keeps the list for this person. Called only with an answer that is theirs. */
 function keep(who: string, list: ReadonlySet<string>) {
   if (!who) return;
-  kvStorage.set(blocksKey(who), JSON.stringify([...list])).catch(() => undefined);
+  // If it can't be saved, the older one goes, so it is never trusted later.
+  kvStorage.set(blocksKey(who), JSON.stringify([...list])).catch(() => forget(who));
+}
+
+/** Removes the kept list, when it is no longer true or can't be brought up to date. */
+function forget(who: string) {
+  if (who) kvStorage.remove(blocksKey(who)).catch(() => undefined);
 }
 
 /** The kept list as user IDs, or null when it is missing or damaged (then we wait for the server). */
@@ -135,8 +141,9 @@ function changed(mine: number, who: string, next: ReadonlySet<string>) {
   if (mine !== epoch || who !== drawnPerson()) return;
   version += 1;
   set(next);
-  // Kept only when the whole list is known: a guess would replace the real one.
+  // Kept only when the whole list is known: a guess would replace the real one, and the older list is now wrong.
   if (loaded) keep(who, next);
+  else forget(who);
 }
 
 export async function block(userId: string): Promise<void> {

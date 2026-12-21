@@ -3,7 +3,7 @@ import { Pressable, useWindowDimensions, View } from "react-native";
 import { noteStyle } from "../lib/fonts";
 import { firstName, type Note, peopleWidthFor, type QuietPerson, quietFor } from "../lib/people";
 import { radius, space, useColors } from "../lib/theme";
-import { Avatar } from "./kit";
+import { Avatar, BlockedNotice } from "./kit";
 import { Text } from "./text";
 import { Button } from "./ui";
 
@@ -21,6 +21,8 @@ export interface PeopleView {
   loading: boolean;
   /** Everything has loaded, so "nothing new" is true rather than a guess. */
   settled: boolean;
+  /** We don't know who is blocked, so other people are left out: the column says why. */
+  held?: boolean;
 }
 
 /**
@@ -39,7 +41,7 @@ export function PeopleColumn(props: {
   onActivity: () => void;
 }) {
   const colors = useColors();
-  const { notes, quiet, alone, noSpaces, loading, settled } = props.people;
+  const { notes, quiet, alone, noSpaces, loading, settled, held } = props.people;
   const showQuiet = props.withQuiet !== false;
   const empty = notes.length === 0 && (!showQuiet || quiet.length === 0);
   return (
@@ -50,7 +52,11 @@ export function PeopleColumn(props: {
       >
         Your people
       </Text>
-      {loading ? null : alone ? (
+      {loading ? (
+        held ? (
+          <BlockedNotice />
+        ) : null
+      ) : alone ? (
         <Panel>
           <Text style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>Nobody here yet</Text>
           <Text style={{ fontSize: 15, lineHeight: 21, color: colors.sub }}>

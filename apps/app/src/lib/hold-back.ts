@@ -34,3 +34,17 @@ export function holdBack(view: SpaceState, userId: string): SpaceState {
     undone: {},
   };
 }
+
+/** What Spaces says about a space's open things. Not a count at all while others' to-dos are held back. */
+export function openSummary(open: number, purpose: string, known: boolean): string {
+  if (!known) return purpose;
+  const left = open === 0 ? "Nothing open" : `${open} ${open === 1 ? "thing" : "things"} open`;
+  return `${left} · ${purpose}`;
+}
+
+/** The spoken label for who is in a space. It says nothing about who is there until we know. */
+export function peopleLabel(name: string, people: string, known: boolean): string {
+  return known
+    ? `${name}, ${people}. Open the people in this space.`
+    : `${name}. Open the people in this space.`;
+}

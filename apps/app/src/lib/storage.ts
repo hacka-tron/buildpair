@@ -72,4 +72,7 @@ export const kvStorage = {
   async set(key: string, value: string): Promise<void> {
     await database().runAsync("INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)", key, value);
   },
+  async remove(key: string): Promise<void> {
+    await database().runAsync("DELETE FROM kv WHERE key = ?", key);
+  },
 };

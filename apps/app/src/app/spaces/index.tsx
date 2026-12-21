@@ -9,6 +9,7 @@ import { Button, ErrorText, Field } from "../../components/ui";
 import { authClient } from "../../lib/auth";
 import { useBlockedState } from "../../lib/blocks";
 import { ago } from "../../lib/format";
+import { openSummary } from "../../lib/hold-back";
 import { addSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
 import { space, useColors } from "../../lib/theme";
 import { useUnread } from "../../lib/unread";
@@ -121,7 +122,7 @@ export default function Spaces() {
                 {unread.has(s.id) ? <UnreadDot /> : null}
               </View>
               <Text numberOfLines={1} style={{ fontSize: 13, color: colors.sub }}>
-                {summary(open.length, s.purpose)}
+                {openSummary(open.length, s.purpose, blocksKnown)}
               </Text>
               {people.length > 1 ? <Faces people={people} size={20} max={5} /> : null}
             </View>
@@ -138,11 +139,6 @@ export default function Spaces() {
       />
     </Shell>
   );
-}
-
-function summary(open: number, purpose: string) {
-  const left = open === 0 ? "Nothing open" : `${open} ${open === 1 ? "thing" : "things"} open`;
-  return `${left} · ${purpose}`;
 }
 
 function NewSpace({ visible, wide, onClose }: { visible: boolean; wide: boolean; onClose: () => void }) {
