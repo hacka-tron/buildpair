@@ -478,6 +478,7 @@ export class SpaceRoom extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       sql.exec("DELETE FROM outbox WHERE actor_id = ?", userId);
       sql.exec("DELETE FROM moves WHERE actor_id = ?", userId);
+      sql.exec("DELETE FROM pending_counts WHERE user_id = ?", userId);
       const rows = sql
         .exec<{ move_id: string; lines: string }>(
           "SELECT move_id, lines FROM outbox WHERE lines IS NOT NULL AND lines LIKE ?",
@@ -1150,7 +1151,7 @@ export class SpaceRoom extends DurableObject<Env> {
 
   /**
    * Each waiting goal is counted once its try comes up. The next try is saved before the write, so a room that
-   * stops mid-write tries again by alarm, later each time. If D1 applies a count and the answer is lost, the
+   * stops mid-write tries again by alarm, later each time. If D1 applies a count and the answer is lost (or the room stops right then), the
    * retry counts that goal once more (one too many, rare; there is no place to keep a "counted" mark without a
    * D1 migration). Goals that went private, were deleted or reopened, and owners who no longer exist, are dropped.
    */

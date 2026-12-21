@@ -2,7 +2,7 @@ import { env, evictDurableObject, runDurableObjectAlarm, runInDurableObject } fr
 import { newId } from "@buildpair/domain";
 import { describe, expect, it } from "vitest";
 import type { SpaceRoom } from "../src/space-room";
-import { type Client, command, signIn } from "./helpers";
+import { type Client, command, join, signIn } from "./helpers";
 
 async function setup() {
   const maya = await signIn(`maya-${newId()}@example.com`);
@@ -176,5 +176,25 @@ describe("counting finished goals", () => {
     await finish(maya, spaceId);
     await settle(stub);
     expect(await counted(mayaId)).toBe(1);
+  });
+
+  it("forgets what still had to be counted for a person who is erased", async () => {
+    const { maya, spaceId, stub } = await setup();
+    const jordan = await signIn(`jordan-${newId()}@example.com`);
+    const { id: jordanId } = (await (await jordan.get("/me")).json()) as { id: string };
+    await join(maya, jordan, spaceId);
+    const restore = await failCounts(jordanId);
+    const waiting = () =>
+      runInDurableObject(stub, (_room, state) =>
+        state.storage.sql.exec("SELECT seq FROM pending_counts WHERE user_id = ?", jordanId).toArray(),
+      );
+    try {
+      await finish(jordan, spaceId);
+      expect(await waiting()).toHaveLength(1);
+      await stub.eraseMember(jordanId);
+      expect(await waiting()).toEqual([]);
+    } finally {
+      await restore();
+    }
   });
 });
