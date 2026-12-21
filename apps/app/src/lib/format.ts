@@ -20,6 +20,12 @@ export function ago(iso: string, now = Date.now()): string {
   return then.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+/** The exact time of day a message was sent, in the viewer's own time zone: "1:50 PM". */
+export function clockTime(iso: string): string {
+  const d = new Date(iso);
+  return timeLabel(`${d.getHours()}:${d.getMinutes()}`);
+}
+
 /** "15:30" as "3:30 PM". */
 export function timeLabel(time: string): string {
   const [h = 0, m = 0] = time.split(":").map(Number);
@@ -53,6 +59,16 @@ function dayLabel(dueOn: string, today: string): { text: string; late: boolean }
   const date = new Date(`${dueOn}T12:00:00`);
   if (diff > 1 && diff < 7) return { text: date.toLocaleDateString(undefined, { weekday: "short" }), late };
   return { text: date.toLocaleDateString(undefined, { month: "short", day: "numeric" }), late };
+}
+
+/** The other people in a space: "Only you", "Jordan", "Jordan and Priya", "Jordan, Priya and Sam", "Jordan, Priya and 2 others". */
+export function namesLine(others: string[]): string {
+  const [a, b, c] = others;
+  if (!a) return "Only you";
+  if (!b) return a;
+  if (!c) return `${a} and ${b}`;
+  if (others.length === 3) return `${a}, ${b} and ${c}`;
+  return `${a}, ${b} and ${others.length - 2} others`;
 }
 
 /** "You", "You and Jordan", "You, Jordan and 3 friends" */

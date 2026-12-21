@@ -1,6 +1,6 @@
 import type { SpaceState } from "@buildpair/domain";
 import type { InboxClientMessage, ReadPositions } from "@buildpair/protocol";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { kvStorage } from "./storage";
 
 /**
@@ -192,4 +192,39 @@ export function useUnread(
     }
   }, [ids, views, userId, blocked, positions]);
   return new Set(ids.filter((id) => isUnread(positions[id], views[id], userId, blocked)));
+}
+
+/** The read position a space had when it was opened, and whether it has been taken yet. */
+export type OpenedAt = { spaceId: string; settled: boolean; at: number | undefined };
+
+/**
+ * Take the saved position once, the first moment the space has loaded and the saved positions have too.
+ * Marking the space read afterwards doesn't change it, so the "new messages" line holds its place while the
+ * chat is open. A different space starts again.
+ */
+export function captureOpenedAt(
+  prev: OpenedAt | undefined,
+  spaceId: string,
+  ready: boolean,
+  position: number | undefined,
+): OpenedAt {
+  const cur = prev?.spaceId === spaceId ? prev : { spaceId, settled: false, at: undefined };
+  if (cur.settled || !ready) return cur;
+  return { spaceId, settled: true, at: position };
+}
+
+/**
+ * Where this person had read to when they opened the space (`at`, undefined for a space they never read),
+ * and whether that is known yet (`settled`). Mark the space read only once it is.
+ */
+export function useReadAtOpen(spaceId: string, userId: string, loaded: boolean) {
+  const positions = useReadPositions(userId);
+  const held = useRef<OpenedAt | undefined>(undefined);
+  held.current = captureOpenedAt(
+    held.current,
+    spaceId,
+    loaded && owner === userId && ready,
+    positions[spaceId],
+  );
+  return held.current;
 }

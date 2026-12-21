@@ -1,3 +1,4 @@
+import type { ComponentRef, Ref } from "react";
 import {
   Text as NativeText,
   TextInput as NativeTextInput,
@@ -16,6 +17,15 @@ export function Text({ style, ...rest }: TextProps) {
   return <NativeText style={withTypeface(StyleSheet.flatten(style) ?? {})} {...rest} />;
 }
 
-export function TextInput({ style, ...rest }: TextInputProps) {
-  return <NativeTextInput style={withTypeface((StyleSheet.flatten(style) ?? {}) as TextStyle)} {...rest} />;
+/** What a ref to the app's `TextInput` holds (to call `focus()` on it). */
+export type TextInputHandle = ComponentRef<typeof NativeTextInput>;
+
+export function TextInput({ style, ref, ...rest }: TextInputProps & { ref?: Ref<TextInputHandle> }) {
+  return (
+    <NativeTextInput
+      ref={ref}
+      style={withTypeface((StyleSheet.flatten(style) ?? {}) as TextStyle)}
+      {...rest}
+    />
+  );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, dueLabel, localToday, peopleLine, timeLabel } from "./format";
+import { ago, clockTime, dueLabel, localToday, namesLine, peopleLine, timeLabel } from "./format";
 
 describe("format", () => {
   it("writes local dates as YYYY-MM-DD", () => {
@@ -19,6 +19,19 @@ describe("format", () => {
     expect(timeLabel("00:05")).toBe("12:05 AM");
     expect(timeLabel("12:00")).toBe("12:00 PM");
     expect(timeLabel("09:00")).toBe("9:00 AM");
+  });
+
+  it("writes the exact time a message was sent", () => {
+    expect(clockTime(new Date(2026, 11, 21, 13, 50).toISOString())).toBe("1:50 PM");
+    expect(clockTime(new Date(2026, 11, 21, 0, 5).toISOString())).toBe("12:05 AM");
+  });
+
+  it("names the other people for a space's header", () => {
+    expect(namesLine([])).toBe("Only you");
+    expect(namesLine(["Jordan"])).toBe("Jordan");
+    expect(namesLine(["Jordan", "Priya"])).toBe("Jordan and Priya");
+    expect(namesLine(["Jordan", "Priya", "Sam"])).toBe("Jordan, Priya and Sam");
+    expect(namesLine(["Jordan", "Priya", "Sam", "Kim", "Lee"])).toBe("Jordan, Priya and 3 others");
   });
 
   it("says how long ago something happened", () => {

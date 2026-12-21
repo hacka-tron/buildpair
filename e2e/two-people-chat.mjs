@@ -52,11 +52,11 @@ try {
   await maya.keyboard.type("Family, health and the house");
   await maya.getByText("Create space").click(); // opens the new space
   await maya.getByText(/\(you\)/).waitFor(); // the space has loaded
-  await maya.getByPlaceholder("+ Add to Life").fill("Pick up kids");
-  await maya.getByPlaceholder("+ Add to Life").press("Enter");
+  await maya.getByPlaceholder("Add to this space").fill("Pick up kids");
+  await maya.getByPlaceholder("Add to this space").press("Enter");
   // The box reads a repeat from the words, and the new to-do keeps it.
-  await maya.getByPlaceholder("+ Add to Life").fill("Water plants every 3 days");
-  await maya.getByPlaceholder("+ Add to Life").press("Enter");
+  await maya.getByPlaceholder("Add to this space").fill("Water plants every 3 days");
+  await maya.getByPlaceholder("Add to this space").press("Enter");
   await maya.getByLabel("Every 3 days").waitFor();
   await maya.getByText("Invite", { exact: true }).click();
   await maya.getByText("Make an invite link").click();
@@ -81,10 +81,10 @@ try {
   await maya.reload();
   await maya.getByText(/\(you\)/).waitFor();
   await jordan.goto(`${WEB}/spaces/${spaceId}`);
-  await jordan.getByPlaceholder("Message Life…").waitFor();
+  await jordan.getByPlaceholder("Message Life").waitFor();
 
-  await maya.getByPlaceholder("Message Life…").fill("Flights booked!");
-  await maya.getByPlaceholder("Message Life…").press("Enter");
+  await maya.getByPlaceholder("Message Life").fill("Flights booked!");
+  await maya.getByPlaceholder("Message Life").press("Enter");
   await jordan.getByText("Flights booked!").waitFor({ timeout: 5000 });
   await jordan.getByText("Flights booked!").hover();
   await jordan.getByLabel("React 🔥").click();

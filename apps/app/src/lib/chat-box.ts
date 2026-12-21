@@ -12,7 +12,7 @@ export function chatBox(input: { loaded: boolean; draft: string; spaceName: stri
   return {
     body: input.loaded && body ? body : null,
     placeholder: input.loaded
-      ? `Message ${input.spaceName || "the space"}…`
+      ? `Message ${input.spaceName || "the space"}`
       : "Loading… you can send in a moment",
   };
 }
