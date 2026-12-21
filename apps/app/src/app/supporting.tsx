@@ -29,7 +29,7 @@ export default function Supporting() {
   const views = useVisibleViews(ids, userId);
   const unread = useUnread(ids, views, userId, blocked, blocksKnown);
   const [collapsed, setCollapsed] = useState(false);
-  const quiet = checkIns(theirs, views);
+  const quiet = checkIns(theirs, views, Date.now(), blocked);
   const rows = supportedRows(theirs, views, userId, blocked);
   const open = (id: string) => router.push({ pathname: "/spaces/[id]", params: { id } });
 

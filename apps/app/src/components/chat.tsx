@@ -125,7 +125,10 @@ export function Chat(props: {
   const [draft, setDraft] = useState("");
   const [focused, setFocused] = useState(false);
   const [picker, setPicker] = useState<string | null>(null);
-  const nudge = useMemo(() => nudgeFor(props.view, props.userId), [props.view, props.userId]);
+  const nudge = useMemo(
+    () => nudgeFor(props.view, props.userId, Date.now(), props.blocked),
+    [props.view, props.userId, props.blocked],
+  );
   const [nudgeHidden, setNudgeHidden] = useState(false);
   const lastTyping = useRef(0);
   // Never yourself, never someone you blocked, and only people still in the space.

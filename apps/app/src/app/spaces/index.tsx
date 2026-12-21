@@ -9,7 +9,7 @@ import { Button, ErrorText, Field } from "../../components/ui";
 import { authClient } from "../../lib/auth";
 import { useBlockedState } from "../../lib/blocks";
 import { ago } from "../../lib/format";
-import { openSummary } from "../../lib/hold-back";
+import { lastLine, openSummary, shownMembers } from "../../lib/hold-back";
 import { addSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
 import { space, useColors } from "../../lib/theme";
 import { useUnread } from "../../lib/unread";
@@ -41,8 +41,12 @@ export default function Spaces() {
       const view = views[s.id];
       const items = Object.values(view?.items ?? {}).filter((i) => !i.parentId);
       const open = items.filter((i) => i.status === "open");
-      const last = view?.messages[view.messages.length - 1];
-      const people = Object.values(view?.members ?? {}).map((m) => ({ id: m.userId, name: m.name }));
+      // The time of the newest line from you or someone you haven't blocked, and no face of a blocked person.
+      const last = lastLine(view, blocked);
+      const people = shownMembers(Object.values(view?.members ?? {}), userId, blocked).map((m) => ({
+        id: m.userId,
+        name: m.name,
+      }));
       return { s, open, last, people };
     })
     .sort((a, b) => (b.last?.createdAt ?? "").localeCompare(a.last?.createdAt ?? ""));

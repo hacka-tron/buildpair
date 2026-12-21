@@ -33,19 +33,21 @@ const ownerOf = (view: SpaceState | undefined) =>
 
 /**
  * Spaces you support whose owner has gone quiet: they have something open and shared, and haven't
- * posted, ticked or skipped anything for a week. Shown only to supporters, never to the owner.
+ * posted, ticked or skipped anything for a week. Shown only to supporters, never to the owner. A space
+ * whose owner you blocked asks nothing of you.
  */
 export function checkIns(
   spaces: readonly SpaceSummary[],
   views: Record<string, SpaceState | undefined>,
   now = Date.now(),
+  blocked: ReadonlySet<string> = new Set(),
 ): CheckIn[] {
   const out: CheckIn[] = [];
   for (const s of spaces) {
     if (s.role !== "supporter") continue;
     const view = views[s.id];
     const owner = ownerOf(view);
-    if (!view || !owner) continue;
+    if (!view || !owner || blocked.has(owner.userId)) continue;
     const working = Object.values(view.items).some(
       (i) => i.ownerId === owner.userId && i.status === "open" && i.visibility === "space" && !i.parentId,
     );
@@ -73,7 +75,10 @@ export function checkIns(
   return out.sort((a, b) => b.quietDays - a.quietDays);
 }
 
-/** One row per space someone else shares with you, newest activity first. */
+/**
+ * One row per space someone else shares with you, newest activity first. When you blocked the owner the row
+ * keeps the space's name and carries no owner, so there is no name or face of theirs to show.
+ */
 export function supportedRows(
   spaces: readonly SpaceSummary[],
   views: Record<string, SpaceState | undefined>,
@@ -84,7 +89,8 @@ export function supportedRows(
     .filter((s) => s.role === "supporter")
     .map((s) => {
       const view = views[s.id];
-      const owner = ownerOf(view);
+      const found = ownerOf(view);
+      const owner = found && !blocked.has(found.userId) ? found : undefined;
       const last = view?.messages.filter((m) => !blocked.has(m.authorId)).at(-1);
       return {
         spaceId: s.id,
@@ -92,7 +98,9 @@ export function supportedRows(
         symbol: shownSymbol(s.symbol, view),
         ownerId: owner?.userId ?? "",
         ownerName: owner?.name ?? "",
-        othersCount: Math.max(0, Object.keys(view?.members ?? {}).length - 2),
+        othersCount: Object.keys(view?.members ?? {}).filter(
+          (id) => id !== userId && id !== found?.userId && !blocked.has(id),
+        ).length,
         last,
         lastBy: !last
           ? ""
@@ -188,12 +196,18 @@ export interface Nudge {
  * For a supporter looking at a quiet space: a few check-in messages to start from, built from the
  * owner's last word and what they're working on. Null when there's nothing to nudge about.
  */
-export function nudgeFor(view: SpaceState | undefined, userId: string, now = Date.now()): Nudge | null {
+export function nudgeFor(
+  view: SpaceState | undefined,
+  userId: string,
+  now = Date.now(),
+  blocked: ReadonlySet<string> = new Set(),
+): Nudge | null {
   if (view?.members[userId]?.role !== "supporter") return null;
   const [quiet] = checkIns(
     [{ id: "x", name: view.name, purpose: view.purpose, role: "supporter" }],
     { x: view },
     now,
+    blocked,
   );
   if (!quiet) return null;
   const owner = ownerOf(view)!;

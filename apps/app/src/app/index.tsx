@@ -28,6 +28,7 @@ import { authClient } from "../lib/auth";
 import { useBlockedState } from "../lib/blocks";
 import { cheersByItem } from "../lib/cheers";
 import { localToday, longDate, personName, repeatsLine } from "../lib/format";
+import { peopleSummary, shownOthers } from "../lib/hold-back";
 import { inviteToFollow, useDropOpenedInvite } from "../lib/invite";
 import { othersIn, quietPeople, recentWords } from "../lib/people";
 import { useShortcuts } from "../lib/shortcuts";
@@ -408,9 +409,9 @@ function Today() {
           {shown.map(({ space: s, view, open, doneToday }) => {
             const isOpen = !collapsed[s.id];
             // Never a blocked person's face, and never counted.
-            const others = Object.values(view?.members ?? {})
-              .filter((m) => m.userId !== userId && !blocked.has(m.userId))
-              .map((m) => ({ id: m.userId, name: m.name }));
+            const members = Object.values(view?.members ?? {});
+            const others = shownOthers(members, userId, blocked).map((m) => ({ id: m.userId, name: m.name }));
+            const hiddenOthers = members.filter((m) => m.userId !== userId).length - others.length;
             const total = open.length + doneToday.length;
             return (
               <View key={s.id} style={{ marginTop: 28 }}>
@@ -429,10 +430,12 @@ function Today() {
                       {!blocksLoaded ? null : others.length ? (
                         <Faces people={others} size={28} />
                       ) : (
-                        <Text style={{ fontSize: 15, color: colors.sub }}>Only you</Text>
+                        <Text style={{ fontSize: 15, color: colors.sub }}>
+                          {peopleSummary([], hiddenOthers)}
+                        </Text>
                       )}
                       {/* Counts only your own to-dos, so they show while the blocked list loads. */}
-                      {total > 0 && (!blocksLoaded || others.length > 0) ? (
+                      {total > 0 && (!blocksLoaded || others.length > 0 || hiddenOthers > 0) ? (
                         <Text style={{ fontSize: 15, color: colors.sub }}>
                           {doneToday.length} of {total}
                         </Text>

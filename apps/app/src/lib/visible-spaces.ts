@@ -1,7 +1,7 @@
 import type { SpaceState } from "@buildpair/domain";
 import { useMemo } from "react";
 import { useBlockedState } from "./blocks";
-import { holdBack } from "./hold-back";
+import { holdBack, notBlocked } from "./hold-back";
 import { useSpaceViews } from "./spaces";
 import { useSpace } from "./use-space";
 
@@ -19,12 +19,18 @@ export function useVisibleViews(ids: readonly string[], userId: string): Record<
 /** One open space for its screen: its view held back the same way, and nobody else shown as here or typing. */
 export function useVisibleSpace(spaceId: string, userId: string) {
   const space = useSpace(spaceId, userId);
-  const { loaded } = useBlockedState();
+  const { blocked, loaded } = useBlockedState();
   const view = useMemo(
     () => (loaded ? space.view : holdBack(space.view, userId)),
     [space.view, loaded, userId],
   );
   return loaded
-    ? { ...space, view, blocksKnown: true }
+    ? {
+        ...space,
+        view,
+        online: notBlocked(space.online, blocked),
+        typing: notBlocked(space.typing, blocked),
+        blocksKnown: true,
+      }
     : { ...space, view, online: [], typing: [], blocksKnown: false };
 }

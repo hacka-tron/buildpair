@@ -125,15 +125,15 @@ export function quietPeople(
 ): QuietPerson[] {
   // Supporters only, by what the space itself says about you, so an owner never hears it about themselves.
   const asSupporter = spaces.filter((s) => views[s.id]?.members[userId]?.role === "supporter");
-  return checkIns(asSupporter, views, now)
-    .filter((c) => !blocked.has(c.ownerId))
-    .map(({ spaceId, spaceName, ownerId, ownerName, quietDays }) => ({
+  return checkIns(asSupporter, views, now, blocked).map(
+    ({ spaceId, spaceName, ownerId, ownerName, quietDays }) => ({
       spaceId,
       spaceName: views[spaceId]?.name || spaceName,
       ownerId,
       ownerName,
       quietDays,
-    }));
+    }),
+  );
 }
 
 /** How many people besides you, and not blocked, share any of your spaces. Zero means invite someone. */

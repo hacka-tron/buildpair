@@ -30,6 +30,9 @@ export function toDoCount(items: readonly Item[], featured: Item | undefined): n
   return items.filter((i) => !i.parentId && i.status === "open" && i.id !== featured?.id).length;
 }
 
+/** "3 to do", and nothing while the count isn't known (it would count only your own to-dos). */
+export const toDoLabel = (toDo: number | null) => (toDo === null ? "" : `${toDo} to do`);
+
 /** "Goal, by January 15" (the year too when it isn't this year), or just "Goal". */
 export function goalDate(dueOn: string | null, today: string): string {
   if (!dueOn) return "Goal";

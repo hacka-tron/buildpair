@@ -28,9 +28,18 @@ import {
 import { authClient } from "../../lib/auth";
 import { block, unblock, useBlocked } from "../../lib/blocks";
 import { cheersByItem } from "../../lib/cheers";
-import { dueLabel, localToday, namesLine, personName } from "../../lib/format";
+import { dueLabel, localToday, personName } from "../../lib/format";
 import { goalProgress, pickGoal, toDoCount } from "../../lib/goal";
-import { peopleLabel } from "../../lib/hold-back";
+import {
+  aloneInSpace,
+  blockedCount,
+  memberTag,
+  peopleLabel,
+  peopleSummary,
+  phoneSeparators,
+  shownMembers,
+  shownOthers,
+} from "../../lib/hold-back";
 import { onRequestsChanged } from "../../lib/request-notices";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
 import { sparkFor, sparkLabel } from "../../lib/spark";
@@ -126,7 +135,10 @@ export default function SpaceScreen() {
 
   const nameOf = (uid: string) => (uid === userId ? "You" : personName(view, uid));
   const members = Object.values(view.members);
-  const others = members.filter((m) => m.userId !== userId);
+  // A blocked person is still a member and can read what you write, so they leave the faces, the names and
+  // "here now", but the space is never described as yours alone.
+  const others = shownOthers(members, userId, blocked);
+  const blockedOthers = members.length - 1 - others.length;
   const items = useMemo(() => Object.values(view.items).filter((i) => !i.parentId), [view.items]);
   const held = useHeld();
   const hidden = useHidden();
@@ -184,7 +196,10 @@ export default function SpaceScreen() {
     });
   };
   const selection = useSelection();
-  const peopleDescription = namesLine(others.map((m) => m.name));
+  const peopleDescription = peopleSummary(
+    others.map((m) => m.name),
+    blockedOthers,
+  );
 
   const status = connected
     ? online.filter((u) => u !== userId).length
@@ -239,7 +254,7 @@ export default function SpaceScreen() {
       focusOnOpen={focusBox.current}
       header={wide ? undefined : itemsPanel}
       empty={
-        view.seq > 0 && blocksKnown && members.length === 1 && members[0]?.userId === userId ? (
+        view.seq > 0 && blocksKnown && aloneInSpace(view, userId) ? (
           <EmptySpace
             wide={wide}
             hasItems={items.length > 0}
@@ -339,6 +354,7 @@ export default function SpaceScreen() {
           {blocksKnown ? (
             <People
               members={members}
+              blocked={blocked}
               online={online}
               userId={userId}
               spaceId={id}
@@ -416,6 +432,7 @@ export default function SpaceScreen() {
       🔥 {spark.days}
     </Text>
   ) : null;
+  const subtitle = phoneSeparators({ people: blocksKnown, flame: Boolean(flame), status: Boolean(status) });
   const waitingLabel = waiting ? `Invite people, ${waiting} waiting to join` : "Invite people";
   const settingsButton = isOwner ? (
     <Pressable
@@ -432,7 +449,9 @@ export default function SpaceScreen() {
   ) : null;
 
   if (wide) {
-    const faces = [...members].sort((a, b) => Number(b.userId === userId) - Number(a.userId === userId));
+    const faces = shownMembers(members, userId, blocked).sort(
+      (a, b) => Number(b.userId === userId) - Number(a.userId === userId),
+    );
     return (
       <Shell active={{ spaceId: id }}>
         <View
@@ -471,7 +490,7 @@ export default function SpaceScreen() {
           {blocksKnown && faces.length ? (
             <View
               accessible
-              accessibilityLabel={`${faces.length} ${faces.length === 1 ? "person" : "people"}: ${faces.map((m) => (m.userId === userId ? "You" : m.name)).join(", ")}`}
+              accessibilityLabel={`${faces.length} ${faces.length === 1 ? "person" : "people"}: ${faces.map((m) => (m.userId === userId ? "You" : m.name)).join(", ")}${others.length === 0 && blockedOthers > 0 ? `, ${blockedCount(blockedOthers)}` : ""}`}
               style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
             >
               <Faces people={faces.map((m) => ({ id: m.userId, name: m.name }))} size={34} max={4} />
@@ -479,6 +498,9 @@ export default function SpaceScreen() {
                 <Text style={{ fontSize: 13, fontWeight: "700", color: colors.sub }}>
                   +{faces.length - 4}
                 </Text>
+              ) : null}
+              {others.length === 0 && blockedOthers > 0 ? (
+                <Text style={{ fontSize: 13, color: colors.sub }}>{blockedCount(blockedOthers)}</Text>
               ) : null}
             </View>
           ) : null}
@@ -499,6 +521,7 @@ export default function SpaceScreen() {
             {blocksKnown ? (
               <People
                 members={members}
+                blocked={blocked}
                 online={online}
                 userId={userId}
                 spaceId={id}
@@ -561,11 +584,12 @@ export default function SpaceScreen() {
               {blocksKnown ? peopleDescription : ""}
               {flame ? (
                 <Text>
-                  {blocksKnown && others.length ? ", " : ""}
+                  {subtitle.comma}
                   {flame}
                 </Text>
               ) : null}
-              {status ? ` · ${status}` : ""}
+              {subtitle.dot}
+              {status}
             </Text>
           </Pressable>
           <Pressable
@@ -601,10 +625,15 @@ export default function SpaceScreen() {
           <GoalStrip
             goal={goal}
             progress={progress}
-            toDo={toDoCount(
-              items.filter((i) => !hidden.has(i.id)),
-              goal,
-            )}
+            toDo={
+              // Only your own to-dos are known until we know who you blocked, so the count waits.
+              blocksKnown
+                ? toDoCount(
+                    items.filter((i) => !hidden.has(i.id)),
+                    goal,
+                  )
+                : null
+            }
             onOpen={() => setOpened(goal)}
           />
         ) : null}
@@ -822,6 +851,8 @@ function itemMeta(item: Item, today: string, view: SpaceState): string | undefin
 
 function People(props: {
   members: { userId: string; name: string; role: string }[];
+  /** People you blocked stay listed, marked, so they can be unblocked or removed. */
+  blocked: ReadonlySet<string>;
   online: readonly string[];
   userId: string;
   spaceId: string;
@@ -850,7 +881,9 @@ function People(props: {
     <View style={{ gap: space.sm }}>
       <Text style={{ fontSize: 13, fontWeight: "700", color: colors.ink }}>People</Text>
       {props.members.map((m) => {
-        const here = props.online.includes(m.userId);
+        const isBlocked = props.blocked.has(m.userId);
+        // A blocked person never shows as here now.
+        const here = !isBlocked && props.online.includes(m.userId);
         const self = m.userId === props.userId;
         return (
           <Pressable
@@ -858,7 +891,13 @@ function People(props: {
             disabled={self}
             onPress={() => props.onPerson(m.userId)}
             accessibilityRole={self ? undefined : "button"}
-            accessibilityLabel={self ? undefined : `${m.name}: nudge, report, block or remove`}
+            accessibilityLabel={
+              self
+                ? undefined
+                : isBlocked
+                  ? `${m.name}, blocked: unblock or remove`
+                  : `${m.name}: nudge, report, block or remove`
+            }
             style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44 }}
           >
             <Avatar id={m.userId} name={m.name} size={28} online={here} />
@@ -866,7 +905,7 @@ function People(props: {
               {self ? `${m.name} (you)` : m.name}
             </Text>
             <Text style={{ fontSize: 12, color: here ? colors.blueText : colors.faint }}>
-              {here ? "Here now" : m.role === "owner" ? "Owner" : "Supporter"}
+              {memberTag(m, here, isBlocked)}
             </Text>
           </Pressable>
         );
