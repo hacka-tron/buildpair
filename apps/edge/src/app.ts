@@ -1239,6 +1239,8 @@ app.get("/discover", async (c) => {
   });
 });
 
+const OFFERS_PER_DAY = 10;
+
 /** Offer to support a listed space. It becomes a request with your note; the owner decides. */
 app.post("/discover/:spaceId/offer", async (c) => {
   const body = z
@@ -1263,18 +1265,21 @@ app.post("/discover/:spaceId/offer", async (c) => {
   const mutualSpaceId = body.data.mutualSpaceId ?? null;
   if (mutualSpaceId && (await roleIn(c.env, mutualSpaceId, me)) !== "owner")
     return c.json(err("invalid", "You can only suggest a space you own."), 400);
-  const sent = await db
-    .select({ n: count() })
-    .from(joinRequests)
-    .where(
-      and(
-        eq(joinRequests.userId, me),
-        isNotNull(joinRequests.note),
-        gt(joinRequests.createdAt, new Date(Date.now() - 86_400_000)),
-      ),
-    )
-    .get();
-  if ((sent?.n ?? 0) >= 10)
+  // Every offer counts, answered or not, repeated or not, and whether or not the owner blocked them, so the
+  // limit says nothing about a block. The limit is the insert's own condition, so offers arriving together
+  // can't pass it, and a refused offer has changed nothing yet. If a later step fails, this one stays
+  // counted. Rows over a day old are cleared here, since nothing else runs on a timer.
+  const now = Date.now();
+  await c.env.DB.prepare("DELETE FROM offers WHERE created_at <= ?")
+    .bind(now - DAY_MS)
+    .run();
+  const counted = await c.env.DB.prepare(
+    `INSERT INTO offers (user_id, created_at)
+     SELECT ?, ? WHERE (SELECT count(*) FROM offers WHERE user_id = ? AND created_at > ?) < ?`,
+  )
+    .bind(me, now, me, now - DAY_MS, OFFERS_PER_DAY)
+    .run();
+  if (!counted.meta.changes)
     return c.json(
       err("too_many_requests", "You've offered a lot of support today. Try again tomorrow."),
       429,

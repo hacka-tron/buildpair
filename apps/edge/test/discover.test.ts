@@ -1,3 +1,4 @@
+import { env } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
 import { describe, expect, it } from "vitest";
 import { type Client, command, join, PASSWORD, signIn } from "./helpers";
@@ -261,4 +262,129 @@ describe("Discover", () => {
     await d.maya.post(`/spaces/${d.spaceId}/requests/${d.samId}/decline`, { supportBack: true });
     expect((await d.maya.get(`/spaces/${d.samSpace}/events?after=0`)).status).toBe(404);
   }, 30_000);
+});
+
+describe("card 146: the offer limit", () => {
+  const listed = async (owner: Client, name = "Testing") => {
+    const { id } = (await (await owner.post("/spaces", { name, purpose: "Testing" })).json()) as {
+      id: string;
+    };
+    expect((await owner.post(`/spaces/${id}/listing`, { on: true })).status).toBe(200);
+    return id;
+  };
+  const offerCount = async (userId: string) =>
+    (
+      await env.DB.prepare("SELECT count(*) AS n FROM offers WHERE user_id = ?").bind(userId).first<{
+        n: number;
+      }>()
+    )?.n;
+
+  it("counts answered offers, so declining them does not give offers back", async () => {
+    const owner = await signIn(`owner-${newId()}@example.com`);
+    const busy = await signIn(`busy-${newId()}@example.com`);
+    const busyId = await idOf(busy);
+    for (let i = 0; i < 10; i++) {
+      const id = await listed(owner, `S${i}`);
+      expect((await busy.post(`/discover/${id}/offer`, { note: "hi" })).status).toBe(200);
+      expect((await owner.post(`/spaces/${id}/requests/${busyId}/decline`)).status).toBe(200);
+    }
+    const last = await listed(owner, "Last");
+    expect((await busy.post(`/discover/${last}/offer`, { note: "hi" })).status).toBe(429);
+  }, 40_000);
+
+  it("counts offers to an owner who blocked them, so the limit says nothing about a block", async () => {
+    const { maya, spaceId } = await listedSpace();
+    const sam = await signIn(`sam-${newId()}@example.com`);
+    expect((await sam.post(`/discover/${spaceId}/offer`, {})).status).toBe(200);
+    expect((await maya.post("/me/blocks", { userId: await idOf(sam) })).status).toBe(200);
+    // One person repeating the same offer to the same space still gets the same answer and counts each time.
+    const statuses: number[] = [];
+    for (let i = 0; i < 10; i++) statuses.push((await sam.post(`/discover/${spaceId}/offer`, {})).status);
+    expect(statuses.slice(0, 9)).toEqual(Array(9).fill(200));
+    expect(statuses[9]).toBe(429);
+  }, 30_000);
+
+  it("holds at 10 when offers arrive at the same moment, and a refused offer changes nothing", async () => {
+    const { spaceId } = await listedSpace();
+    const sam = await signIn(`sam-${newId()}@example.com`);
+    const samId = await idOf(sam);
+    const results = await Promise.all(
+      Array.from({ length: 25 }, () => sam.post(`/discover/${spaceId}/offer`, { note: "hi" })),
+    );
+    const statuses = results.map((r) => r.status);
+    expect(statuses.filter((s) => s === 200)).toHaveLength(10);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(15);
+    expect(await offerCount(samId)).toBe(10);
+    // Refused: no request is made on a fresh space either.
+    const fresh = await listedSpace();
+    expect((await sam.post(`/discover/${fresh.spaceId}/offer`, { note: "hi" })).status).toBe(429);
+    const { requests } = (await (await fresh.maya.get(`/spaces/${fresh.spaceId}/requests`)).json()) as {
+      requests: unknown[];
+    };
+    expect(requests).toEqual([]);
+  }, 40_000);
+
+  it("does not use one up for an offer that is refused before it is counted", async () => {
+    const { spaceId } = await listedSpace();
+    const sam = await signIn(`sam-${newId()}@example.com`);
+    for (let i = 0; i < 12; i++) expect((await sam.post(`/discover/${newId()}/offer`, {})).status).toBe(404);
+    expect((await sam.post(`/discover/${spaceId}/offer`, { mutualSpaceId: newId() })).status).toBe(400);
+    expect(await offerCount(await idOf(sam))).toBe(0);
+    expect((await sam.post(`/discover/${spaceId}/offer`, {})).status).toBe(200);
+  });
+
+  it("keeps only the person and the time, and clears old rows when someone offers", async () => {
+    const cols = await env.DB.prepare("SELECT name FROM pragma_table_info('offers') ORDER BY cid").all<{
+      name: string;
+    }>();
+    expect(cols.results.map((r) => r.name)).toEqual(["user_id", "created_at"]);
+    const { spaceId } = await listedSpace();
+    const sam = await signIn(`sam-${newId()}@example.com`);
+    const old = await signIn(`old-${newId()}@example.com`);
+    const oldId = await idOf(old);
+    await env.DB.prepare("INSERT INTO offers (user_id, created_at) VALUES (?, ?)")
+      .bind(oldId, Date.now() - 25 * 3_600_000)
+      .run();
+    expect((await sam.post(`/discover/${spaceId}/offer`, {})).status).toBe(200);
+    expect(await offerCount(oldId)).toBe(0);
+    expect(await offerCount(await idOf(sam))).toBe(1);
+  });
+
+  it("goes with the account", async () => {
+    const { spaceId } = await listedSpace();
+    const sam = await signIn(`sam-${newId()}@example.com`);
+    const samId = await idOf(sam);
+    expect((await sam.post(`/discover/${spaceId}/offer`, {})).status).toBe(200);
+    expect(await offerCount(samId)).toBe(1);
+    expect((await sam.post("/api/auth/delete-user", { password: PASSWORD })).status).toBe(200);
+    expect(await offerCount(samId)).toBe(0);
+  });
+});
+
+describe("card 247: looking people up when blocking", () => {
+  it("has no full table scan left in the check", async () => {
+    const plan = await env.DB.prepare(
+      `EXPLAIN QUERY PLAN
+       WITH ties AS (
+         SELECT space_id, user_id FROM memberships WHERE user_id IN (?1, ?2)
+         UNION SELECT space_id, user_id FROM past_memberships WHERE user_id IN (?1, ?2)
+       )
+       SELECT 1 AS ok WHERE
+         EXISTS (SELECT 1 FROM ties a JOIN ties b ON b.space_id = a.space_id WHERE a.user_id = ?1 AND b.user_id = ?2)
+         OR EXISTS (SELECT 1 FROM memberships o JOIN join_requests r ON r.space_id = o.space_id AND r.user_id = ?2 WHERE o.user_id = ?1 AND o.role = 'owner')
+         OR EXISTS (SELECT 1 FROM listings WHERE owner_id = ?2)
+         OR EXISTS (SELECT 1 FROM blocks WHERE blocker_id = ?1 AND blocked_id = ?2)`,
+    )
+      .bind("a", "b")
+      .all<{ detail: string }>();
+    // "SCAN a" reads the two people's own rows, which the query just collected through the indexes. No
+    // table is read whole.
+    const scans = plan.results
+      .map((r) => r.detail)
+      .filter((d) => /^SCAN (memberships|past_memberships|listings|join_requests|blocks)\b/.test(d));
+    expect(scans).toEqual([]);
+    const details = plan.results.map((r) => r.detail).join("\n");
+    expect(details).toContain("past_memberships_user_idx");
+    expect(details).toContain("listings_owner_idx");
+  });
 });
