@@ -1,10 +1,11 @@
 import { endingLength, NUDGE_ENDING_MAX } from "@buildpair/protocol";
 import { useRef, useState } from "react";
-import { Platform, Pressable, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { clipEnding, DOUBLE_TAP_MS, endingToSave } from "../lib/nudge";
 import { radius, space, useColors } from "../lib/theme";
 import { stillMotion } from "./chat-fx";
 import { Avatar } from "./kit";
+import { Text, TextInput } from "./text";
 import { Button } from "./ui";
 
 /**
@@ -64,13 +65,13 @@ export function EndingEditor(props: { ending: string; onSave: (text: string) => 
         onSubmitEditing={() => changed && props.onSave(ending)}
         style={{
           borderWidth: 1,
-          borderColor: colors.line,
+          borderColor: colors.control,
           borderRadius: radius.control,
           paddingHorizontal: space.md,
           paddingVertical: 10,
           fontSize: 16,
           color: colors.ink,
-          outlineColor: colors.royal,
+          outlineColor: colors.outline,
         }}
       />
       <View style={{ flexDirection: "row", gap: space.sm, alignItems: "center" }}>

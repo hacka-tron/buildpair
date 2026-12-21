@@ -1,12 +1,13 @@
 import type { Item } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
 import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useShortcuts } from "../lib/shortcuts";
 import { radius, space, useColors } from "../lib/theme";
 import { deleteLater, isTicked, notify } from "../lib/ticks";
 import { Icon, Sheet } from "./kit";
 import { NO_SCHEDULE, type Schedule, SchedulePanel } from "./schedule";
+import { Text } from "./text";
 import { Button } from "./ui";
 
 /** A selected item and the space it lives in, so each change goes to the right room. */

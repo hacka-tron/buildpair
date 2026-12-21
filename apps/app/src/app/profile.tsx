@@ -1,9 +1,9 @@
-import { router } from "expo-router";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
-import { Avatar, Card, Icon } from "../components/kit";
+import { ScrollView, View } from "react-native";
+import { Avatar, BackLink, Card } from "../components/kit";
 import { ProfileSummary } from "../components/profile-summary";
 import { PageHeader, Shell, useWide } from "../components/shell";
+import { Text } from "../components/text";
 import { Button, ErrorText, Field, LegalLinks } from "../components/ui";
 import { asQuery } from "../lib/api";
 import { authClient } from "../lib/auth";
@@ -67,26 +67,13 @@ export default function Profile() {
           gap: space.lg,
         }}
       >
-        {!wide ? (
-          <Pressable
-            onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-            hitSlop={10}
-            style={{ flexDirection: "row", alignItems: "center", alignSelf: "flex-start" }}
-          >
-            <Icon name="chevron-left" size={18} color={colors.sub} />
-            <Text style={{ fontSize: 14, color: colors.sub }}>Back</Text>
-          </Pressable>
-        ) : null}
+        {!wide ? <BackLink /> : null}
         <PageHeader title="Profile" />
         {user?.id ? <ProfileSummary key={user.id} userId={user.id} self /> : null}
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.lg }}>
           <Avatar id={user?.id ?? "me"} name={user?.name || "?"} size={64} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ fontSize: 20, fontWeight: "700", color: colors.ink }}>
-              {user?.name || "You"}
-            </Text>
+            <Text style={{ fontSize: 20, fontWeight: "700", color: colors.ink }}>{user?.name || "You"}</Text>
             <Text numberOfLines={2} style={{ fontSize: 14, color: colors.sub }}>
               {user?.building || "Say what you're building so your people know."}
             </Text>
@@ -122,7 +109,7 @@ export default function Profile() {
             <Text style={{ fontSize: 12, color: colors.faint }}>Set from this device.</Text>
           </View>
           <ErrorText>{error}</ErrorText>
-          {saved ? <Text style={{ fontSize: 13, color: colors.online }}>{saved}</Text> : null}
+          {saved ? <Text style={{ fontSize: 13, color: colors.blueText }}>{saved}</Text> : null}
           <Button label="Save" onPress={save} busy={saving} disabled={!dirty} />
         </Card>
 
@@ -177,7 +164,7 @@ function ChangePassword() {
     <Card style={{ gap: space.md }}>
       <Text style={{ fontSize: 15, fontWeight: "700", color: colors.ink }}>Password</Text>
       {done ? (
-        <Text style={{ fontSize: 13, color: colors.online }}>
+        <Text style={{ fontSize: 13, color: colors.blueText }}>
           Password changed. You're signed out everywhere else.
         </Text>
       ) : null}

@@ -7,7 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import Swipeable, {
   type SwipeableMethods,
   SwipeDirection,
@@ -23,6 +23,7 @@ import {
   watchSwipeAllowed,
 } from "../lib/swipe";
 import { radius, space, useColors } from "../lib/theme";
+import { Text } from "./text";
 
 // Starting a drag in the outer few points would fight the phone's own back swipe from either edge. One
 // object for every render, because a new one makes the library rebuild the gesture.
@@ -89,7 +90,7 @@ export function SwipeRow(props: {
       label: "Reschedule",
       icon: "calendar",
       run: props.onReschedule,
-      fg: colors.blue,
+      fg: colors.deep,
       bg: colors.tint,
     });
   buttons.push({
@@ -143,7 +144,7 @@ export function SwipeRow(props: {
                     alignItems: "center",
                     justifyContent: "center",
                     gap: space.xs,
-                    backgroundColor: active ? colors.blue : "transparent",
+                    backgroundColor: active ? colors.solid : "transparent",
                   }}
                 >
                   {active ? (

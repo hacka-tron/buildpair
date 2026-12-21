@@ -11,8 +11,6 @@ import {
   Pressable,
   ScrollView,
   Share,
-  Text,
-  TextInput,
   View,
 } from "react-native";
 import { HeartBurst, PopIn, Rain, stillMotion, TypingDots } from "../../components/chat-fx";
@@ -24,6 +22,7 @@ import { ReactionBar, ReactionSummary } from "../../components/reactions";
 import { SelectionBar, useSelection } from "../../components/selection";
 import { Shell, useWide } from "../../components/shell";
 import { SpaceSettings } from "../../components/space-settings";
+import { Text, TextInput } from "../../components/text";
 import { Button, ErrorText } from "../../components/ui";
 import { pressedState } from "../../lib/accessibility";
 import {
@@ -374,13 +373,10 @@ export default function SpaceScreen() {
             borderColor: colors.line,
           }}
         >
-          <SpaceTile id={id} name={name || "?"} size={40} color={color} />
+          <SpaceTile name={name || "?"} size={40} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-              <Text
-                numberOfLines={1}
-                style={{ flexShrink: 1, fontSize: 19, fontWeight: "700", color: colors.ink }}
-              >
+              <Text style={{ flexShrink: 1, fontSize: 19, fontWeight: "700", color: colors.ink }}>
                 {name || "Loading…"}
               </Text>
               {sparkCount}
@@ -455,7 +451,6 @@ export default function SpaceScreen() {
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
             <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.sm }}>
               <Text
-                numberOfLines={1}
                 style={{
                   flexShrink: 1,
                   fontSize: 28,
@@ -516,7 +511,7 @@ export default function SpaceScreen() {
                     height: 16,
                     borderRadius: 8,
                     paddingHorizontal: 4,
-                    backgroundColor: colors.blue,
+                    backgroundColor: colors.solid,
                     alignItems: "center",
                     justifyContent: "center",
                   }}
@@ -604,12 +599,11 @@ function ItemsPanel(props: {
             <Text style={{ fontSize: 13, color: colors.sub }}>Done · {props.finished.length}</Text>
           </SectionHeader>
           {showDone
-            ? props.finished.map((item, i) => (
+            ? props.finished.map((item) => (
                 <ItemRow
                   key={item.id}
                   item={item}
                   today={props.today}
-                  last={i === props.finished.length - 1}
                   onToggle={() => props.onToggle(item)}
                   onOpen={() => props.onOpen(item)}
                   swipe={{ ...props.swipeFor(item), background: props.wide ? colors.bg : colors.card }}
@@ -627,14 +621,14 @@ function ItemsPanel(props: {
         // The web only reads this one; without it the box loses focus after each add.
         blurOnSubmit={false}
         placeholder={`+ Add to ${props.spaceName || "this space"}`}
-        placeholderTextColor={colors.blue}
+        placeholderTextColor={colors.deep}
         accessibilityLabel={`Add to ${props.spaceName}`}
         style={{
           paddingVertical: 12,
           fontSize: 16,
           color: colors.ink,
           fontWeight: "500",
-          outlineColor: colors.royal,
+          outlineColor: colors.outline,
         }}
       />
     </>
@@ -713,17 +707,17 @@ function People(props: {
             style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 4 }}
           >
             <Avatar id={m.userId} name={m.name} size={28} online={here} />
-            <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, color: colors.ink }}>
+            <Text style={{ flex: 1, fontSize: 14, color: colors.ink }}>
               {self ? `${m.name} (you)` : m.name}
             </Text>
-            <Text style={{ fontSize: 12, color: here ? colors.online : colors.faint }}>
+            <Text style={{ fontSize: 12, color: here ? colors.blueText : colors.faint }}>
               {here ? "Here now" : m.role === "owner" ? "Owner" : "Supporter"}
             </Text>
           </Pressable>
         );
       })}
       <Pressable onPress={props.onInvite} accessibilityRole="button" style={{ paddingVertical: 6 }}>
-        <Text style={{ fontSize: 14, fontWeight: "600", color: colors.blue }}>+ Invite people</Text>
+        <Text style={{ fontSize: 14, fontWeight: "600", color: colors.deep }}>+ Invite people</Text>
       </Pressable>
       {me ? <EndingEditor key={props.ending} ending={props.ending} onSave={props.onEnding} /> : null}
       {me?.role === "supporter" ? (
@@ -829,7 +823,7 @@ function PersonSheet(props: {
             maxLength={1000}
             style={{
               borderWidth: 1,
-              borderColor: colors.line,
+              borderColor: colors.control,
               borderRadius: radius.control,
               paddingHorizontal: space.md,
               paddingVertical: 12,
@@ -837,7 +831,7 @@ function PersonSheet(props: {
               minHeight: 70,
               textAlignVertical: "top",
               color: colors.ink,
-              outlineColor: colors.royal,
+              outlineColor: colors.outline,
             }}
           />
           <ErrorText>{error}</ErrorText>
@@ -1195,14 +1189,14 @@ function Chat(props: {
           style={{
             flex: 1,
             borderWidth: 1,
-            borderColor: colors.line,
+            borderColor: colors.control,
             borderRadius: 999,
             paddingHorizontal: space.lg,
             paddingVertical: 11,
             fontSize: 16,
             color: colors.ink,
             backgroundColor: colors.card,
-            outlineColor: colors.royal,
+            outlineColor: colors.outline,
           }}
         />
         <Pressable
@@ -1214,7 +1208,7 @@ function Chat(props: {
             width: 42,
             height: 42,
             borderRadius: 21,
-            backgroundColor: box.body ? colors.royal : colors.line,
+            backgroundColor: box.body ? colors.solid : colors.line,
             alignItems: "center",
             justifyContent: "center",
           }}
@@ -1434,7 +1428,7 @@ function MessageRow(props: {
                 gap: space.sm,
                 backgroundColor: colors.tint,
                 borderWidth: 1.5,
-                borderColor: colors.blue,
+                borderColor: colors.outline,
                 borderRadius: radius.card,
                 paddingVertical: 6,
                 paddingLeft: 8,
@@ -1446,7 +1440,7 @@ function MessageRow(props: {
                   width: 24,
                   height: 24,
                   borderRadius: 12,
-                  backgroundColor: colors.blue,
+                  backgroundColor: colors.solid,
                   alignItems: "center",
                   justifyContent: "center",
                 }}
@@ -1467,8 +1461,8 @@ function MessageRow(props: {
                   style={{
                     borderRadius: 999,
                     borderWidth: 1.5,
-                    borderColor: colors.blue,
-                    backgroundColor: fived ? colors.blue : colors.card,
+                    borderColor: colors.outline,
+                    backgroundColor: fived ? colors.solid : colors.card,
                     paddingHorizontal: 10,
                     paddingVertical: 3,
                   }}
@@ -1595,7 +1589,10 @@ function MessageRow(props: {
               ) : (
                 <View
                   style={{
-                    backgroundColor: mine ? colors.royal : colors.tint,
+                    // Yours is solid, theirs is outlined on the page color.
+                    backgroundColor: mine ? colors.solid : colors.bg,
+                    borderWidth: 1.5,
+                    borderColor: mine ? colors.solid : colors.outline,
                     borderRadius: 18,
                     // The tail sits on the last line of a run, toward the sender.
                     borderBottomRightRadius: mine && props.last ? 5 : 18,
@@ -1605,7 +1602,7 @@ function MessageRow(props: {
                     maxWidth: 520,
                   }}
                 >
-                  <Text style={{ fontSize: 15, color: mine ? "#fff" : colors.noteInk, lineHeight: 21 }}>
+                  <Text style={{ fontSize: 15, color: mine ? "#fff" : colors.ink, lineHeight: 21 }}>
                     {m.body}
                   </Text>
                 </View>
@@ -1754,9 +1751,7 @@ function InviteSheet(props: {
             <View key={r.userId} style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
               <Avatar id={r.userId} name={r.name} size={28} />
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} style={{ fontSize: 14, color: colors.ink }}>
-                  {r.name}
-                </Text>
+                <Text style={{ fontSize: 14, color: colors.ink }}>{r.name}</Text>
                 {r.note ? (
                   <Text numberOfLines={3} style={{ fontSize: 12, color: colors.sub }}>
                     From Discover: "{r.note}"
@@ -1774,7 +1769,7 @@ function InviteSheet(props: {
                     accessibilityRole="button"
                     hitSlop={6}
                   >
-                    <Text style={{ fontSize: 12, fontWeight: "700", color: colors.blue }}>
+                    <Text style={{ fontSize: 12, fontWeight: "700", color: colors.deep }}>
                       Let in and support {r.mutual.name} back
                     </Text>
                   </Pressable>
@@ -1797,7 +1792,7 @@ function InviteSheet(props: {
       ) : null}
       {props.isOwner ? (
         <Pressable onPress={reset} accessibilityRole="button" hitSlop={8} style={{ alignSelf: "center" }}>
-          <Text style={{ fontSize: 13, fontWeight: "600", color: colors.blue }}>Stop all old links</Text>
+          <Text style={{ fontSize: 13, fontWeight: "600", color: colors.deep }}>Stop all old links</Text>
         </Pressable>
       ) : null}
       <ErrorText>{error}</ErrorText>

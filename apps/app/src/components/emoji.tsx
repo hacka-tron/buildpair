@@ -1,4 +1,5 @@
-import { Image, Text } from "react-native";
+import { Image } from "react-native";
+import { Text } from "./text";
 
 /**
  * Reaction emoji drawn from Fluent Emoji (Microsoft, MIT; see assets/emoji/LICENSE.txt), the 3D set Teams

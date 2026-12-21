@@ -1,5 +1,6 @@
-import type { Item, SpaceColor } from "@buildpair/protocol";
+import type { Item } from "@buildpair/protocol";
 import Feather from "@expo/vector-icons/Feather";
+import { router } from "expo-router";
 import { type ReactNode, useRef } from "react";
 import {
   Animated,
@@ -8,17 +9,17 @@ import {
   Platform,
   Pressable,
   StyleSheet,
-  Text,
   View,
   type ViewStyle,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { pressedState } from "../lib/accessibility";
+import { authClient } from "../lib/auth";
 import { dueLabel, repeatLabel } from "../lib/format";
-import { useSpaceSummary } from "../lib/spaces";
 import { fingerMoved, swipeActions } from "../lib/swipe";
-import { personColor, radius, space, spaceColor, useColors } from "../lib/theme";
+import { radius, space, useColors } from "../lib/theme";
 import { SwipeRow } from "./swipe-row";
+import { Text } from "./text";
 
 /** react-native-web adds `hovered` to Pressable's style callback; the native types leave it out. */
 export type HoverState = { pressed: boolean; hovered?: boolean };
@@ -45,7 +46,7 @@ export function Mark({ size = 28, light = false }: { size?: number; light?: bool
           width: w,
           height: h,
           borderRadius: r,
-          backgroundColor: light ? "#fff" : colors.royal,
+          backgroundColor: light ? "#fff" : colors.solid,
         }}
       />
       <View
@@ -75,6 +76,13 @@ export function Wordmark({ size = 20 }: { size?: number }) {
   );
 }
 
+/** The border of a face or tile: a little thinner when it is small. */
+const edge = (size: number) => (size >= 28 ? 2 : 1.5);
+
+/**
+ * A person: a soft square with their initial. You are solid blue, everyone else is outlined. That is the mark
+ * (you and the person in your corner), so a face says who is who without a color for each person.
+ */
 export function Avatar({
   id,
   name,
@@ -87,32 +95,40 @@ export function Avatar({
   online?: boolean;
 }) {
   const colors = useColors();
+  const { data: session } = authClient.useSession();
+  const mine = Boolean(session) && session?.user.id === id;
   return (
     <View>
       <View
         style={{
           width: size,
           height: size,
-          borderRadius: size / 2,
-          backgroundColor: personColor(id),
+          borderRadius: size * radius.square,
+          borderWidth: edge(size),
+          borderColor: mine ? colors.solid : colors.outline,
+          backgroundColor: mine ? colors.solid : colors.card,
           alignItems: "center",
           justifyContent: "center",
         }}
       >
-        <Text style={{ color: "#fff", fontWeight: "700", fontSize: size * 0.42 }}>
+        <Text style={{ color: mine ? "#fff" : colors.blueText, fontWeight: "800", fontSize: size * 0.42 }}>
           {(name.trim()[0] ?? "?").toUpperCase()}
         </Text>
       </View>
       {online ? (
+        // A solid dot with a ring in the page color, so it shows on a solid face too. It is a shape at the
+        // corner, so it does not depend on a color of its own. The dot has a label for screen readers.
         <View
+          accessible
+          accessibilityLabel="Online now"
           style={{
             position: "absolute",
-            right: -1,
-            bottom: -1,
-            width: size * 0.34,
-            height: size * 0.34,
+            right: -3,
+            bottom: -3,
+            width: Math.max(10, size * 0.38),
+            height: Math.max(10, size * 0.38),
             borderRadius: size,
-            backgroundColor: colors.online,
+            backgroundColor: colors.solid,
             borderWidth: 2,
             borderColor: colors.bg,
           }}
@@ -122,7 +138,7 @@ export function Avatar({
   );
 }
 
-/** Overlapping faces of the people in a space. */
+/** Overlapping faces of the people in a space, like the two shapes of the mark. */
 export function Faces({
   people,
   size = 22,
@@ -132,19 +148,10 @@ export function Faces({
   size?: number;
   max?: number;
 }) {
-  const colors = useColors();
   return (
     <View style={{ flexDirection: "row" }}>
       {people.slice(0, max).map((p, i) => (
-        <View
-          key={p.id}
-          style={{
-            marginLeft: i === 0 ? 0 : -size * 0.28,
-            borderRadius: size,
-            borderWidth: 2,
-            borderColor: colors.bg,
-          }}
-        >
+        <View key={p.id} style={{ marginLeft: i === 0 ? 0 : -size * 0.24 }}>
           <Avatar id={p.id} name={p.name} size={size} />
         </View>
       ))}
@@ -152,32 +159,21 @@ export function Faces({
   );
 }
 
-export function SpaceTile({
-  id,
-  name,
-  size = 40,
-  color,
-}: {
-  id: string;
-  name: string;
-  size?: number;
-  /** The picked color, when the caller has the live space; otherwise it comes from the spaces list. */
-  color?: SpaceColor | null;
-}) {
-  const summary = useSpaceSummary(id);
-  const picked = color !== undefined ? color : summary?.color;
+/** A space: a pale soft square with its letter in deep blue (symbols come with a later card). */
+export function SpaceTile({ name, size = 40 }: { name: string; size?: number }) {
+  const colors = useColors();
   return (
     <View
       style={{
         width: size,
         height: size,
-        borderRadius: size * 0.26,
-        backgroundColor: spaceColor(id, picked),
+        borderRadius: size * radius.square,
+        backgroundColor: colors.tile,
         alignItems: "center",
         justifyContent: "center",
       }}
     >
-      <Text style={{ color: "#fff", fontWeight: "700", fontSize: size * 0.42 }}>
+      <Text style={{ color: colors.deep, fontWeight: "800", fontSize: size * 0.42 }}>
         {(name.trim()[0] ?? "?").toUpperCase()}
       </Text>
     </View>
@@ -214,7 +210,7 @@ export function SectionHeader({
 }
 
 /**
- * The tick circle. Tapping a ticked one takes the tick back, so a mis-tap is one tap to fix. A faint check
+ * The tick box: a soft square. Tapping a ticked one takes the tick back, so a mis-tap is one tap to fix. A faint check
  * shows on hover (web), and a tick gives a small pop. "Won't do" shows a dash instead of a check.
  */
 function Circle(props: {
@@ -242,17 +238,23 @@ function Circle(props: {
       aria-checked={props.done}
       aria-disabled={props.disabled}
       accessibilityLabel={props.label}
-      hitSlop={11}
+      hitSlop={10}
     >
       {({ hovered }: HoverState) => (
         <Animated.View
           style={{
-            width: 22,
-            height: 22,
-            borderRadius: 11,
-            borderWidth: props.done ? 0 : 1.6,
-            borderColor: hovered && !props.disabled ? colors.blue : colors.control,
-            backgroundColor: props.done ? (props.wont ? colors.control : colors.blue) : "transparent",
+            width: 24,
+            height: 24,
+            borderRadius: radius.box,
+            borderWidth: 2,
+            borderColor: props.done
+              ? props.wont
+                ? colors.control
+                : colors.solid
+              : hovered && !props.disabled
+                ? colors.outline
+                : colors.control,
+            backgroundColor: props.done ? (props.wont ? colors.control : colors.solid) : "transparent",
             alignItems: "center",
             justifyContent: "center",
             opacity: props.disabled && !props.done ? 0.5 : 1,
@@ -262,7 +264,7 @@ function Circle(props: {
           {props.done ? (
             <Icon name={props.wont ? "minus" : "check"} size={14} color="#fff" />
           ) : hovered && !props.disabled ? (
-            <Icon name="check" size={12} color={colors.blue} />
+            <Icon name="check" size={13} color={colors.outline} />
           ) : null}
         </Animated.View>
       )}
@@ -270,13 +272,12 @@ function Circle(props: {
   );
 }
 
-/** One to-do, habit or goal: the circle ticks it (or takes the tick back), the rest shows what and when. */
+/** One to-do, habit or goal: the box ticks it (or takes the tick back), the rest shows what and when. */
 export function ItemRow({
   item,
   onToggle,
   meta,
   today,
-  last,
   onOpen,
   readOnly,
   selection,
@@ -287,7 +288,6 @@ export function ItemRow({
   onToggle: () => void;
   meta?: string;
   today: string;
-  last?: boolean;
   /** Opens the item's details and actions. */
   onOpen?: () => void;
   /** Show the item without letting it be ticked (someone else's, or under a closed goal). */
@@ -336,14 +336,13 @@ export function ItemRow({
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: space.md,
-        paddingVertical: 11,
+        gap: 14,
+        paddingVertical: 8,
+        minHeight: 52,
         paddingHorizontal: selecting ? space.sm : 0,
         marginHorizontal: selecting ? -space.sm : 0,
         borderRadius: selecting ? radius.chip : 0,
         backgroundColor: picked ? colors.tint : "transparent",
-        borderBottomWidth: last ? 0 : 1,
-        borderColor: colors.line,
       }}
     >
       {selecting ? (
@@ -356,12 +355,12 @@ export function ItemRow({
           accessibilityLabel={`Select ${item.title}`}
           hitSlop={8}
           style={{
-            width: 22,
-            height: 22,
-            borderRadius: 6,
-            borderWidth: picked ? 0 : 1.6,
-            borderColor: canPick ? colors.royal : colors.line,
-            backgroundColor: picked ? colors.blue : "transparent",
+            width: 24,
+            height: 24,
+            borderRadius: radius.box,
+            borderWidth: 2,
+            borderColor: picked ? colors.solid : canPick ? colors.control : colors.line,
+            backgroundColor: picked ? colors.solid : "transparent",
             alignItems: "center",
             justifyContent: "center",
           }}
@@ -390,10 +389,9 @@ export function ItemRow({
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Text
-            numberOfLines={1}
             style={{
-              fontSize: 15,
-              color: done || closed ? colors.faint : colors.ink,
+              fontSize: 17,
+              color: done || closed ? colors.sub : colors.ink,
               textDecorationLine: done || closed ? "line-through" : "none",
               flexShrink: 1,
             }}
@@ -418,13 +416,21 @@ export function ItemRow({
           ) : null}
         </View>
         {meta || item.status === "wont" ? (
-          <Text numberOfLines={1} style={{ fontSize: 12, color: colors.sub }}>
+          <Text style={{ fontSize: 14, color: colors.sub }}>
             {item.status === "wont" ? "Won't do" : meta}
           </Text>
         ) : null}
       </Pressable>
       {due && !closed ? (
-        <Text style={{ fontSize: 13, color: due.late && !done ? colors.danger : colors.sub }}>
+        // Overdue is bold, not red: red stays for errors and deleting.
+        <Text
+          style={{
+            fontSize: 15,
+            flexShrink: 0,
+            color: due.late && !done ? colors.ink : colors.sub,
+            fontWeight: due.late && !done ? "700" : "400",
+          }}
+        >
           {done && item.repeat ? (due.text === "Tomorrow" ? "Again tomorrow" : `Next ${due.text}`) : due.text}
         </Text>
       ) : null}
@@ -460,7 +466,7 @@ export function Tag({ children, tone = "plain" }: { children: ReactNode; tone?: 
         borderColor: tone === "blue" ? colors.tint : colors.line,
       }}
     >
-      <Text style={{ fontSize: 11, fontWeight: "600", color: tone === "blue" ? colors.blue : colors.sub }}>
+      <Text style={{ fontSize: 11, fontWeight: "600", color: tone === "blue" ? colors.deep : colors.sub }}>
         {children}
       </Text>
     </View>
@@ -477,6 +483,7 @@ export function Card({ children, style }: { children: ReactNode; style?: ViewSty
           borderColor: colors.line,
           borderRadius: radius.card,
           paddingHorizontal: space.lg,
+          paddingVertical: space.lg,
           backgroundColor: colors.card,
         },
         style,
@@ -501,12 +508,12 @@ export function Fab({ onPress, label, bottom = 0 }: { onPress: () => void; label
         bottom: bottom + 20,
         width: 56,
         height: 56,
-        borderRadius: 28,
-        backgroundColor: colors.royal,
+        borderRadius: 18,
+        backgroundColor: colors.solid,
         alignItems: "center",
         justifyContent: "center",
         opacity: pressed ? 0.85 : 1,
-        shadowColor: "#1a2a6e",
+        shadowColor: "#000",
         shadowOpacity: 0.3,
         shadowRadius: 12,
         shadowOffset: { width: 0, height: 6 },
@@ -574,7 +581,7 @@ export function Sheet({
                 }}
               />
             ) : null}
-            <Text style={{ fontSize: 20, fontWeight: "700", color: colors.ink, letterSpacing: -0.3 }}>
+            <Text style={{ fontSize: 20, fontWeight: "800", color: colors.ink, letterSpacing: -0.4 }}>
               {title}
             </Text>
             {children}
@@ -622,14 +629,31 @@ export function Chip({
         paddingVertical: 8,
         borderRadius: 999,
         borderWidth: 1,
-        borderColor: on ? colors.royal : colors.line,
+        borderColor: on ? colors.outline : colors.line,
         backgroundColor: on ? colors.tint : colors.card,
       }}
     >
       {leading}
-      <Text style={{ fontSize: 13, fontWeight: "600", color: on ? colors.blue : colors.sub }}>
+      <Text style={{ fontSize: 13, fontWeight: "600", color: on ? colors.deep : colors.sub }}>
         {children}
       </Text>
+    </Pressable>
+  );
+}
+
+/** "‹ Back" at the top of a screen on a phone. The same on every screen that has one. */
+export function BackLink() {
+  const colors = useColors();
+  return (
+    <Pressable
+      onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
+      accessibilityRole="button"
+      accessibilityLabel="Back"
+      hitSlop={10}
+      style={{ flexDirection: "row", alignItems: "center", alignSelf: "flex-start", minHeight: 44 }}
+    >
+      <Icon name="chevron-left" size={20} color={colors.sub} />
+      <Text style={{ fontSize: 15, color: colors.sub }}>Back</Text>
     </Pressable>
   );
 }
@@ -641,7 +665,7 @@ export function UnreadDot() {
     <View
       accessible
       accessibilityLabel="New messages"
-      style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.blue }}
+      style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.solid }}
     />
   );
 }

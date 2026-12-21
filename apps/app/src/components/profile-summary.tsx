@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { pressedState } from "../lib/accessibility";
 import { type ComplimentTag, getProfile, type PersonProfile, setCompliment } from "../lib/api";
 import { space, useColors } from "../lib/theme";
 import { Tag } from "./kit";
+import { Text } from "./text";
 
 export const COMPLIMENT_LABELS: Record<ComplimentTag, string> = {
   honest: "Honest takes",
@@ -118,14 +119,14 @@ export function ProfileSummary({ userId, self }: { userId: string; self: boolean
                   accessibilityLabel={`${COMPLIMENT_LABELS[tag]}${mine ? ", from you" : ""}`}
                   style={{
                     borderWidth: 1,
-                    borderColor: mine ? colors.royal : colors.line,
+                    borderColor: mine ? colors.outline : colors.line,
                     backgroundColor: mine ? colors.tint : colors.card,
                     borderRadius: 999,
                     paddingHorizontal: 10,
                     paddingVertical: 5,
                   }}
                 >
-                  <Text style={{ fontSize: 12, fontWeight: "600", color: mine ? colors.blue : colors.sub }}>
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: mine ? colors.deep : colors.sub }}>
                     {COMPLIMENT_LABELS[tag]}
                     {n ? ` · ${n}` : ""}
                   </Text>

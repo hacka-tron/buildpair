@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Animated, Easing, Platform, Text, View } from "react-native";
+import { AccessibilityInfo, Animated, Easing, Platform, View } from "react-native";
 import { useColors } from "../lib/theme";
+import { Text } from "./text";
 
 /**
  * The small motions that make the chat feel alive (see docs/design/chat-study.md). Everything here stays

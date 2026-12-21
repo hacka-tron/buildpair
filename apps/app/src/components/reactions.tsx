@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Animated, Platform, Pressable, Text, View } from "react-native";
+import { Animated, Platform, Pressable, View } from "react-native";
 import { pressedState } from "../lib/accessibility";
 import { useColors } from "../lib/theme";
 import { Emoji } from "./emoji";
 import { type HoverState, Icon, type IconName } from "./kit";
+import { Text } from "./text";
 
 /**
  * Reactions the way Teams does them: a small floating bar of quick reactions appears on a message's top
@@ -258,7 +259,7 @@ function Pill(props: {
         <Animated.View style={{ transform: [{ scale: emojiScale }] }}>
           <Emoji emoji={props.emoji} size={16} />
         </Animated.View>
-        <Text style={{ fontSize: 12, fontWeight: "600", color: props.mine ? colors.blue : colors.sub }}>
+        <Text style={{ fontSize: 12, fontWeight: "600", color: props.mine ? colors.deep : colors.sub }}>
           {props.users.length}
         </Text>
       </Pressable>
