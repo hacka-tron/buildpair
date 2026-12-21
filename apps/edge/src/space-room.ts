@@ -815,10 +815,15 @@ export class SpaceRoom extends DurableObject<Env> {
             ? saved
             : { start: now, count: 0 };
         if (win.count >= MAX_TYPING_PER_WINDOW) return;
+        // A connection that outlived its person's membership (left, removed, erased) neither says nor hears anything.
+        const members = this.load().members;
+        if (!members[userId]) return;
         win.count++;
         ws.serializeAttachment({ ...info, typing: win } satisfies SocketInfo);
         for (const other of this.ctx.getWebSockets()) {
-          if (other !== ws) this.send(other, { t: "typing", userId });
+          if (other === ws) continue;
+          if (members[(other.deserializeAttachment() as SocketInfo).userId])
+            this.send(other, { t: "typing", userId });
         }
         return;
       }
@@ -840,8 +845,12 @@ export class SpaceRoom extends DurableObject<Env> {
 
   private broadcastPresence() {
     const sockets = this.ctx.getWebSockets();
-    const online = [...new Set(sockets.map((s) => (s.deserializeAttachment() as SocketInfo).userId))];
-    for (const s of sockets) this.send(s, { t: "presence", online });
+    // Only people who are in the space now: a connection that outlived its membership is not "online" here and
+    // is sent nothing.
+    const members = this.load().members;
+    const inRoom = sockets.filter((s) => members[(s.deserializeAttachment() as SocketInfo).userId]);
+    const online = [...new Set(inRoom.map((s) => (s.deserializeAttachment() as SocketInfo).userId))];
+    for (const s of inRoom) this.send(s, { t: "presence", online });
   }
 
   private pendingIndex(): PendingIndex | undefined {
