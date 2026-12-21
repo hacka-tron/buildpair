@@ -84,3 +84,12 @@ export function leaveStep(choice: NotesChoice | "wait"): "go" | "save" | "ask" {
   if (choice === "save") return "save";
   return "go";
 }
+
+/** The last notes save sent for each item on this device, to tell whether it is still on its way. */
+const saves = new Map<string, string>();
+export const trackNotesSave = (itemId: string, changeId: string) => saves.set(itemId, changeId);
+/** A move takes what the room has, so notes it has not answered for yet would be lost. */
+export const notesOnTheWay = (itemId: string, pending: ReadonlySet<string>) => {
+  const id = saves.get(itemId);
+  return id !== undefined && pending.has(id);
+};

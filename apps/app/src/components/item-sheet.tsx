@@ -1,13 +1,21 @@
 import { newId, type SpaceState, weekProgress } from "@buildpair/domain";
 import type { Item, ReminderChoice } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
-import { ApiError, moveItem } from "../lib/api";
+import { ApiError, moveItem, type SpaceSummary } from "../lib/api";
 import { useBlocked } from "../lib/blocks";
 import { dueLabel, personName } from "../lib/format";
 import { addedByLine } from "../lib/hold-back";
-import { leaveStep, NOTES_MAX, type NotesState, settleNotes, startNotes, startSave } from "../lib/notes";
+import {
+  leaveStep,
+  NOTES_MAX,
+  type NotesState,
+  settleNotes,
+  startNotes,
+  startSave,
+  trackNotesSave,
+} from "../lib/notes";
 import { reminderLabel, setReminder, useReminder } from "../lib/reminders";
 import { dispatchChange, useSpaces } from "../lib/spaces";
 import { radius, space, useColors } from "../lib/theme";
@@ -20,19 +28,19 @@ import { Button, ErrorText } from "./ui";
 
 const CHOOSE_NOTES =
   "The notes were changed somewhere else while you were typing. Choose which to keep first.";
-const WAIT_NOTES = "Your latest notes are still being saved. Try again in a moment.";
+export const WAIT_NOTES = "Your latest notes are still being saved. Try again in a moment.";
 const NOT_SAVED_NOTES =
   "These notes couldn't be saved. What you typed is still here, and it saves again when you tap away.";
 
 type Mode = null | "skip" | "wont" | "update" | "edit" | "move";
 
-const PROMPTS: Record<
-  Exclude<Mode, null | "edit" | "move">,
-  { placeholder: string; confirm: string; optional: boolean }
-> = {
-  skip: { placeholder: "Add a reason (optional)", confirm: "Skip today", optional: true },
-  wont: { placeholder: "Add a reason (optional)", confirm: "Won't do it", optional: true },
-  update: { placeholder: "How's it going?", confirm: "Post to the chat", optional: false },
+type Prompt = Exclude<Mode, null | "edit" | "move">;
+
+// `max` is what the command takes, so a long paste is cut in the box instead of failing when sent.
+const PROMPTS: Record<Prompt, { placeholder: string; confirm: string; optional: boolean; max: number }> = {
+  skip: { placeholder: "Add a reason (optional)", confirm: "Skip today", optional: true, max: 500 },
+  wont: { placeholder: "Add a reason (optional)", confirm: "Won't do it", optional: true, max: 500 },
+  update: { placeholder: "How's it going?", confirm: "Post to the chat", optional: false, max: 4000 },
 };
 
 /** What an item is, what's under it, and what you can do with it. Key it by item ID so it starts fresh. */
@@ -112,6 +120,7 @@ export function ItemSheet(props: {
     }
     setError("");
     setNs(startSave(settled.state, id, notes));
+    trackNotesSave(live.id, id);
     return true;
   };
   // Saved when you leave the field, like Things and Reminders.
@@ -207,28 +216,18 @@ export function ItemSheet(props: {
     };
     return (
       <Sheet visible onClose={close} title="Move to" wide={props.wide}>
-        <Text style={{ fontSize: 13, color: colors.sub }}>
-          {live.kind === "goal" ? "Its steps go with it. " : ""}
-          {shared ? "Its chat lines stay here." : "It stays private there too."}
-        </Text>
-        {others.length === 0 ? (
-          <Text style={{ fontSize: 14, color: colors.faint }}>
-            Make another space first, then move it there.
-          </Text>
-        ) : (
-          others.map((sp) => (
-            <Button
-              key={sp.id}
-              label={sp.name}
-              kind="secondary"
-              disabled={moving}
-              onPress={() => moveTo(sp.id)}
-            />
-          ))
-        )}
-        <ErrorText>{error}</ErrorText>
-        {conflictBox}
-        <Button label="Back" kind="secondary" disabled={moving} onPress={() => setMode(null)} />
+        <MoveList
+          note={`${live.kind === "goal" ? "Its steps go with it. " : ""}${
+            shared ? "Its chat lines stay here." : "It stays private there too."
+          }`}
+          spaces={others}
+          moving={moving}
+          onPick={moveTo}
+          onBack={() => setMode(null)}
+          error={error}
+        >
+          {conflictBox}
+        </MoveList>
       </Sheet>
     );
   }
@@ -426,44 +425,15 @@ export function ItemSheet(props: {
       ) : null}
 
       {mode ? (
-        <View style={{ gap: space.md }}>
-          <TextInput
-            autoFocus
-            value={text}
-            onChangeText={setText}
-            placeholder={PROMPTS[mode].placeholder}
-            placeholderTextColor={colors.faint}
-            multiline={mode === "update"}
-            style={{
-              borderWidth: 1,
-              borderColor: colors.control,
-              borderRadius: radius.control,
-              paddingHorizontal: space.md,
-              paddingVertical: 12,
-              fontSize: 16,
-              minHeight: mode === "update" ? 90 : undefined,
-              textAlignVertical: "top",
-              color: colors.ink,
-              outlineColor: colors.outline,
-            }}
-          />
-          {mode !== "update" && shared ? (
-            <Text style={{ fontSize: 13, color: colors.sub }}>This posts a line to the space's chat.</Text>
-          ) : null}
-          <ErrorText>{error}</ErrorText>
-          <View style={{ flexDirection: "row", gap: space.sm }}>
-            <View style={{ flex: 1 }}>
-              <Button label="Back" kind="secondary" onPress={() => setMode(null)} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Button
-                label={PROMPTS[mode].confirm}
-                onPress={confirm}
-                disabled={!PROMPTS[mode].optional && !text.trim()}
-              />
-            </View>
-          </View>
-        </View>
+        <PromptBox
+          mode={mode}
+          value={text}
+          onChange={setText}
+          shared={shared}
+          error={error}
+          onBack={() => setMode(null)}
+          onConfirm={confirm}
+        />
       ) : mine && open ? (
         <View style={{ gap: space.sm }}>
           <ErrorText>{error}</ErrorText>
@@ -537,6 +507,98 @@ export function ItemSheet(props: {
         </Text>
       )}
     </Sheet>
+  );
+}
+
+/** The "Move to" list: every space to move to. `children` sits above Back. */
+export function MoveList(props: {
+  note: string;
+  spaces: SpaceSummary[];
+  moving: boolean;
+  onPick: (spaceId: string) => void;
+  onBack: () => void;
+  error: string;
+  children?: ReactNode;
+}) {
+  const colors = useColors();
+  return (
+    <>
+      <Text style={{ fontSize: 13, color: colors.sub }}>{props.note}</Text>
+      {props.spaces.length === 0 ? (
+        <Text style={{ fontSize: 14, color: colors.faint }}>
+          Make another space first, then move it there.
+        </Text>
+      ) : (
+        props.spaces.map((sp) => (
+          <Button
+            key={sp.id}
+            label={sp.name}
+            kind="secondary"
+            disabled={props.moving}
+            onPress={() => props.onPick(sp.id)}
+          />
+        ))
+      )}
+      <ErrorText>{props.error}</ErrorText>
+      {props.children}
+      <Button label="Back" kind="secondary" disabled={props.moving} onPress={props.onBack} />
+    </>
+  );
+}
+
+/** The box for a reason or an update, with Back and the button that sends it. */
+export function PromptBox(props: {
+  mode: Prompt;
+  value: string;
+  onChange: (value: string) => void;
+  /** The item is shared, so a reason posts to the chat. */
+  shared: boolean;
+  error: string;
+  onBack: () => void;
+  onConfirm: () => void;
+}) {
+  const colors = useColors();
+  const { mode } = props;
+  return (
+    <View style={{ gap: space.md }}>
+      <TextInput
+        autoFocus
+        value={props.value}
+        onChangeText={props.onChange}
+        maxLength={PROMPTS[mode].max}
+        placeholder={PROMPTS[mode].placeholder}
+        placeholderTextColor={colors.faint}
+        multiline={mode === "update"}
+        style={{
+          borderWidth: 1,
+          borderColor: colors.control,
+          borderRadius: radius.control,
+          paddingHorizontal: space.md,
+          paddingVertical: 12,
+          fontSize: 16,
+          minHeight: mode === "update" ? 90 : undefined,
+          textAlignVertical: "top",
+          color: colors.ink,
+          outlineColor: colors.outline,
+        }}
+      />
+      {mode !== "update" && props.shared ? (
+        <Text style={{ fontSize: 13, color: colors.sub }}>This posts a line to the space's chat.</Text>
+      ) : null}
+      <ErrorText>{props.error}</ErrorText>
+      <View style={{ flexDirection: "row", gap: space.sm }}>
+        <View style={{ flex: 1 }}>
+          <Button label="Back" kind="secondary" onPress={props.onBack} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Button
+            label={PROMPTS[mode].confirm}
+            onPress={props.onConfirm}
+            disabled={!PROMPTS[mode].optional && !props.value.trim()}
+          />
+        </View>
+      </View>
+    </View>
   );
 }
 

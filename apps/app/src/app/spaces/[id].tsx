@@ -399,6 +399,9 @@ export default function SpaceScreen() {
           wide={wide}
           onClear={selection.clear}
           apply={(spaceId, change) => applyChange(spaceId, userId, change)}
+          userId={userId}
+          itemsOf={() => view.items}
+          onDrop={selection.drop}
         />
       ) : null}
     </>

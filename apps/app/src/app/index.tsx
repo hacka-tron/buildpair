@@ -532,6 +532,9 @@ function Today() {
           wide={wide}
           onClear={selection.clear}
           apply={(spaceId, change) => applyChange(spaceId, userId, change)}
+          userId={userId}
+          itemsOf={(spaceId) => views[spaceId]?.items}
+          onDrop={selection.drop}
         />
       ) : null}
       <QuickAdd

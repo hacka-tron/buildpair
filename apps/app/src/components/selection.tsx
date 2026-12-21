@@ -1,17 +1,28 @@
+import { newId } from "@buildpair/domain";
 import type { Item } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
-import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { useRef, useState } from "react";
+import { Pressable, useWindowDimensions, View } from "react-native";
+import { moveItem } from "../lib/api";
+import { notesOnTheWay } from "../lib/notes";
+import {
+  duplicate,
+  movable,
+  moveAll,
+  type Outcome,
+  type Picked,
+  updateBlock,
+} from "../lib/selection-actions";
 import { useShortcuts } from "../lib/shortcuts";
+import { useSpaces } from "../lib/spaces";
 import { radius, space, useColors } from "../lib/theme";
-import { deleteLater, isTicked, notify } from "../lib/ticks";
+import { deleteLater, isTicked, notify, useHidden } from "../lib/ticks";
+import { getSync } from "../lib/use-space";
+import { MoveList, PromptBox, WAIT_NOTES } from "./item-sheet";
 import { Icon, Sheet } from "./kit";
 import { NO_SCHEDULE, type Schedule, SchedulePanel } from "./schedule";
 import { Text } from "./text";
 import { Button } from "./ui";
-
-/** A selected item and the space it lives in, so each change goes to the right room. */
-export type Picked = { item: Item; spaceId: string };
 
 /** Which items are selected. Selecting starts with a press and hold, or the Select button on wide screens. */
 export function useSelection() {
@@ -30,18 +41,22 @@ export function useSelection() {
     setActive(false);
     setPicked({});
   };
+  /** Take these out of the selection, keeping the rest. */
+  const drop = (ids: string[]) =>
+    setPicked((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !ids.includes(id))));
   /** Row props for one item. Only your own open items can be selected. */
   const rowProps = (item: Item, spaceId: string, userId: string) => ({
     active,
     selected: Boolean(picked[item.id]),
     onSelect: item.ownerId === userId && item.status === "open" ? () => toggle({ item, spaceId }) : undefined,
   });
-  return { active, start: () => setActive(true), picked: Object.values(picked), rowProps, clear };
+  return { active, start: () => setActive(true), picked: Object.values(picked), rowProps, clear, drop };
 }
 
 /**
- * The bar shown while selecting: Done, Skip today, Won't do and Reschedule apply to every selected
- * item that allows it. `apply` returns why a change didn't happen, or null.
+ * The bar shown while selecting. Every action applies to each selected item that allows it, except Update,
+ * which takes exactly one. Phones show four and the rest behind •••. `apply` returns why a change didn't
+ * happen, or null.
  */
 export function SelectionBar(props: {
   picked: Picked[];
@@ -49,14 +64,98 @@ export function SelectionBar(props: {
   wide: boolean;
   onClear: () => void;
   apply: (spaceId: string, change: Change) => string | null;
+  userId: string;
+  /** A space's items as they are now. */
+  itemsOf: (spaceId: string) => Record<string, Item> | undefined;
+  /** Unpick the items that went through when others didn't, so trying again doesn't repeat them. */
+  onDrop: (ids: string[]) => void;
 }) {
   const colors = useColors();
   const { picked, today } = props;
-  const [rescheduling, setRescheduling] = useState(false);
+  const [open, setOpen] = useState<null | "more" | "reschedule" | "move" | "update">(null);
+  const [update, setUpdate] = useState("");
+  // The open sheet's own problem; the bar's is `problem`.
+  const [sheetProblem, setSheetProblem] = useState("");
+  const [moving, setMoving] = useState(false);
+  const moveIds = useRef<Record<string, string>>({});
+  const { spaces } = useSpaces();
+  const hidden = useHidden();
   const [problem, setProblem] = useState("");
   const n = picked.length;
+  // The narrowest wide screens have no room for the letter hints beside seven actions. The keys still work.
+  const hints = useWindowDimensions().width >= 960;
   const dated = picked.filter((p) => p.item.kind !== "habit");
   const skippable = picked.filter((p) => p.item.kind !== "goal");
+  const noUpdate = updateBlock(picked);
+  const show = (next: typeof open) => {
+    setSheetProblem("");
+    // A draft left behind must not end up on whichever item is picked next.
+    setUpdate("");
+    setOpen(next);
+  };
+
+  /** After Duplicate or Move: stop selecting, or keep what didn't go through and say why. */
+  const settle = ({ done, failed, problem }: Outcome, did: string, couldNot: string) => {
+    if (!problem) {
+      setProblem("");
+      return props.onClear();
+    }
+    props.onDrop(done);
+    // Nothing failed outright when only a goal's step did, so the reason stands alone.
+    setProblem(
+      failed && done.length
+        ? `${done.length} ${did}. ${failed} couldn't be ${couldNot}. ${problem}`
+        : problem,
+    );
+  };
+  const copy = () => {
+    const result = duplicate(picked, {
+      userId: props.userId,
+      itemsOf: props.itemsOf,
+      hidden,
+      apply: props.apply,
+      newId,
+    });
+    setOpen(null);
+    settle(result, "duplicated", "duplicated");
+    const { copies, done } = result;
+    if (!copies.length) return;
+    notify(done.length === 1 ? "Duplicated" : `${done.length} duplicated`, () => {
+      // A goal's copy takes its new steps with it.
+      const refused = copies
+        .map((c) => props.apply(c.spaceId, { type: "item.delete", payload: { itemId: c.itemId } }))
+        .find(Boolean);
+      if (refused) notify(refused);
+    });
+  };
+  const moveTo = async (toSpaceId: string) => {
+    const waiting = movable(picked, toSpaceId).some(({ item, spaceId }) => {
+      const pending = getSync(spaceId, props.userId).getSnapshot().pendingIds;
+      const steps = Object.values(props.itemsOf(spaceId) ?? {}).filter((i) => i.parentId === item.id);
+      return [item, ...steps].some((i) => notesOnTheWay(i.id, pending));
+    });
+    if (waiting) return setSheetProblem(WAIT_NOTES);
+    setSheetProblem("");
+    setMoving(true);
+    const result = await moveAll(picked, toSpaceId, { moveIds: moveIds.current, move: moveItem, newId });
+    setMoving(false);
+    setOpen(null);
+    settle(result, "moved", "moved");
+  };
+  const postUpdate = () => {
+    const [only] = picked;
+    const body = update.trim();
+    if (!only || !body) return;
+    const refused = props.apply(only.spaceId, {
+      type: "item.update",
+      payload: { itemId: only.item.id, body },
+    });
+    if (refused) return setSheetProblem(refused);
+    setUpdate("");
+    setOpen(null);
+    setProblem("");
+    props.onClear();
+  };
 
   const run = (targets: Picked[], change: (item: Item) => Change): boolean => {
     const failed = targets
@@ -76,11 +175,12 @@ export function SelectionBar(props: {
   };
 
   const done = () => {
-    const open = picked.filter((p) => !isTicked(p.item, today));
-    if (open.length === 0) return props.onClear();
-    if (!run(open, (item) => ({ type: "item.complete", payload: { itemId: item.id, on: today } }))) return;
-    notify(open.length === 1 ? "Done" : `${open.length} done`, () => {
-      for (const p of open)
+    const unticked = picked.filter((p) => !isTicked(p.item, today));
+    if (unticked.length === 0) return props.onClear();
+    if (!run(unticked, (item) => ({ type: "item.complete", payload: { itemId: item.id, on: today } })))
+      return;
+    notify(unticked.length === 1 ? "Done" : `${unticked.length} done`, () => {
+      for (const p of unticked)
         props.apply(p.spaceId, { type: "item.reopen", payload: { itemId: p.item.id, on: today } });
     });
   };
@@ -109,22 +209,24 @@ export function SelectionBar(props: {
       d: n > 0 ? done : undefined,
       s: skippable.length > 0 ? skip : undefined,
       w: n > 0 ? wont : undefined,
-      r: dated.length > 0 ? () => setRescheduling(true) : undefined,
+      r: dated.length > 0 ? () => show("reschedule") : undefined,
       Backspace: n > 0 ? remove : undefined,
       Delete: n > 0 ? remove : undefined,
       Escape: props.onClear,
     },
-    !rescheduling,
+    // A sheet takes the keys over: Escape closes it and leaves the selection.
+    !open,
   );
 
-  const action = (label: string, enabled: boolean, onPress: () => void, key?: string) => (
+  const action = (label: string, enabled: boolean, onPress: () => void, key?: string, name?: string) => (
     <Pressable
       key={label}
       onPress={onPress}
       disabled={!enabled}
       accessibilityRole="button"
+      accessibilityLabel={name}
       style={({ pressed }) => ({
-        paddingHorizontal: space.md,
+        paddingHorizontal: props.wide ? space.sm : space.md,
         paddingVertical: 10,
         borderRadius: radius.control,
         backgroundColor: pressed ? "rgba(255,255,255,0.12)" : "transparent",
@@ -133,7 +235,7 @@ export function SelectionBar(props: {
     >
       <View style={{ flexDirection: "row", alignItems: "baseline", gap: 5 }}>
         <Text style={{ color: "#fff", fontSize: 14, fontWeight: "600" }}>{label}</Text>
-        {key && props.wide ? (
+        {key && props.wide && hints ? (
           <Text accessibilityElementsHidden style={{ color: "rgba(255,255,255,0.55)", fontSize: 12 }}>
             {key}
           </Text>
@@ -141,6 +243,9 @@ export function SelectionBar(props: {
       </View>
     </Pressable>
   );
+  const move = action("Move", n > 0, () => show("move"));
+  const more = action("•••", n > 0, () => show("more"), undefined, "More actions");
+  const reschedule = () => show("reschedule");
 
   return (
     <>
@@ -191,20 +296,28 @@ export function SelectionBar(props: {
             {action("Done", n > 0, done, "D")}
             {action(props.wide ? "Skip today" : "Skip", skippable.length > 0, skip, "S")}
             {action("Won't do", n > 0, wont, "W")}
-            {action("Reschedule", dated.length > 0, () => setRescheduling(true), "R")}
-            {action("Delete", n > 0, remove, "⌫")}
+            {props.wide ? (
+              <>
+                {action("Update", !noUpdate, () => show("update"), undefined, noUpdate ?? undefined)}
+                {move}
+                {action("Reschedule", dated.length > 0, reschedule, "R")}
+              </>
+            ) : (
+              move
+            )}
+            {more}
           </View>
         </View>
       </View>
-      {rescheduling ? (
+      {open === "reschedule" ? (
         <Reschedule
           count={dated.length}
           skipped={n - dated.length}
           first={dated[0]?.item}
           wide={props.wide}
-          onClose={() => setRescheduling(false)}
+          onClose={() => setOpen(null)}
           onApply={(s) => {
-            setRescheduling(false);
+            setOpen(null);
             run(dated, (item) => ({
               type: "item.edit",
               payload: {
@@ -215,6 +328,58 @@ export function SelectionBar(props: {
             }));
           }}
         />
+      ) : null}
+      {open === "more" ? (
+        <Sheet visible onClose={() => setOpen(null)} title={`${n} selected`} wide={props.wide}>
+          {props.wide ? null : (
+            <>
+              <Button
+                label="Update"
+                kind="secondary"
+                disabled={Boolean(noUpdate)}
+                onPress={() => show("update")}
+              />
+              {noUpdate ? <Text style={{ fontSize: 13, color: colors.sub }}>{noUpdate}</Text> : null}
+              <Button label="Reschedule" kind="secondary" disabled={!dated.length} onPress={reschedule} />
+            </>
+          )}
+          <Button label="Duplicate" kind="secondary" onPress={copy} />
+          <Button
+            label="Delete"
+            kind="danger"
+            onPress={() => {
+              setOpen(null);
+              remove();
+            }}
+          />
+        </Sheet>
+      ) : null}
+      {open === "move" ? (
+        // Not closable while items are on their way, so the result has somewhere to be said.
+        <Sheet visible onClose={() => (moving ? undefined : setOpen(null))} title="Move to" wide={props.wide}>
+          <MoveList
+            note="Goals take their steps. Chat lines about shared items stay where they are; private items stay private."
+            spaces={(spaces ?? []).filter((sp) => movable(picked, sp.id).length > 0)}
+            moving={moving}
+            onPick={moveTo}
+            onBack={() => setOpen(null)}
+            error={sheetProblem}
+          />
+        </Sheet>
+      ) : null}
+      {open === "update" && picked[0] ? (
+        <Sheet visible onClose={() => setOpen(null)} title="Update" wide={props.wide}>
+          <Text style={{ fontSize: 14, color: colors.sub }}>{picked[0].item.title}</Text>
+          <PromptBox
+            mode="update"
+            value={update}
+            onChange={setUpdate}
+            shared
+            error={sheetProblem}
+            onBack={() => setOpen(null)}
+            onConfirm={postUpdate}
+          />
+        </Sheet>
       ) : null}
     </>
   );
