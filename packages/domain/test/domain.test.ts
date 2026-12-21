@@ -1498,6 +1498,38 @@ describe("undoing a skip, and tidying repeating to-do records", () => {
     expect((k.items[itemId]?.dueOn ?? "") > next).toBe(true);
   });
 
+  it("loads an old log right when a batch ends while the item is private", () => {
+    const { itemId, s } = make();
+    const events: SpaceEvent[] = [];
+    let room = s;
+    const step = (c: Parameters<typeof cmd>[0]) => {
+      const r = run(room, cmd(c));
+      room = r.state;
+      events.push(...r.events);
+    };
+    step({ type: "item.complete", payload: { itemId, on: DAY } });
+    step({ type: "item.visibility", payload: { itemId, visibility: "owner" } });
+    const split = events.length;
+    step({ type: "item.visibility", payload: { itemId, visibility: "space" } });
+    step({ type: "item.reopen", payload: { itemId, on: DAY } });
+    // An untick from before it carried its date.
+    const old = events.map((e) => {
+      if (e.type !== "item.reopened") return e;
+      const { dueOn: _, ...payload } = e.payload;
+      return { ...e, payload };
+    });
+    let device = viewFor(s, "jordan");
+    for (const batch of [old.slice(0, split), old.slice(split)])
+      device = viewFor(
+        applyEvents(
+          device,
+          batch.filter((e) => canSee(room, "jordan", e)),
+        ),
+        "jordan",
+      );
+    expect(device.items[itemId]?.dueOn).toBe(room.items[itemId]?.dueOn);
+  });
+
   it("gives another member the right date after tick, private, shared again and untick", () => {
     const { itemId, s } = make();
     let room = s;
@@ -1624,7 +1656,6 @@ describe("undoing a skip, and tidying repeating to-do records", () => {
     expect(p.rolledFrom[own.itemId]).toBeDefined();
     const theirs = viewFor(p, "jordan");
     expect(theirs.skippedFrom[own.itemId]).toBeUndefined();
-    expect(theirs.rolledFrom[own.itemId]).toBeUndefined();
     expect(theirs.tickLines[own.itemId]).toBeUndefined();
     expect(viewFor(p, "maya").rolledFrom[own.itemId]).toBeDefined();
   });

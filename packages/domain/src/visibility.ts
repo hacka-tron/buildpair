@@ -55,12 +55,12 @@ export function viewFor(state: SpaceState, userId: UserId): SpaceState {
   const kept = new Set(messages.map((m) => m.id));
   const reactions = Object.fromEntries(Object.entries(state.reactions).filter(([id]) => kept.has(id)));
   // Taking back a tick or a skip carries its date and chat line in the event, and only the owner can send
-  // either, so nothing here reads these records for an item this person can't see.
+  // either, so these records can go. `rolledFrom` stays: an untick from before it carried its date still reads
+  // it, and a long log arrives in batches that can end while the item is private.
   const records = (all: Record<string, unknown>) =>
     Object.fromEntries(Object.entries(all).filter(([id]) => !gone.has(id)));
   return {
     ...state,
-    rolledFrom: records(state.rolledFrom) as typeof state.rolledFrom,
     tickLines: records(state.tickLines) as typeof state.tickLines,
     skippedFrom: records(state.skippedFrom) as typeof state.skippedFrom,
     items,
