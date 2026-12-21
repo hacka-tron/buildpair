@@ -162,7 +162,13 @@ describe("a reminder", () => {
     expect(phone.due()).toBe(0);
     await goTo(maya, "2027-01-04T19:30:00Z");
     for (const d of [phone, laptop])
-      expect(await d.waitFor((m) => m.t === "due")).toEqual({ t: "due", spaceId: home, itemId });
+      expect(await d.waitFor((m) => m.t === "due")).toEqual({
+        t: "due",
+        spaceId: home,
+        itemId,
+        dueOn: "2027-01-04",
+        dueTime: "15:00",
+      });
     // Neither a later look, a new connection nor the same choice sent again shows it twice.
     await phone.hello();
     await phone.set(home, itemId, "30m", new Date("2027-01-04T15:00:00Z"));

@@ -62,6 +62,15 @@ export class ReminderAgenda {
     private readonly ctx: DurableObjectState,
     private readonly env: Env,
     private readonly tell: (msg: InboxMessage) => void,
+    /** Sets the hub's alarm, which also serves the messages waiting to be pushed. */
+    private readonly reschedule: () => Promise<void>,
+    /** A reminder is due: pushed to the person's browsers, if they have any. */
+    private readonly pushDue: (due: {
+      userId: string;
+      zone: string;
+      spaceId: string;
+      itemId: string;
+    }) => Promise<void>,
   ) {}
 
   /** Made with the hub's other tables, also on a hub that already holds data. */
@@ -95,7 +104,7 @@ export class ReminderAgenda {
   }
 
   /** False on a hub nobody has connected to since reminders exist, and on one that counts password tries. */
-  private ready(): boolean {
+  ready(): boolean {
     return (
       this.ctx.storage.sql
         .exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reminders'")
@@ -163,7 +172,7 @@ export class ReminderAgenda {
       );
       saved[itemId] = s.remind;
     }
-    await this.schedule();
+    await this.reschedule();
     if (Object.keys(saved).length || full.length)
       this.tell({ t: "reminders", reminders: saved, ...(full.length ? { full } : {}) });
     return msg.all ? { t: "reminders", reminders: this.all(), all: true } : null;
@@ -191,7 +200,7 @@ export class ReminderAgenda {
   async news(spaceId: string): Promise<void> {
     if (!this.ready()) return;
     const now = Date.now();
-    if (this.look(now + SOON_MS, now, spaceId)) await this.schedule();
+    if (this.look(now + SOON_MS, now, spaceId)) await this.reschedule();
   }
 
   /**
@@ -201,21 +210,20 @@ export class ReminderAgenda {
   async left(spaceId: string): Promise<void> {
     if (!this.ready()) return;
     const now = Date.now();
-    if (this.look(now, now, spaceId)) await this.schedule();
+    if (this.look(now, now, spaceId)) await this.reschedule();
   }
 
   /** The account is being deleted. */
   async erase(): Promise<void> {
     this.ctx.storage.sql.exec("DELETE FROM reminders");
     this.ctx.storage.sql.exec("DELETE FROM person");
-    await this.ctx.storage.deleteAlarm();
   }
 
-  private schedule(): Promise<void> {
-    const { at } = this.ctx.storage.sql
-      .exec<{ at: number | null }>("SELECT MIN(check_at) AS at FROM reminders")
-      .one();
-    return at === null ? this.ctx.storage.deleteAlarm() : this.ctx.storage.setAlarm(at);
+  /** When the hub next has to look at a reminder, or null when there are none. */
+  nextAt(): number | null {
+    if (!this.ready()) return null;
+    return this.ctx.storage.sql.exec<{ at: number | null }>("SELECT MIN(check_at) AS at FROM reminders").one()
+      .at;
   }
 
   /** The hub's alarm: ask about everything that is due for a look, each space's room once. Never throws. */
@@ -231,6 +239,7 @@ export class ReminderAgenda {
     const mine = rows.some((r) => !r.seen) ? this.spacesOf(person.user_id) : null;
     // Each space that needs the list handles its failure below; this only keeps an unread one quiet.
     mine?.catch(() => undefined);
+    const due: { spaceId: string; itemId: string }[] = [];
     await Promise.all(
       [...spaces].map(async ([spaceId, asked]) => {
         let facts: Record<string, ReminderFact> | null;
@@ -248,10 +257,15 @@ export class ReminderAgenda {
           console.error("reminder check failed", { tries: Math.max(...asked.map((r) => r.tries)) + 1 });
           facts = null;
         }
-        this.settle(asked, facts);
+        due.push(...this.settle(asked, facts));
       }),
     );
-    await this.schedule();
+    // After they are settled and told to the open devices, so a slow push service holds nothing up.
+    const zone = this.person()?.zone || "UTC";
+    await Promise.all(
+      due.map((d) => this.pushDue({ userId: person.user_id, zone, ...d }).catch(() => undefined)),
+    );
+    await this.reschedule();
   }
 
   private async spacesOf(userId: string): Promise<Set<string>> {
@@ -263,14 +277,17 @@ export class ReminderAgenda {
     return new Set(rows.map((r) => r.id));
   }
 
-  /** Use a room's answer (null: it couldn't be reached) for the reminders it was asked about. */
-  private settle(asked: Row[], facts: Record<string, ReminderFact> | null) {
+  /** Use a room's answer (null: it couldn't be reached) for the reminders it was asked about. Returns those that are due. */
+  private settle(
+    asked: Row[],
+    facts: Record<string, ReminderFact> | null,
+  ): { spaceId: string; itemId: string }[] {
     const sql = this.ctx.storage.sql;
     // Read now, not before the wait: another device may have named a new zone, or the account may be gone.
     const zone = this.person()?.zone || "UTC";
     const now = Date.now();
     const ended: Reminders = {};
-    const due: Row[] = [];
+    const due: { row: Row; dueOn: string | null; dueTime: string | null }[] = [];
     for (const row of asked) {
       const { item_id: id } = row;
       // Changed while the room was asked: it is still due for a look, and the next run asks again.
@@ -300,11 +317,13 @@ export class ReminderAgenda {
           now,
           id,
         );
-      else if (this.plan(row, fact, zone, now)) due.push(row);
+      else if (this.plan(row, fact, zone, now)) due.push({ row, dueOn: fact.dueOn, dueTime: fact.dueTime });
       else if (this.over(row, fact, zone, now)) end();
     }
     if (Object.keys(ended).length) this.tell({ t: "reminders", reminders: ended });
-    for (const row of due) this.tell({ t: "due", spaceId: row.space_id, itemId: row.item_id });
+    for (const { row, dueOn, dueTime } of due)
+      this.tell({ t: "due", spaceId: row.space_id, itemId: row.item_id, dueOn, dueTime });
+    return due.map(({ row }) => ({ spaceId: row.space_id, itemId: row.item_id }));
   }
 
   /** Work out the next time from what the room said. True when the reminder is to be shown now. */

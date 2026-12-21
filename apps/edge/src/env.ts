@@ -35,6 +35,12 @@ export interface Env {
   SNAPSHOT_EVERY?: string;
   /** Where reports go for review. Unset means they're only stored. */
   MODERATION_EMAIL?: string;
+  /**
+   * The key that signs pushes to browsers: a P-256 private key as a JWK in JSON ({kty, crv, x, y, d}). The
+   * public half is worked out from it and given to the app. Without it nothing here offers or sends browser
+   * notifications (docs/SETUP.md).
+   */
+  VAPID_PRIVATE_KEY?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
 }

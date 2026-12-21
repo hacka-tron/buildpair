@@ -1,8 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 import { InboxClientMessage, type InboxMessage, type ReadPositions } from "@buildpair/protocol";
 import type { Env } from "./env";
+import { PushBox, REMINDER_TTL_S, REQUEST_TTL_S, reminderWords } from "./push";
 import { ReminderAgenda } from "./reminders";
 import { closeQuietly, USER_HEADER } from "./space-room";
+import type { Keys } from "./webpush";
 
 /** Read positions kept per person. Past this, new spaces aren't saved (old ones still move on). */
 export const MAX_READ_POSITIONS = 2000;
@@ -25,11 +27,19 @@ type Window = { start: number; count: number };
  * One instance per person. Each of their devices keeps one hibernatable socket here; spaces poke it
  * when they have news, so a device knows which spaces to sync without holding a socket per space.
  * It also keeps how far they've read each space, so reading on one device clears the dot on the others, and their
- * reminders (reminders.ts). Later: push tokens and the Activity inbox.
+ * reminders (reminders.ts), and their browsers' push subscriptions with the messages waiting to go (push.ts).
+ * Later: phone push tokens and the Activity inbox.
  */
 export class UserHub extends DurableObject<Env> {
   private tablesMade = false;
-  private readonly agenda = new ReminderAgenda(this.ctx, this.env, (msg) => this.sendAll(msg));
+  private readonly push = new PushBox(this.ctx, this.env, () => this.reschedule());
+  private readonly agenda = new ReminderAgenda(
+    this.ctx,
+    this.env,
+    (msg) => this.sendAll(msg),
+    () => this.reschedule(),
+    (due) => this.pushDue(due),
+  );
 
   /**
    * Made when a person's hub is first used, not in the constructor. The same class also serves as the counter below,
@@ -42,7 +52,15 @@ export class UserHub extends DurableObject<Env> {
     // Set when the account is deleted, so a device still connecting can't save anything afterwards.
     sql.exec("CREATE TABLE IF NOT EXISTS erased (id INTEGER PRIMARY KEY CHECK (id = 1))");
     this.agenda.tables();
+    this.push.tables();
     this.tablesMade = true;
+  }
+
+  /** One alarm serves reminders and pushes: it is set for whichever comes first. */
+  private async reschedule(): Promise<void> {
+    const times = [this.agenda.nextAt(), this.push.nextAt()].filter((t): t is number => t !== null);
+    if (times.length) await this.ctx.storage.setAlarm(Math.min(...times));
+    else await this.ctx.storage.deleteAlarm();
   }
 
   /**
@@ -70,7 +88,13 @@ export class UserHub extends DurableObject<Env> {
   /** The two uses never meet: only a counter has a window, and only a person's hub has reminders. */
   override async alarm(): Promise<void> {
     const win = this.ctx.storage.kv.get<Window>("w");
-    if (!win) return this.agenda.run();
+    if (!win) {
+      // A hub that holds reminders is a person's, so its newer tables are made now if nobody has connected since.
+      if (this.agenda.ready()) this.tables();
+      await this.agenda.run();
+      await this.push.run();
+      return this.reschedule();
+    }
     const left = win.start + GUESS_WINDOW_MS - Date.now();
     if (left > 0 && left <= GUESS_WINDOW_MS) await this.ctx.storage.setAlarm(Date.now() + left);
     else await this.ctx.storage.deleteAll();
@@ -100,9 +124,75 @@ export class UserHub extends DurableObject<Env> {
     await this.agenda.left(spaceId);
   }
 
-  /** Someone asked to join this person's space, or the owner answered: the waiting count changed. */
-  async requestsChanged(spaceId: string): Promise<void> {
+  /**
+   * Someone asked to join this person's space, or the owner answered: the waiting count changed. `asks` is given
+   * for a new request, with the space's name, and then their browsers are told too.
+   */
+  async requestsChanged(spaceId: string, asks?: { name: string }): Promise<void> {
     this.sendAll({ t: "requests", spaceId });
+    if (!asks) return;
+    this.tables();
+    if (this.erased()) return;
+    if (!(await this.push.vapid()) || !this.push.askedAgain(spaceId, Date.now())) return;
+    const chars = [...asks.name];
+    const name = chars.length > 60 ? `${chars.slice(0, 59).join("").trimEnd()}…` : asks.name;
+    await this.push.send(
+      {
+        k: "request",
+        title: "Join request",
+        body: `Someone asks to join ${name}`,
+        tag: `request:${spaceId}`,
+        spaceId,
+      },
+      REQUEST_TTL_S,
+    );
+  }
+
+  /** The key a browser needs to subscribe, or null when this environment can't send pushes. */
+  async pushKey(): Promise<string | null> {
+    return (await this.push.vapid())?.publicKey ?? null;
+  }
+
+  /** Save this browser's subscription. False when it is refused (not a push service's address, bad keys, no key here). */
+  async pushSubscribe(endpoint: string, keys: Keys): Promise<boolean> {
+    this.tables();
+    if (this.erased() || !(await this.push.subscribe(endpoint, keys))) return false;
+    await this.reschedule();
+    return true;
+  }
+
+  /** Take this browser off. */
+  async pushRemove(endpoint: string): Promise<void> {
+    this.tables();
+    this.push.remove(endpoint);
+    await this.reschedule();
+  }
+
+  /** Whether this browser is on the list. */
+  async pushHas(endpoint: string): Promise<boolean> {
+    this.tables();
+    return this.push.has(endpoint);
+  }
+
+  /** A reminder is due: the room says what it is about right now, and the person's browsers are told. */
+  private async pushDue(due: { userId: string; zone: string; spaceId: string; itemId: string }) {
+    if (!(await this.push.active())) return;
+    let words = { title: "Reminder", body: "You have a reminder" };
+    try {
+      const item = await this.env.SPACE_ROOM.get(this.env.SPACE_ROOM.idFromName(due.spaceId)).reminderItem(
+        due.userId,
+        due.itemId,
+      );
+      // Closed, moved on or gone by now: nothing to say.
+      if (!item?.open) return;
+      words = reminderWords(item, due.zone, Date.now());
+    } catch {
+      // The room can't be reached: still a reminder, with no words.
+    }
+    await this.push.send(
+      { k: "reminder", ...words, tag: `reminder:${due.itemId}`, spaceId: due.spaceId, itemId: due.itemId },
+      REMINDER_TTL_S,
+    );
   }
 
   /** The account is being deleted: forget everything here and close its devices' sockets. */
@@ -111,6 +201,8 @@ export class UserHub extends DurableObject<Env> {
     this.ctx.storage.sql.exec("INSERT OR IGNORE INTO erased (id) VALUES (1)");
     this.ctx.storage.sql.exec("DELETE FROM reads");
     await this.agenda.erase();
+    this.push.erase();
+    await this.ctx.storage.deleteAlarm();
     for (const ws of this.ctx.getWebSockets()) closeQuietly(ws, 1000, "Account deleted");
   }
 
