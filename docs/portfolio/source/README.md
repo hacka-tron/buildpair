@@ -1,0 +1,3 @@
+# How the portfolio pictures are made
+
+Start a local stack with `~/.buildpair/bin/local-up <worktree> <logdir>` (API on 8787 with `EMAIL_PROVIDER=test`, web app on 8081, site on 8788). Run `node seed.mjs > seed.json` to make the made-up people and spaces and print Maya's sign-in. Then `node shoot.mjs seed.json ../screens` takes the app screens, `node shoot-landing.mjs ../screens` takes the landing page, and `node render.mjs ..` composes the seven boards from the screens with `board.css` and one HTML page per board. All scripts use Chrome through the repository's Playwright, so run them with `node` from this folder after `pnpm install`. The boards read the typefaces from `apps/site/public/fonts` and the screens from `../screens`, so nothing here is a copy.
