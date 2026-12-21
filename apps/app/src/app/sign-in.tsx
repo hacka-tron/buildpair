@@ -47,7 +47,8 @@ export default function SignIn() {
     try {
       await work();
     } catch {
-      setError("We couldn't reach Buildpair. Check your connection and try again.");
+      // Also a busy server on the web: Cloudflare's own error page has no CORS headers, so the browser hides it.
+      setError("We couldn't reach Buildpair. Check your connection, or try again in a minute.");
     }
     setBusy(false);
   };
