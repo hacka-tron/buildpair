@@ -134,6 +134,8 @@ export function SymbolSheet(props: {
                 </Text>
               </View>
               <View
+                // The switch is as wide as the grid and is always on screen, so it is what is measured.
+                onLayout={(e) => setGridWidth(e.nativeEvent.layout.width)}
                 style={{
                   flexDirection: "row",
                   gap: 4,
@@ -170,10 +172,7 @@ export function SymbolSheet(props: {
                 ))}
               </View>
               {tab === "symbol" ? (
-                <View
-                  onLayout={(e) => setGridWidth(e.nativeEvent.layout.width)}
-                  style={{ marginTop: 18, flexDirection: "row", flexWrap: "wrap", gap: 9 }}
-                >
+                <View style={{ marginTop: 18, flexDirection: "row", flexWrap: "wrap", gap: 9 }}>
                   {(cell > 0 ? SPACE_ICONS : []).map((name) => {
                     const on = icon === name;
                     return (
@@ -198,6 +197,7 @@ export function SymbolSheet(props: {
                         <ExpoImage
                           source={{ uri: iconUri(name, on ? "#FFFFFF" : colors.ink) }}
                           contentFit="contain"
+                          transition={0}
                           accessible={false}
                           style={{ width: 25, height: 25 }}
                         />

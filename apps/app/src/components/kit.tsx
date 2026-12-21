@@ -194,6 +194,7 @@ export function SpaceTile({
         <ExpoImage
           source={{ uri: iconUri(shown.name, colors.deep) }}
           contentFit="contain"
+          transition={0}
           accessible={false}
           style={{ width: size * 0.62, height: size * 0.62 }}
         />

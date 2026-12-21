@@ -57,7 +57,7 @@ export const ICON_LABELS: Record<SpaceIcon, string> = {
 /** The icon as an image the app can draw on web, iPhone and Android: an SVG held in the address itself. */
 export function iconUri(name: SpaceIcon, color: string): string {
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="96" height="96" fill="none" ` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="192" height="192" fill="none" ` +
     `stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON_PATHS[name]}"/></svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
