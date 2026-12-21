@@ -41,6 +41,7 @@ import { isBigEmoji } from "../../lib/big-emoji";
 import { block, unblock, useBlocked } from "../../lib/blocks";
 import { effectFor } from "../../lib/celebrate";
 import { runs } from "../../lib/chat";
+import { chatBox } from "../../lib/chat-box";
 import { ago, dueLabel, localToday, peopleLine } from "../../lib/format";
 import { nudgeLine } from "../../lib/nudge";
 import { onRequestsChanged } from "../../lib/request-notices";
@@ -201,6 +202,7 @@ export default function SpaceScreen() {
       header={wide ? undefined : itemsPanel}
       blocked={blocked}
       connected={connected}
+      loaded={view.seq > 0}
       typing={typing}
       onNudge={nudge}
       onReport={(m) => setPerson({ userId: m.authorId, messageId: m.id })}
@@ -948,6 +950,8 @@ function Chat(props: {
   blocked: ReadonlySet<string>;
   /** Whether the space's socket is open (lines that come in just after it opens are catch-up, not news). */
   connected: boolean;
+  /** Whether the space has loaded: until then sending is off. */
+  loaded: boolean;
   /** Other people typing now. */
   typing: readonly string[];
   onReport: (message: Message) => void;
@@ -1024,8 +1028,9 @@ function Chat(props: {
   }, [props.view.messages, props.view.items, props.userId, props.blocked]);
   // Names over other people's runs only matter when there's more than one other person.
   const showNames = Object.keys(props.view.members).length > 2;
+  const box = chatBox({ loaded: props.loaded, draft, spaceName: props.spaceName });
   const send = () => {
-    const body = draft.trim();
+    const { body } = box;
     if (!body) return;
     if (props.onSend(body)) {
       setDraft("");
@@ -1175,7 +1180,7 @@ function Chat(props: {
               props.onTyping();
             }
           }}
-          placeholder={`Message ${props.spaceName || "the space"}…`}
+          placeholder={box.placeholder}
           placeholderTextColor={colors.faint}
           onSubmitEditing={send}
           submitBehavior="submit"
@@ -1196,14 +1201,14 @@ function Chat(props: {
         />
         <Pressable
           onPress={send}
-          disabled={!draft.trim()}
+          disabled={!box.body}
           accessibilityRole="button"
           accessibilityLabel="Send"
           style={{
             width: 42,
             height: 42,
             borderRadius: 21,
-            backgroundColor: draft.trim() ? colors.royal : colors.line,
+            backgroundColor: box.body ? colors.royal : colors.line,
             alignItems: "center",
             justifyContent: "center",
           }}
