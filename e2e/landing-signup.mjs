@@ -20,6 +20,13 @@ try {
     await page.waitForTimeout(1800); // let the margin notes finish arriving
     if (shots) await page.screenshot({ path: `${shots}/landing-${label}.png`, fullPage: true });
 
+    // Ticking the example to-do brings the supporter's reply.
+    await page.getByRole("button", { name: /Put a price on the site/ }).click();
+    await page
+      .getByText(/There it is\. Proud of you/)
+      .filter({ visible: true })
+      .waitFor();
+
     const email = `new-${label}-${Date.now()}@example.com`;
     // On a phone the form opens under the first "Start free" button. Then the email, then name and password.
     if (label === "mobile") await page.getByRole("link", { name: "Start free" }).first().click();
