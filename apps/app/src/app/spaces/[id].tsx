@@ -225,6 +225,7 @@ export default function SpaceScreen() {
       }
       focusAdd={addFocus}
       blocksKnown={blocksKnown}
+      loaded={view.seq > 0}
       spaceName={name}
       today={today}
       view={view}
@@ -661,6 +662,8 @@ function finishedMeta(item: Item, today: string): string {
 function ItemsPanel(props: {
   /** False while others' to-dos are held back: "Nothing here yet" would be untrue. */
   blocksKnown: boolean;
+  /** Whether the space has loaded: before that it has no to-dos yet, so "Nothing here yet" would be untrue. */
+  loaded: boolean;
   items: Item[];
   /** Finished today: they stay in the list under the open ones, with who cheered. */
   finishedToday: Item[];
@@ -720,7 +723,7 @@ function ItemsPanel(props: {
   const nothing = props.items.length + props.finishedToday.length + props.finished.length === 0;
   const body = (
     <>
-      {!props.blocksKnown ? null : nothing ? (
+      {!props.blocksKnown || !props.loaded ? null : nothing ? (
         <Text style={{ fontSize: 15, color: colors.sub, paddingVertical: space.sm }}>Nothing here yet.</Text>
       ) : props.items.length === 0 && props.finishedToday.length === 0 ? (
         <Text style={{ fontSize: 15, color: colors.sub, paddingVertical: space.sm }}>Nothing open.</Text>
