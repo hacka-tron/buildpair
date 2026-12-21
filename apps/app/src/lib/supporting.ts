@@ -26,6 +26,8 @@ export interface SupportedRow {
   othersCount: number;
   last: Message | undefined;
   lastBy: string;
+  /** The space has no lines at all. Lines only from people you blocked are there, just not shown. */
+  empty: boolean;
 }
 
 const ownerOf = (view: SpaceState | undefined) =>
@@ -102,6 +104,7 @@ export function supportedRows(
           (id) => id !== userId && id !== found?.userId && !blocked.has(id),
         ).length,
         last,
+        empty: view?.messages.length === 0,
         lastBy: !last
           ? ""
           : last.authorId === userId

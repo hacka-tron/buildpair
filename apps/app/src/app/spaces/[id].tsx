@@ -38,7 +38,7 @@ import {
   peopleSummary,
   phoneSeparators,
   shownMembers,
-  shownOthers,
+  spacePeople,
 } from "../../lib/hold-back";
 import { onRequestsChanged } from "../../lib/request-notices";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
@@ -137,8 +137,11 @@ export default function SpaceScreen() {
   const members = Object.values(view.members);
   // A blocked person is still a member and can read what you write, so they leave the faces, the names and
   // "here now", but the space is never described as yours alone.
-  const others = shownOthers(members, userId, blocked);
-  const blockedOthers = members.length - 1 - others.length;
+  const who = spacePeople(view, userId, blocked);
+  const others = who.known ? who.others : [];
+  const blockedOthers = who.known ? who.blockedOthers : 0;
+  // Until you are in the member list the space can't be described: it says nothing about people.
+  const peopleKnown = blocksKnown && who.known;
   const items = useMemo(() => Object.values(view.items).filter((i) => !i.parentId), [view.items]);
   const held = useHeld();
   const hidden = useHidden();
@@ -432,7 +435,7 @@ export default function SpaceScreen() {
       🔥 {spark.days}
     </Text>
   ) : null;
-  const subtitle = phoneSeparators({ people: blocksKnown, flame: Boolean(flame), status: Boolean(status) });
+  const subtitle = phoneSeparators({ people: peopleKnown, flame: Boolean(flame), status: Boolean(status) });
   const waitingLabel = waiting ? `Invite people, ${waiting} waiting to join` : "Invite people";
   const settingsButton = isOwner ? (
     <Pressable
@@ -487,7 +490,7 @@ export default function SpaceScreen() {
           {flame ? (
             <Text style={{ flexShrink: 0, fontSize: 17, fontWeight: "700", color: colors.ink }}>{flame}</Text>
           ) : null}
-          {blocksKnown && faces.length ? (
+          {peopleKnown && faces.length ? (
             <View
               accessible
               accessibilityLabel={`${faces.length} ${faces.length === 1 ? "person" : "people"}: ${faces.map((m) => (m.userId === userId ? "You" : m.name)).join(", ")}${others.length === 0 && blockedOthers > 0 ? `, ${blockedCount(blockedOthers)}` : ""}`}
@@ -564,7 +567,7 @@ export default function SpaceScreen() {
           <Pressable
             onPress={() => setPeopleOpen(true)}
             accessibilityRole="button"
-            accessibilityLabel={peopleLabel(name, peopleDescription, blocksKnown)}
+            accessibilityLabel={peopleLabel(name, peopleDescription, peopleKnown)}
             style={{ flex: 1, minWidth: 0, marginLeft: 10, minHeight: 44, justifyContent: "center" }}
           >
             <Text
@@ -581,7 +584,7 @@ export default function SpaceScreen() {
             </Text>
             <Text numberOfLines={1} style={{ fontSize: 14, color: colors.sub }}>
               {/* With other people held back this would say "Only you", which may be untrue. */}
-              {blocksKnown ? peopleDescription : ""}
+              {peopleKnown ? peopleDescription : ""}
               {flame ? (
                 <Text>
                   {subtitle.comma}

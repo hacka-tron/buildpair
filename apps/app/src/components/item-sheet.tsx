@@ -4,7 +4,9 @@ import type { Change } from "@buildpair/sync";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { ApiError, moveItem } from "../lib/api";
+import { useBlocked } from "../lib/blocks";
 import { dueLabel, personName } from "../lib/format";
+import { addedByLine } from "../lib/hold-back";
 import { leaveStep, NOTES_MAX, type NotesState, settleNotes, startNotes, startSave } from "../lib/notes";
 import { dispatchChange, useSpaces } from "../lib/spaces";
 import { radius, space, useColors } from "../lib/theme";
@@ -61,6 +63,7 @@ export function ItemSheet(props: {
   // One ID per destination, so tapping it again after a failure finishes the same move.
   const moveIds = useRef<Record<string, string>>({});
   const { spaces } = useSpaces();
+  const blocked = useBlocked();
 
   // Read the live copy so the sheet updates as steps are ticked.
   const live = view?.items[item?.id ?? ""] ?? item;
@@ -85,7 +88,7 @@ export function ItemSheet(props: {
   const doneToday = (live.kind === "habit" || Boolean(live.repeat)) && live.doneOn.includes(props.today);
   const skippedToday = live.skippedOn.includes(props.today);
   const steps = Object.values(view?.items ?? {}).filter((i) => i.parentId === live.id);
-  const owner = view ? personName(view, live.ownerId) : "Someone";
+  const owner = addedByLine(view ? personName(view, live.ownerId) : "Someone", blocked.has(live.ownerId));
 
   const run = (change: Change, after?: () => void) => {
     const problem = props.apply(change);
@@ -249,7 +252,7 @@ export function ItemSheet(props: {
         {!shared && live.parentId ? (
           <Text style={{ fontSize: 14, color: colors.sub }}>· Only you can see this</Text>
         ) : null}
-        {!mine ? <Text style={{ fontSize: 14, color: colors.sub }}>· Added by {owner}</Text> : null}
+        {!mine ? <Text style={{ fontSize: 14, color: colors.sub }}>· {owner}</Text> : null}
         {mine && open ? (
           <Pressable
             onPress={() => {

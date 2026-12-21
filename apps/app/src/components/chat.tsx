@@ -248,7 +248,8 @@ export function Chat(props: {
           }}
           ListFooterComponentStyle={{ zIndex: 0 }}
           ListEmptyComponent={
-            props.blocksKnown ? (
+            // Only when the space has no lines at all: lines from people you blocked are there, just not shown.
+            props.blocksKnown && props.view.messages.length === 0 ? (
               <Text style={{ fontSize: 14, color: colors.sub, textAlign: "center", padding: space.xl }}>
                 No messages yet. Say hello, or tick something off to post it here.
               </Text>

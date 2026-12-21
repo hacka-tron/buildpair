@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { SpaceSummary } from "./api";
 import { toDoLabel } from "./goal";
 import {
+  addedByLine,
   aloneInSpace,
   lastLine,
   memberTag,
@@ -14,6 +15,7 @@ import {
   phoneSeparators,
   shownMembers,
   shownOthers,
+  spacePeople,
 } from "./hold-back";
 import { quietPeople } from "./people";
 import { checkIns, nudgeFor, supportedRows } from "./supporting";
@@ -189,5 +191,54 @@ describe("while the blocked list is unknown", () => {
   it("says why nothing matches in the search", () => {
     expect(noMatches(true)).toBe("Nothing matches.");
     expect(noMatches(false)).toMatch(/blocked/);
+  });
+});
+
+describe("who is in a space for you", () => {
+  const me = { userId: "me", name: "Me" };
+  const alex = { userId: "alex", name: "Alex" };
+  const sam = { userId: "sam", name: "Sam" };
+  const of = (...m: { userId: string; name: string }[]) => ({
+    members: Object.fromEntries(m.map((x) => [x.userId, x])),
+  });
+  it("is not known for an empty view", () => {
+    expect(spacePeople(of(), "me", none)).toEqual({ known: false });
+    expect(spacePeople(undefined, "me", none)).toEqual({ known: false });
+    expect(aloneInSpace(of(), "me")).toBe(false);
+  });
+  it("is not known while you are not yet a member, whoever else is", () => {
+    expect(spacePeople(of(alex), "me", none)).toEqual({ known: false });
+    expect(spacePeople(of(alex, sam), "me", blocking("alex", "sam"))).toEqual({ known: false });
+    expect(aloneInSpace(of(alex), "me")).toBe(false);
+  });
+  it("counts blocked others by ID once you are a member", () => {
+    expect(spacePeople(of(me, alex, sam), "me", blocking("sam"))).toMatchObject({
+      known: true,
+      blockedOthers: 1,
+      alone: false,
+    });
+    const both = spacePeople(of(me, alex, sam), "me", blocking("alex", "sam"));
+    expect(both).toMatchObject({ known: true, others: [], blockedOthers: 2, alone: false });
+    expect(spacePeople(of(me), "me", none)).toMatchObject({ known: true, blockedOthers: 0, alone: true });
+  });
+  it("ignores blocked IDs that are not members", () => {
+    expect(spacePeople(of(me, alex), "me", blocking("gone"))).toMatchObject({ blockedOthers: 0 });
+  });
+});
+
+describe("a blocked person's name", () => {
+  it("stays out of a to-do's Added by line", () => {
+    expect(addedByLine("Sam", true)).toBe("Added by someone you blocked");
+    expect(addedByLine("Sam", false)).toBe("Added by Sam");
+  });
+});
+
+describe("Supporting row with no lines", () => {
+  it("is empty only when the space has no lines at all", () => {
+    expect(supportedRows(summaries, views(room({ messages: [] })), "me", none)[0]?.empty).toBe(true);
+    const onlyBlocked = room({ messages: [say("b", "sam", daysAgo(1))] });
+    const [row] = supportedRows(summaries, views(onlyBlocked), "me", blocking("sam"));
+    expect(row?.last).toBeUndefined();
+    expect(row?.empty).toBe(false);
   });
 });

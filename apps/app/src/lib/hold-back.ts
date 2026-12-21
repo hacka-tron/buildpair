@@ -78,10 +78,30 @@ export function peopleSummary(shown: readonly string[], blockedOthers: number): 
   return shown.length === 0 && blockedOthers > 0 ? blockedCount(blockedOthers) : namesLine([...shown]);
 }
 
-/** Nobody else at all is a member, blocked or not. The one case where a space is yours alone. */
-export function aloneInSpace(view: Pick<SpaceState, "members">, userId: string): boolean {
-  return Object.keys(view.members).every((id) => id === userId);
+/**
+ * Who shares a space with you, counted by ID. Not known until you are yourself in the view's members (an empty
+ * view, or one whose log has only come in part of the way), since only then is "who else" a real answer.
+ */
+export function spacePeople<T extends { userId: string }>(
+  view: { members: Record<string, T> } | undefined,
+  userId: string,
+  blocked: ReadonlySet<string>,
+): { known: false } | { known: true; others: T[]; blockedOthers: number; alone: boolean } {
+  if (!view?.members[userId]) return { known: false };
+  const all = Object.values(view.members).filter((m) => m.userId !== userId);
+  const others = all.filter((m) => !blocked.has(m.userId));
+  return { known: true, others, blockedOthers: all.length - others.length, alone: all.length === 0 };
 }
+
+/** Nobody else at all is a member, blocked or not, and you are one. The one case where a space is yours alone. */
+export const aloneInSpace = (view: { members: Record<string, { userId: string }> }, userId: string) => {
+  const p = spacePeople(view, userId, new Set());
+  return p.known && p.alone;
+};
+
+/** The line under a to-do's title naming who added it. A blocked person's name stays out. */
+export const addedByLine = (name: string, isBlocked: boolean) =>
+  `Added by ${isBlocked ? "someone you blocked" : name}`;
 
 /** Who is here now or typing, without people you blocked. */
 export const notBlocked = (ids: readonly string[], blocked: ReadonlySet<string>) =>
