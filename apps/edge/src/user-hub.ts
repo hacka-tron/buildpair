@@ -13,6 +13,10 @@ export const MAX_READ_POSITIONS = 2000;
 export const MAX_MESSAGES_PER_WINDOW = 100;
 export const MESSAGE_WINDOW_MS = 10_000;
 
+/** Password tries one counter allows in its window (see `attempt`): 10 in 10 minutes. */
+export const GUESS_LIMIT = 10;
+export const GUESS_WINDOW_MS = 10 * 60_000;
+
 /** Kept on the socket (`serializeAttachment`) so a hibernating hub still remembers it. */
 type Window = { start: number; count: number };
 
@@ -23,16 +27,53 @@ type Window = { start: number; count: number };
  * Later: push tokens, the Activity inbox and the personal reminder agenda.
  */
 export class UserHub extends DurableObject<Env> {
-  constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, env);
-    ctx.storage.sql.exec(
-      "CREATE TABLE IF NOT EXISTS reads (space_id TEXT PRIMARY KEY, seq INTEGER NOT NULL)",
-    );
+  private tablesMade = false;
+
+  /**
+   * Made when a person's hub is first used, not in the constructor. The same class also serves as the counter below,
+   * and a counter instance must leave no tables behind once its window is over.
+   */
+  private tables() {
+    if (this.tablesMade) return;
+    const sql = this.ctx.storage.sql;
+    sql.exec("CREATE TABLE IF NOT EXISTS reads (space_id TEXT PRIMARY KEY, seq INTEGER NOT NULL)");
     // Set when the account is deleted, so a device still connecting can't save anything afterwards.
-    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS erased (id INTEGER PRIMARY KEY CHECK (id = 1))");
+    sql.exec("CREATE TABLE IF NOT EXISTS erased (id INTEGER PRIMARY KEY CHECK (id = 1))");
+    this.tablesMade = true;
+  }
+
+  /**
+   * Counts one password try for the instance named `signin:<key>` (never a person's hub, whose name is their id)
+   * and says how long to wait, in milliseconds, or 0 when the try may go ahead. Exact, because this object runs
+   * one call at a time and the count is written without waiting. The window starts at the first try and ends
+   * GUESS_WINDOW_MS later, so tries can't outrun it by being spread over many addresses or sent all at once.
+   * Tries over the limit are not counted again. An alarm at the end of the window erases everything here.
+   */
+  async attempt(): Promise<number> {
+    const now = Date.now();
+    const kv = this.ctx.storage.kv;
+    let win = kv.get<Window>("w");
+    // A clock that went backwards starts a new window too.
+    const fresh = !win || now < win.start || now - win.start >= GUESS_WINDOW_MS;
+    if (!win || fresh) win = { start: now, count: 0 };
+    if (win.count >= GUESS_LIMIT) return win.start + GUESS_WINDOW_MS - now;
+    win.count++;
+    kv.put("w", win);
+    // After the write, so nothing else runs between reading the count and saving it.
+    if (fresh) await this.ctx.storage.setAlarm(now + GUESS_WINDOW_MS);
+    return 0;
+  }
+
+  override async alarm(): Promise<void> {
+    const win = this.ctx.storage.kv.get<Window>("w");
+    if (!win) return;
+    const left = win.start + GUESS_WINDOW_MS - Date.now();
+    if (left > 0 && left <= GUESS_WINDOW_MS) await this.ctx.storage.setAlarm(Date.now() + left);
+    else await this.ctx.storage.deleteAll();
   }
 
   override async fetch(request: Request): Promise<Response> {
+    this.tables();
     if (request.headers.get("upgrade") !== "websocket")
       return new Response("Expected a WebSocket", { status: 426 });
     if (!request.headers.get(USER_HEADER)) return new Response("Unauthorized", { status: 401 });
@@ -48,12 +89,14 @@ export class UserHub extends DurableObject<Env> {
 
   /** The account is being deleted: forget everything here and close its devices' sockets. */
   async erase(): Promise<void> {
+    this.tables();
     this.ctx.storage.sql.exec("INSERT OR IGNORE INTO erased (id) VALUES (1)");
     this.ctx.storage.sql.exec("DELETE FROM reads");
     for (const ws of this.ctx.getWebSockets()) closeQuietly(ws, 1000, "Account deleted");
   }
 
   override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
+    this.tables();
     if (typeof data !== "string" || data.length > 20_000 || this.erased()) return;
     if (!this.withinLimit(ws)) return;
     let raw: unknown;

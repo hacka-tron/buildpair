@@ -1,4 +1,4 @@
-import { Command, type CommandInput, type SpaceEvent } from "@buildpair/protocol";
+import { Command, type CommandInput, SpaceEvent } from "@buildpair/protocol";
 import { describe, expect, it } from "vitest";
 import {
   applyEvents,
@@ -286,6 +286,33 @@ describe("space details", () => {
 
   it("won't let a supporter change them", () => {
     expect(decide(space(), cmd({ type: "space.edit", payload: { name: "Mine" } }), "jordan").ok).toBe(false);
+  });
+
+  it("keeps a picked color through a rename and can return to automatic and pick again", () => {
+    const picked = run(space(), cmd({ type: "space.edit", payload: { color: "teal" } })).state;
+    const renamed = run(picked, cmd({ type: "space.edit", payload: { name: "Home" } })).state;
+    expect(renamed.color).toBe("teal");
+    expect(decide(renamed, cmd({ type: "space.edit", payload: { color: null } }), "jordan").ok).toBe(false);
+    const automatic = run(renamed, cmd({ type: "space.edit", payload: { color: null } }));
+    expect(automatic.events[0]).toMatchObject({
+      type: "space.edited",
+      payload: { changes: { color: null } },
+    });
+    expect(automatic.state.color).toBeNull();
+    expect(canSee(automatic.state, "jordan", automatic.events[0]!)).toBe(true);
+    expect(run(automatic.state, cmd({ type: "space.edit", payload: { color: null } })).events).toEqual([]);
+    expect(run(automatic.state, cmd({ type: "space.edit", payload: { color: "pink" } })).state.color).toBe(
+      "pink",
+    );
+  });
+
+  it("reads old edit events with a color or without one", () => {
+    const old = { seq: 4, type: "space.edited", actorId: "maya", commandId: null, at: AT };
+    const events = [
+      SpaceEvent.parse({ ...old, payload: { changes: { color: "amber" } } }),
+      SpaceEvent.parse({ ...old, seq: 5, payload: { changes: { purpose: "Us" } } }),
+    ];
+    expect(applyEvents(space(), events)).toMatchObject({ color: "amber", purpose: "Us" });
   });
 
   it("everyone in the space sees the change", () => {

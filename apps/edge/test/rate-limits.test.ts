@@ -1,9 +1,10 @@
-import { SELF } from "cloudflare:test";
+import { env, evictDurableObject, runInDurableObject, SELF } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
 import { PROTOCOL_VERSION } from "@buildpair/protocol";
 import { describe, expect, it } from "vitest";
 import { addressKey } from "../src/app";
-import { command, openSocket, signIn } from "./helpers";
+import { MAX_TYPING_PER_WINDOW, TYPING_WINDOW_MS } from "../src/space-room";
+import { command, join, openSocket, signIn } from "./helpers";
 
 describe("rate limits", () => {
   it("slows down sign-in attempts from one address", async () => {
@@ -97,5 +98,98 @@ describe("rate limits", () => {
     expect(addressKey("2001:0DB8:1234:5678::1")).toBe("2001:db8:1234:5678::/64");
     expect(addressKey("2001:db8::1")).toBe("2001:db8:0:0::/64");
     expect(addressKey("::1")).toBe("0:0:0:0::/64");
+  });
+
+  it("counts IPv4-mapped callers by their IPv4 address in every spelling", () => {
+    for (const ip of [
+      "::ffff:1.2.3.4",
+      "::FFFF:0102:0304",
+      "0:0:0:0:0:ffff:1.2.3.4",
+      "0000:0000:0000:0000:0000:FFFF:0102:0304",
+      "0:0::ffff:102:304",
+    ]) {
+      expect(addressKey(ip)).toBe(addressKey("1.2.3.4"));
+    }
+    expect(addressKey("::ffff:1.2.3.5")).toBe("1.2.3.5");
+    expect(addressKey("::ffff:0:ffff")).toBe("0.0.255.255");
+    expect(addressKey("::ffff:ffff:0")).toBe("255.255.0.0");
+  });
+
+  it("keeps other IPv6 addresses grouped by /64, even with an IPv4 tail", () => {
+    expect(addressKey("::1.2.3.4")).toBe("0:0:0:0::/64");
+    expect(addressKey("::fffe:102:304")).toBe("0:0:0:0::/64");
+    expect(addressKey("::ffff:0:1.2.3.4")).toBe("0:0:0:0::/64");
+    expect(addressKey("0:0:0:1:0:ffff:1.2.3.4")).toBe("0:0:0:1::/64");
+    expect(addressKey("2001:db8:1234:5678::1.2.3.4")).toBe("2001:db8:1234:5678::/64");
+  });
+
+  it("leaves malformed addresses alone", () => {
+    for (const ip of [
+      "::ffff:1.2.3.256",
+      "::ffff:1.2.3",
+      "::ffff:01.2.3.4",
+      "::ffff:102:10000",
+      "::ffff::102:304",
+      "0:0:0:0:0:0:ffff:102:304",
+      "1:2:3:4:5:6:7:8:9::1",
+      "::ffff:102:304]/path",
+      "::ffff:102:304\n",
+    ]) {
+      expect(addressKey(ip)).toBe(ip);
+    }
+  });
+
+  it("limits typing per connection across hibernation while still delivering commands", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const jordan = await signIn(`jordan-${newId()}@example.com`);
+    const { id: spaceId } = (await (
+      await maya.post("/spaces", { name: "Life", purpose: "Family" })
+    ).json()) as {
+      id: string;
+    };
+    await join(maya, jordan, spaceId);
+    const noisy = await openSocket(maya, spaceId);
+    const calm = await openSocket(maya, spaceId);
+    const observer = await openSocket(jordan, spaceId);
+    const typingCount = () => observer.received.filter((m) => m.t === "typing").length;
+    const post = async (socket: typeof noisy) => {
+      const cmd = command({ type: "message.send", payload: { messageId: newId(), body: "hi" } });
+      socket.send({ t: "cmd", cmd });
+      await socket.waitFor((m) => m.t === "ack" && m.id === cmd.id);
+      // The broadcast follows all earlier typing notices from this socket.
+      await observer.waitFor((m) => m.t === "events" && m.events.some((e) => e.commandId === cmd.id));
+    };
+    try {
+      for (let i = 0; i < MAX_TYPING_PER_WINDOW + 5; i++) noisy.send({ t: "typing" });
+      await post(noisy);
+      expect(typingCount()).toBe(MAX_TYPING_PER_WINDOW);
+
+      const room = env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(spaceId));
+      await evictDurableObject(room);
+      noisy.send({ t: "typing" });
+      await post(noisy);
+      expect(typingCount()).toBe(MAX_TYPING_PER_WINDOW);
+
+      calm.send({ t: "typing" });
+      await post(calm);
+      expect(typingCount()).toBe(MAX_TYPING_PER_WINDOW + 1);
+
+      // Age the saved window without waiting ten seconds in the test.
+      await runInDurableObject(room, (_room, state) => {
+        const socket = state
+          .getWebSockets()
+          .find((s) => s.deserializeAttachment().typing?.count === MAX_TYPING_PER_WINDOW)!;
+        const info = socket.deserializeAttachment();
+        info.typing.start = Date.now() - TYPING_WINDOW_MS;
+        socket.serializeAttachment(info);
+      });
+      noisy.send({ t: "typing" });
+      await post(noisy);
+      expect(typingCount()).toBe(MAX_TYPING_PER_WINDOW + 2);
+    } finally {
+      noisy.ws.close();
+      calm.ws.close();
+      observer.ws.close();
+    }
   });
 });

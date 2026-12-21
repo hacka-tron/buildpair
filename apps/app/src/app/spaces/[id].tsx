@@ -25,6 +25,7 @@ import { SelectionBar, useSelection } from "../../components/selection";
 import { Shell, useWide } from "../../components/shell";
 import { SpaceSettings } from "../../components/space-settings";
 import { Button, ErrorText } from "../../components/ui";
+import { pressedState } from "../../lib/accessibility";
 import {
   answerRequest,
   createInvite,
@@ -65,6 +66,7 @@ export default function SpaceScreen() {
   const summary = spaces?.find((s) => s.id === id);
   const name = view.name || summary?.name || "";
   const purpose = view.purpose || summary?.purpose || "";
+  const color = view.seq > 0 ? view.color : (summary?.color ?? null);
   const [inviting, setInviting] = useState(false);
   const [settings, setSettings] = useState(false);
   const isOwner = view.members[userId]?.role === "owner";
@@ -290,7 +292,7 @@ export default function SpaceScreen() {
           spaceId={id}
           name={name}
           purpose={purpose}
-          color={view.color ?? summary?.color ?? null}
+          color={color}
           listed={Boolean(summary?.listed)}
           wide={wide}
           onClose={() => setSettings(false)}
@@ -363,7 +365,7 @@ export default function SpaceScreen() {
             borderColor: colors.line,
           }}
         >
-          <SpaceTile id={id} name={name || "?"} size={40} color={view.color ?? summary?.color} />
+          <SpaceTile id={id} name={name || "?"} size={40} color={color} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
               <Text
@@ -802,6 +804,7 @@ function PersonSheet(props: {
               key={r.value}
               label={r.label}
               kind={reason === r.value ? "primary" : "secondary"}
+              selected={reason === r.value}
               onPress={() => setReason(r.value)}
             />
           ))}
@@ -1442,7 +1445,7 @@ function MessageRow(props: {
                 <Pressable
                   onPress={() => props.onReact("🙌")}
                   accessibilityRole="button"
-                  accessibilityState={{ selected: fived }}
+                  {...pressedState(fived)}
                   accessibilityLabel={fived ? "Take back your high five" : "High five"}
                   style={{
                     borderRadius: 999,

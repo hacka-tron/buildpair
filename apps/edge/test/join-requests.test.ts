@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { type Client, command, join, PASSWORD, signIn } from "./helpers";
 
 type Requests = { requests: { userId: string; name: string }[] };
@@ -152,6 +152,10 @@ describe("joining by request", () => {
           .bind(spaceId, userId)
           .all()
       ).results.length;
+    let restoreRoom: (() => void) | undefined;
+    // A timed-out test may never reach its finally.
+    afterEach(() => restoreRoom?.());
+
     /** Runs `fn` with some room calls replaced (they get the real room first), then puts everything back. */
     async function withRoom(
       overrides: Record<string, (real: Room, ...args: never[]) => Promise<unknown>>,
@@ -175,10 +179,16 @@ describe("joining by request", () => {
           get: (id: DurableObjectId) => wrap(original.get(id)),
         },
       });
+      const restore = () => {
+        if (restoreRoom !== restore) return;
+        Object.defineProperty(env, "SPACE_ROOM", { configurable: true, value: original });
+        restoreRoom = undefined;
+      };
+      restoreRoom = restore;
       try {
         await fn();
       } finally {
-        Object.defineProperty(env, "SPACE_ROOM", { configurable: true, value: original });
+        restore();
       }
     }
     async function member() {
@@ -476,36 +486,47 @@ describe("joining by request", () => {
       const jordan = await signIn(`jordan-${newId()}@example.com`);
       const jordanId = await idOf(jordan);
       await jordan.post(`/invites/${token}/accept`);
-      let atLastStep: () => void = () => undefined;
-      const approvalAtLastStep = new Promise<void>((r) => {
-        atLastStep = r;
-      });
-      let open: () => void = () => undefined;
-      const gate = new Promise<void>((r) => {
-        open = r;
-      });
-      let approval: Promise<Response> | null = null;
+      let removedInRoom = false;
+      let approvalAtLastStep = false;
+      let removalFinished = false;
+      // Workers can lose a promise's continuation when another request settles it. Each request
+      // checks the flags using its own timer instead.
+      const deadline = Date.now() + 15_000;
+      const waitFor = async (ready: () => boolean) => {
+        while (!ready()) {
+          if (Date.now() >= deadline) throw new Error("Approval and removal did not cross");
+          await new Promise<void>((r) => setTimeout(r, 20));
+        }
+      };
       // Order: the removal's room step, then the whole approval up to its last step (it has cleared the
       // removal and written the list row), then the removal's list delete, then the room takes them in.
       await withRoom(
         {
           removeMember: async (room, ...args) => {
             const result = await real(room, "removeMember", ...args);
-            approval ??= maya.post(`/spaces/${spaceId}/requests/${jordanId}/approve`);
-            await approvalAtLastStep;
+            removedInRoom = true;
+            await waitFor(() => approvalAtLastStep);
             return result;
           },
           addMember: async (room, ...args) => {
-            atLastStep();
-            await gate;
+            approvalAtLastStep = true;
+            await waitFor(() => removalFinished);
             return real(room, "addMember", ...args);
           },
         },
         async () => {
-          expect((await maya.post(`/spaces/${spaceId}/members/${jordanId}/remove`)).status).toBe(200);
-          expect(await rows(spaceId, jordanId)).toBe(0);
-          open();
-          expect((await approval)?.status).toBe(200);
+          const results = await Promise.allSettled([
+            (async () => {
+              expect((await maya.post(`/spaces/${spaceId}/members/${jordanId}/remove`)).status).toBe(200);
+              expect(await rows(spaceId, jordanId)).toBe(0);
+              removalFinished = true;
+            })(),
+            (async () => {
+              await waitFor(() => removedInRoom);
+              expect((await maya.post(`/spaces/${spaceId}/requests/${jordanId}/approve`)).status).toBe(200);
+            })(),
+          ]);
+          for (const result of results) if (result.status === "rejected") throw result.reason;
         },
       );
       expect(await status(jordan, spaceId)).toBe(200);

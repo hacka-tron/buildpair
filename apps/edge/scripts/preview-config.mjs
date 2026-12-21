@@ -8,6 +8,10 @@ export const names = (pr) => ({
   web: `buildpair-web`,
 });
 
+// Rate-limit namespaces are shared across Workers in an account; give each PR its own IDs.
+export const previewRateLimits = (pr, limits) =>
+  limits.map((limit) => ({ ...limit, namespace_id: `3${pr}${limit.namespace_id}` }));
+
 export function wrangler(args, opts = {}) {
   return execFileSync("pnpm", ["exec", "wrangler", ...args], {
     encoding: "utf8",

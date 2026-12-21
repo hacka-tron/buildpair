@@ -1,6 +1,6 @@
-import { env, SELF } from "cloudflare:test";
+import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
 import { createAuth, TEST_OTP } from "../src/auth";
 import { PASSWORD, signIn } from "./helpers";
@@ -84,24 +84,21 @@ async function guessUntilStopped(email: string, tries = 12): Promise<Response[]>
 describe("guessing one account's password from many addresses", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  // The simulated limit starts a new count on every full minute of the clock. A test that crosses one gets extra
-  // tries, so wait for the next minute when little of this one is left.
-  beforeEach(async () => {
-    const left = 60_000 - (Date.now() % 60_000);
-    if (left < 25_000) await new Promise((done) => setTimeout(done, left + 100));
-  }, 40_000);
-
   it("stops, and then refuses even the right password for a while", async () => {
     const to = address();
     await signIn(to);
     const answers = await guessUntilStopped(to);
-    expect(answers.slice(0, 5).map((r) => r.status)).toEqual([401, 401, 401, 401, 401]);
+    expect(answers.slice(0, 10).map((r) => r.status)).toEqual(Array(10).fill(401));
+    expect(answers[10]?.status).toBe(429);
     const stopped = answers.find((r) => r.status === 429);
     expect(stopped).toBeDefined();
     expect(await stopped?.json()).toMatchObject({
-      code: "TOO_MANY_REQUESTS",
-      message: expect.stringContaining("Wait a minute"),
+      code: "TOO_MANY_PASSWORD_TRIES",
+      message: expect.stringMatching(
+        /Wait 10 minutes, then try again\. Forgot it\? Reset your password by email\./,
+      ),
     });
+    expect(stopped?.headers.get("retry-after")).toMatch(/^\d+$/);
     const right = await signInAs(to, PASSWORD);
     expect(right.status).toBe(429);
     expect(right.headers.getSetCookie()).toEqual([]);
@@ -132,62 +129,134 @@ describe("guessing one account's password from many addresses", () => {
     expect(statuses).toContain(429);
   });
 
-  it("keeps the email out of the key, and uses one key for every spelling", async () => {
-    const keys: string[] = [];
-    const PASSWORD_LIMIT = {
-      limit: async ({ key }: { key: string }) => {
-        keys.push(key);
-        return { success: true };
-      },
-    };
-    const to = `Jordan.${newId()}@Example.com`;
-    for (const email of [to, to.toLowerCase(), ` ${to} `]) {
-      await app.fetch(
-        new Request(`${BASE}/api/auth/sign-in/email`, {
-          method: "POST",
-          headers: { "content-type": "application/json", origin: ORIGIN },
-          body: JSON.stringify({ email, password: WRONG }),
-        }),
-        { ...env, PASSWORD_LIMIT },
-      );
-    }
-    expect(keys).toHaveLength(3);
-    expect(new Set(keys).size).toBe(1);
-    expect(keys[0]).not.toMatch(/jordan|example|@/i);
-    // A different secret gives a different key, so the key can't be worked out from the email alone.
-    const other: string[] = [];
-    await app.fetch(
-      new Request(`${BASE}/api/auth/sign-in/email`, {
-        method: "POST",
-        headers: { "content-type": "application/json", origin: ORIGIN },
-        body: JSON.stringify({ email: to, password: WRONG }),
-      }),
-      {
-        ...env,
-        BETTER_AUTH_SECRET: "another-secret-0123456789abcdef0123456789",
-        PASSWORD_LIMIT: {
-          limit: async ({ key }: { key: string }) => {
-            other.push(key);
-            return { success: true };
-          },
+  /** The app with the names of the counters it asks for written down. */
+  const watched = (names: string[]) =>
+    ({
+      ...env,
+      USER_HUB: {
+        idFromName: (name: string) => {
+          names.push(name);
+          return env.USER_HUB.idFromName(name);
         },
+        get: (id: DurableObjectId) => env.USER_HUB.get(id),
       },
-    );
-    expect(other[0]).not.toBe(keys[0]);
+    }) as unknown as typeof env;
+  const signInRequest = (email: string) =>
+    new Request(`${BASE}/api/auth/sign-in/email`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: ORIGIN },
+      body: JSON.stringify({ email, password: WRONG }),
+    });
+
+  it("names the counter by a keyed hash, never the email, the same for every spelling", async () => {
+    const names: string[] = [];
+    const to = `Jordan.${newId()}@Example.com`;
+    for (const email of [to, to.toLowerCase(), ` ${to} `])
+      await app.fetch(signInRequest(email), watched(names));
+    expect(names).toHaveLength(3);
+    expect(new Set(names).size).toBe(1);
+    expect(names[0]).toMatch(/^signin:account:[0-9a-f]{32}$/);
+    // A different secret gives a different name, so it can't be worked out from the email alone.
+    const other: string[] = [];
+    await app.fetch(signInRequest(to), {
+      ...watched(other),
+      BETTER_AUTH_SECRET: "another-secret-0123456789abcdef0123456789",
+    });
+    expect(other[0]).not.toBe(names[0]);
   });
 
-  it("still works where the limit isn't set up", async () => {
+  it("refuses the 11th try, also when they all come at once from different addresses, even with the right password", async () => {
     const to = address();
     await signIn(to);
-    const res = await app.fetch(
-      new Request(`${BASE}/api/auth/sign-in/email`, {
-        method: "POST",
-        headers: { "content-type": "application/json", origin: ORIGIN },
-        body: JSON.stringify({ email: to, password: PASSWORD }),
-      }),
-      { ...env, PASSWORD_LIMIT: undefined },
+    const right = await Promise.all(Array.from({ length: 11 }, () => signInAs(to, PASSWORD)));
+    expect(right.filter((r) => r.status === 200)).toHaveLength(10);
+    expect(right.filter((r) => r.status === 429)).toHaveLength(1);
+    const wrong = await Promise.all(Array.from({ length: 25 }, () => signInAs(address(), WRONG)));
+    expect(wrong.filter((r) => r.status === 429)).toHaveLength(0);
+    const same = address();
+    const burst = await Promise.all(Array.from({ length: 25 }, () => signInAs(same, WRONG)));
+    expect(burst.filter((r) => r.status === 401)).toHaveLength(10);
+    expect(burst.filter((r) => r.status === 429)).toHaveLength(15);
+  });
+
+  it("starts counting again once the window is over, and leaves nothing stored after the alarm", async () => {
+    const names: string[] = [];
+    const to = address();
+    for (let i = 0; i < 11; i++) await app.fetch(signInRequest(to), watched(names));
+    const stub = env.USER_HUB.get(env.USER_HUB.idFromName(names[0] as string));
+    const stored = () =>
+      runInDurableObject(stub, async (_hub, state) => ({
+        values: [...state.storage.kv.list()].length,
+        tables: state.storage.sql
+          .exec(
+            "SELECT count(*) AS n FROM sqlite_master WHERE name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%'",
+          )
+          .one().n,
+        alarm: await state.storage.getAlarm(),
+      }));
+    const before = await stored();
+    expect(before).toMatchObject({ values: 1, tables: 0 });
+    expect(before.alarm).not.toBeNull();
+    expect((await app.fetch(signInRequest(to), watched(names))).status).toBe(429);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 10 * 60_000 + 1000);
+      expect(await runDurableObjectAlarm(stub)).toBe(true);
+      expect(await stored()).toEqual({ values: 0, tables: 0, alarm: null });
+      expect((await app.fetch(signInRequest(to), watched(names))).status).toBe(401);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts a new count after the window even before the alarm has run", async () => {
+    const to = address();
+    await guessUntilStopped(to);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 10 * 60_000 + 1000);
+      expect((await signInAs(to, WRONG)).status).toBe(401);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps counters apart from a person's own hub, and made-up addresses leave no tables", async () => {
+    const names: string[] = [];
+    await app.fetch(signInRequest(address()), watched(names));
+    const stub = env.USER_HUB.get(env.USER_HUB.idFromName(names[0] as string));
+    const tables = await runInDurableObject(stub, async (_hub, state) =>
+      state.storage.sql
+        .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('reads', 'erased')")
+        .toArray(),
     );
-    expect(res.status).toBe(200);
+    expect(tables).toEqual([]);
+    const email = address();
+    const owner = await signIn(email);
+    await guessUntilStopped(email);
+    const me = (await (await owner.get("/api/auth/get-session")).json()) as { user: { id: string } };
+    expect(names[0]).not.toBe(me.user.id);
+    const hub = env.USER_HUB.get(env.USER_HUB.idFromName(me.user.id));
+    expect(await runInDurableObject(hub, (_h, state) => [...state.storage.kv.list()].length)).toBe(0);
+  });
+
+  it("refuses the try, in words, when the counter can't be reached", async () => {
+    const to = address();
+    await signIn(to);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const broken = {
+      ...env,
+      USER_HUB: {
+        idFromName: (n: string) => env.USER_HUB.idFromName(n),
+        get: () => {
+          throw new Error(`down for ${to}`);
+        },
+      },
+    } as unknown as typeof env;
+    const res = await app.fetch(signInRequest(to), broken);
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ message: expect.stringContaining("try again") });
+    expect(JSON.stringify(log.mock.calls)).not.toContain(to);
   });
 
   it("lets a device that has been in the account sign in while strangers are stopped, and after a reset", async () => {
@@ -222,6 +291,46 @@ describe("guessing one account's password from many addresses", () => {
     expect((await guessUntilStopped(to)).map((r) => r.status)).toContain(429);
     expect((await signInAs(to, fresh)).status).toBe(429);
     expect((await signInAs(to, fresh, device)).status).toBe(200);
+  });
+
+  it("gives a device that used up its own tries a fresh counter when the owner resets by email", async () => {
+    const to = address();
+    const owner = await signIn(to);
+    for (let i = 0; i < 11; i++) await signInAs(to, WRONG, owner.cookie);
+    expect((await signInAs(to, PASSWORD, owner.cookie)).status).toBe(429);
+    const fresh = "a whole new password";
+    await send("/api/auth/email-otp/request-password-reset", { email: to }, { cookie: owner.cookie });
+    const reset = await send(
+      "/api/auth/email-otp/reset-password",
+      { email: to, otp: TEST_OTP, password: fresh },
+      { cookie: owner.cookie },
+    );
+    expect(reset.status).toBe(200);
+    const after = (await signInAs(to, fresh, cookiesOf(reset))).status;
+    expect(after).toBe(200);
+  });
+
+  it("keeps the device id through an ordinary sign-in, so a success never hands out a fresh counter", async () => {
+    const to = address();
+    const owner = await signIn(to);
+    const id = (c: string) => /better-auth\.device_\w+=([^.]+)\./.exec(c)?.[1];
+    const again = await signInAs(to, PASSWORD, owner.cookie);
+    expect(again.status).toBe(200);
+    expect(id(owner.cookie)).toBeTruthy();
+    expect(id(deviceCookieOf(again))).toBe(id(owner.cookie));
+  });
+
+  it("doesn't tell someone changing their password or deleting their account to reset it by email", async () => {
+    const me = await signIn(address());
+    const answers = [];
+    for (let i = 0; i < 12; i++)
+      answers.push(
+        await me.post("/api/auth/change-password", { currentPassword: WRONG, newPassword: "x".repeat(12) }),
+      );
+    const stopped = answers.find((r) => r.status === 429);
+    const body = (await stopped?.json()) as { message: string };
+    expect(body.message).toMatch(/Wait \d+ minutes?, then try again\./);
+    expect(body.message).not.toMatch(/reset/i);
   });
 
   it("gives a device cookie only after a success, and signing out doesn't take it away", async () => {

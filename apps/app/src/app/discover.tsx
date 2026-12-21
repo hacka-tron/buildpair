@@ -3,6 +3,7 @@ import { Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "re
 import { Card, SpaceTile, Tag } from "../components/kit";
 import { PageHeader, Shell, useWide } from "../components/shell";
 import { Button, ErrorText } from "../components/ui";
+import { pressedState } from "../lib/accessibility";
 import { type Listing, listDiscover, offerSupport } from "../lib/api";
 import { useSpaces } from "../lib/spaces";
 import { colors, radius, space } from "../lib/theme";
@@ -184,7 +185,7 @@ function ListingCard({ listing: l, onOffered }: { listing: Listing; onOffered: (
                         key={s.id}
                         onPress={() => setMutual(on ? undefined : s.id)}
                         accessibilityRole="button"
-                        accessibilityState={{ selected: on }}
+                        {...pressedState(on)}
                         style={{
                           flexDirection: "row",
                           alignItems: "center",

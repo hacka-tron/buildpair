@@ -20,7 +20,7 @@ export const SpaceEdited = ev(
     changes: z.object({
       name: z.string().min(1).max(60).optional(),
       purpose: z.string().min(1).max(280).optional(),
-      color: SpaceColor.optional(),
+      color: SpaceColor.nullable().optional(),
     }),
   }),
 );

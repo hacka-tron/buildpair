@@ -3,9 +3,10 @@ import type { Change } from "@buildpair/sync";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { setListing } from "../lib/api";
+import { colorPatch } from "../lib/space-settings";
 import { refreshSpaces } from "../lib/spaces";
-import { colors, SPACE_SHADES, space, spaceColor } from "../lib/theme";
-import { Icon, Sheet } from "./kit";
+import { colors, SPACE_SHADES, space } from "../lib/theme";
+import { Chip, Icon, Sheet } from "./kit";
 import { Button, ErrorText, Field } from "./ui";
 
 /** The owner's settings for a space: its name, what it's for, and its color. */
@@ -24,7 +25,8 @@ export function SpaceSettings(props: {
 }) {
   const [name, setName] = useState(props.name);
   const [purpose, setPurpose] = useState(props.purpose);
-  const [color, setColor] = useState<SpaceColor | null>(props.color);
+  const [chosenColor, setColor] = useState<SpaceColor | null>();
+  const color = chosenColor === undefined ? props.color : chosenColor;
   const [error, setError] = useState("");
   const [listed, setListed] = useState(props.listed);
   const [listing, setListingBusy] = useState(false);
@@ -41,12 +43,11 @@ export function SpaceSettings(props: {
       setListingBusy(false);
     }
   };
-  const shown = spaceColor(props.spaceId, color);
   const save = () => {
     if (!name.trim() || !purpose.trim()) return;
     const problem = props.apply({
       type: "space.edit",
-      payload: { name: name.trim(), purpose: purpose.trim(), ...(color ? { color } : {}) },
+      payload: { name: name.trim(), purpose: purpose.trim(), ...colorPatch(chosenColor, props.color) },
     });
     if (problem) return setError(problem);
     props.onSaved({ name: name.trim(), purpose: purpose.trim(), color });
@@ -69,7 +70,7 @@ export function SpaceSettings(props: {
           onPress={toggleListing}
           disabled={listing}
           accessibilityRole="switch"
-          accessibilityState={{ checked: listed }}
+          aria-checked={listed}
           accessibilityLabel="Show on Discover"
           style={{
             width: 46,
@@ -86,14 +87,17 @@ export function SpaceSettings(props: {
       <View style={{ gap: space.sm }}>
         <Text style={{ fontSize: 12, fontWeight: "600", color: colors.sub }}>Color</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+          <Chip on={color === null} onPress={() => setColor(null)}>
+            Automatic
+          </Chip>
           {SpaceColor.options.map((c) => {
-            const on = SPACE_SHADES[c] === shown;
+            const on = color === c;
             return (
               <Pressable
                 key={c}
                 onPress={() => setColor(c)}
                 accessibilityRole="radio"
-                accessibilityState={{ selected: on }}
+                aria-checked={on}
                 accessibilityLabel={c}
                 style={{
                   width: 36,

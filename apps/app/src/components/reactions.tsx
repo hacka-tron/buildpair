@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Animated, Platform, Pressable, Text, View } from "react-native";
+import { pressedState } from "../lib/accessibility";
 import { colors } from "../lib/theme";
 import { Emoji } from "./emoji";
 import { type HoverState, Icon, type IconName } from "./kit";
@@ -127,7 +128,7 @@ export function ReactionBar(props: {
         onPress={() => setMenu((m) => !m)}
         accessibilityRole="button"
         accessibilityLabel="More actions"
-        accessibilityState={{ expanded: menu }}
+        aria-expanded={menu}
         hitSlop={6}
         style={{
           paddingHorizontal: 7,
@@ -235,6 +236,7 @@ function Pill(props: {
         onHoverIn={() => setTip(true)}
         onHoverOut={() => setTip(false)}
         accessibilityRole="button"
+        {...pressedState(props.mine)}
         accessibilityLabel={`${props.emoji} ${props.users.length}, from ${props.names}`}
         style={({ pressed }: { pressed: boolean }) => ({
           flexDirection: "row",
