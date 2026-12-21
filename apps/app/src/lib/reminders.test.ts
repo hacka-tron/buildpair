@@ -16,12 +16,21 @@ vi.mock("react", () => ({
 }));
 
 const lib = await import("./reminders");
-const { connectReminders, mergeReminders, reminderText, resetReminders, setReminder, showDue } = lib;
+const {
+  connectReminders,
+  mergeReminders,
+  reminderLabel,
+  reminderText,
+  resetReminders,
+  setReminder,
+  showDue,
+} = lib;
 const reminder = lib.useReminder;
-const { currentNotice, dismiss } = await import("./ticks");
+const { currentNotice, dismiss, holdReminders } = await import("./ticks");
 
 const A = "01JZ8Q2V9W3X4Y5Z6A7B8C9D0A";
 const B = "01JZ8Q2V9W3X4Y5Z6A7B8C9D0B";
+const C = "01JZ8Q2V9W3X4Y5Z6A7B8C9D0C";
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 /** An inbox that takes messages while `open`. */
@@ -63,6 +72,7 @@ describe("reminders on this device", () => {
     // Sent is not enough. It counts once the hub says so.
     expect(unsent("maya")).toEqual([A]);
     mergeReminders("maya", { t: "reminders", reminders: { [A]: "30m" } });
+    await settle();
     expect(unsent("maya")).toEqual([]);
     expect(reminder("maya", A)).toBe("30m");
   });
@@ -93,10 +103,31 @@ describe("reminders on this device", () => {
     expect(reminder("maya", A)).toBeNull();
   });
 
+  it("keeps what another tab chose offline", async () => {
+    connectReminders("maya", inbox(false).send);
+    await settle();
+    setReminder("maya", "life", A, "at");
+    // The other tab: its own memory, the same storage.
+    vi.resetModules();
+    const other = await import("./reminders");
+    other.connectReminders("maya", inbox(false).send);
+    await settle();
+    other.setReminder("maya", "life", B, "1h");
+    other.setReminder("maya", "life", A, "5m");
+    await settle();
+    // This tab hears its own, older choice was saved, and makes another.
+    mergeReminders("maya", { t: "reminders", reminders: { [A]: "at" } });
+    setReminder("maya", "life", C, "1d");
+    await settle();
+    const left = JSON.parse(stored.get("reminders-unsent:maya") ?? "{}");
+    expect(left).toMatchObject({ [A]: { remind: "5m" }, [B]: { remind: "1h" }, [C]: { remind: "1d" } });
+  });
+
   it("says so when there is no room for another", async () => {
     setReminder("maya", "life", A, "at");
     await settle();
     mergeReminders("maya", { t: "reminders", reminders: {}, full: [A] });
+    await settle();
     expect(currentNotice()?.text).toMatch(/more reminders than/);
     expect(reminder("maya", A)).toBeNull();
     expect(unsent("maya")).toEqual([]);
@@ -137,7 +168,16 @@ describe("reminders on this device", () => {
 
 describe("a due reminder on screen", () => {
   const item = (over: Partial<Item> = {}) =>
-    ({ id: A, title: "Call the bank", status: "open", dueOn: null, dueTime: null, ...over }) as Item;
+    ({
+      id: A,
+      title: "Call the bank",
+      status: "open",
+      dueOn: null,
+      dueTime: null,
+      skippedOn: [],
+      parentId: null,
+      ...over,
+    }) as Item;
   const space = (...items: Item[]) => {
     const listeners = new Set<() => void>();
     let view: SpaceState = { ...emptySpace(), items: Object.fromEntries(items.map((i) => [i.id, i])) };
@@ -149,6 +189,11 @@ describe("a due reminder on screen", () => {
       },
       add(i: Item) {
         view = { ...view, items: { ...view.items, [i.id]: i } };
+        for (const l of listeners) l();
+      },
+      remove(id: string) {
+        const { [id]: _, ...rest } = view.items;
+        view = { ...view, items: rest };
         for (const l of listeners) l();
       },
     };
@@ -166,6 +211,14 @@ describe("a due reminder on screen", () => {
     });
   });
 
+  it("names the choice for the item's own line in the words of the chips", () => {
+    expect(reminderLabel("30m", "15:00")).toBe("reminder 30 minutes before");
+    expect(reminderLabel("at", "15:00")).toBe("reminder at the time");
+    expect(reminderLabel("1d", null)).toBe("reminder 9:00 AM the day before");
+    // Its time was taken off: it is 9:00 that day now.
+    expect(reminderLabel("30m", null)).toBe("reminder 9:00 AM that day");
+  });
+
   it("says when it is due in plain words, and cuts a very long title", () => {
     const at = (dueOn: string, dueTime: string | null, title = "Call the bank") =>
       reminderText({ title, dueOn, dueTime }, "2026-12-21");
@@ -180,6 +233,46 @@ describe("a due reminder on screen", () => {
     resetReminders();
     showDue("maya", "life", A, space(item()));
     expect(currentNotice()).toBeNull();
+  });
+
+  describe("that waited while a sheet was open", () => {
+    const daily = item({ dueOn: "2026-12-21", dueTime: "15:00" });
+    const step = item({ parentId: B });
+    const goal = item({ id: B, kind: "goal" });
+    type Copy = ReturnType<typeof space>;
+    it.each<[string, Item[], (s: Copy) => void]>([
+      ["finished", [daily], (s) => s.add({ ...daily, status: "done" })],
+      ["won't be done", [daily], (s) => s.add({ ...daily, status: "wont" })],
+      ["skipped that day", [daily], (s) => s.add({ ...daily, skippedOn: ["2026-12-21"] })],
+      ["rolled on to its next day", [daily], (s) => s.add({ ...daily, dueOn: "2026-12-22" })],
+      ["given another time", [daily], (s) => s.add({ ...daily, dueTime: "18:00" })],
+      ["deleted or moved away", [daily], (s) => s.remove(A)],
+      ["a step of a goal that was finished", [step, goal], (s) => s.add({ ...goal, status: "done" })],
+    ])("is dropped when the item was %s", (_, items, change) => {
+      const copy = space(...items);
+      // Both ways to wait: covered from the start, and put back after it showed.
+      const close = holdReminders();
+      showDue("maya", "life", A, copy);
+      close();
+      expect(currentNotice()?.text).toContain("Call the bank");
+      const again = holdReminders();
+      change(copy);
+      again();
+      expect(currentNotice()).toBeNull();
+    });
+
+    it("shows with the words that are right by then", () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 11, 21, 15));
+      const copy = space(daily);
+      const close = holdReminders();
+      showDue("maya", "life", A, copy);
+      copy.add({ ...daily, title: "Call the bank again" });
+      vi.setSystemTime(new Date(2026, 11, 22, 9));
+      close();
+      expect(currentNotice()?.text).toBe("Call the bank again was due yesterday 3:00 PM");
+      vi.useRealTimers();
+    });
   });
 
   it("waits a little for an item this device doesn't have yet", () => {

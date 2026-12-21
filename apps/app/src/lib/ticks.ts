@@ -23,6 +23,8 @@ type Notice = {
   text: string;
   undo: (() => void) | null;
   open?: { spaceId: string; itemId: string };
+  /** Where the words of a reminder come from. */
+  say?: Reminder["say"];
 };
 
 let notice: Notice | null = null;
@@ -64,28 +66,31 @@ export function dismiss(id?: number) {
   nextReminder();
 }
 
-type Reminder = { text: string; open: { spaceId: string; itemId: string } };
+/** `say` is asked each time it is about to show, and answers null when there is nothing to remind of any more. */
+type Reminder = { say: () => string | null; open: { spaceId: string; itemId: string } };
 /** Reminders not shown yet, shown one after another. */
 let waiting: Reminder[] = [];
 /** Sheets open right now. They cover the notice, so reminders wait until they close. */
 let sheets = 0;
 
 /** Show a reminder in the same place: now, or once nothing covers it and the page is looked at. */
-export function remind(text: string, open: Reminder["open"]) {
-  waiting.push({ text, open });
+export function remind(say: Reminder["say"], open: Reminder["open"]) {
+  waiting.push({ say, open });
   nextReminder();
 }
 
 function nextReminder() {
   if (notice || sheets > 0 || (typeof document !== "undefined" && document.hidden)) return;
-  const next = waiting.shift();
-  if (next) show({ ...next, undo: null }, REMINDER_MS);
+  for (let next = waiting.shift(); next; next = waiting.shift()) {
+    const text = next.say();
+    if (text) return show({ ...next, text, undo: null }, REMINDER_MS);
+  }
 }
 
 /** Take a reminder off the screen for now. It shows again later. */
 function putBack() {
-  if (!notice?.open) return;
-  waiting.unshift({ text: notice.text, open: notice.open });
+  if (!notice?.open || !notice.say) return;
+  waiting.unshift({ say: notice.say, open: notice.open });
   notice = null;
   emit();
 }

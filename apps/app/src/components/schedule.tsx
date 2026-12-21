@@ -1,10 +1,10 @@
-import { firstRepeat, parseTime, REMINDER_MORNING, reminderAt } from "@buildpair/domain";
+import { firstRepeat, parseTime, reminderAt } from "@buildpair/domain";
 import type { ReminderChoice, Repeat } from "@buildpair/protocol";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { pressedState } from "../lib/accessibility";
 import { daysBetween, dueLabel, localToday, repeatLabel, timeLabel } from "../lib/format";
-import { deviceZone } from "../lib/reminders";
+import { choiceShown, deviceZone, reminderChoices } from "../lib/reminders";
 import { radius, space, useColors } from "../lib/theme";
 import { Chip, ChipRow, Icon } from "./kit";
 import { Text, TextInput } from "./text";
@@ -267,18 +267,6 @@ export function SchedulePanel(props: {
   );
 }
 
-const WITH_TIME: [ReminderChoice, string][] = [
-  ["at", "At the time"],
-  ["5m", "5 minutes before"],
-  ["30m", "30 minutes before"],
-  ["1h", "1 hour before"],
-  ["1d", "1 day before"],
-];
-const DAY_ONLY: [ReminderChoice, string][] = [
-  ["at", `${timeLabel(REMINDER_MORNING)} that day`],
-  ["1d", `${timeLabel(REMINDER_MORNING)} the day before`],
-];
-
 /** When to be reminded, counted from the item's own date. */
 function RemindRow(props: {
   dueOn: string;
@@ -288,9 +276,7 @@ function RemindRow(props: {
 }) {
   const colors = useColors();
   const { dueOn, dueTime, value } = props;
-  const choices = dueTime ? WITH_TIME : DAY_ONLY;
-  // "30 minutes before" means 9:00 that day once the time is gone (see reminderAt).
-  const shown = value && !choices.some(([c]) => c === value) ? "at" : value;
+  const shown = value && choiceShown(value, dueTime);
   const passed = value !== null && reminderAt(dueOn, dueTime, value, deviceZone()) <= Date.now();
   return (
     <View style={{ gap: space.sm }}>
@@ -298,7 +284,7 @@ function RemindRow(props: {
         <Chip on={!shown} onPress={() => props.onChange(null)}>
           No reminder
         </Chip>
-        {choices.map(([choice, label]) => (
+        {reminderChoices(dueTime).map(([choice, label]) => (
           <Chip key={choice} on={shown === choice} onPress={() => props.onChange(choice)}>
             {label}
           </Chip>

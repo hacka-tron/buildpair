@@ -2,7 +2,7 @@ import type { Item, SpaceSymbol } from "@buildpair/protocol";
 import Feather from "@expo/vector-icons/Feather";
 import { Image as ExpoImage } from "expo-image";
 import { router, useIsFocused } from "expo-router";
-import { type ReactNode, useRef } from "react";
+import { type ComponentRef, type ReactNode, useEffect, useRef } from "react";
 import {
   Animated,
   KeyboardAvoidingView,
@@ -643,6 +643,10 @@ export function Sheet({
   const insets = useSafeAreaInsets();
   // Earlier screens stay mounted under this one, and a sheet left open there covers nothing here.
   useHoldReminders(useIsFocused() && visible);
+  // The same sheet can go on to another step (an item, then Edit), which starts at its top.
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new title is a new step.
+  useEffect(() => scroll.current?.scrollTo({ y: 0, animated: false }), [title]);
   return (
     <Modal visible={visible} transparent animationType={wide ? "fade" : "slide"} onRequestClose={onClose}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
@@ -688,6 +692,7 @@ export function Sheet({
               {title}
             </Text>
             <ScrollView
+              ref={scroll}
               keyboardShouldPersistTaps="handled"
               // Out to the sheet's edges and back in, so nothing (a focus ring, say) is cut off at the sides.
               style={{ flexGrow: 0, flexShrink: 1, marginHorizontal: -space.xl }}

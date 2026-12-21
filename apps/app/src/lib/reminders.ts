@@ -1,4 +1,4 @@
-import type { SpaceState } from "@buildpair/domain";
+import { REMINDER_MORNING, type SpaceState, stillToDo } from "@buildpair/domain";
 import {
   type InboxClientMessage,
   type InboxMessage,
@@ -7,7 +7,7 @@ import {
   ReminderSet,
 } from "@buildpair/protocol";
 import { useEffect, useSyncExternalStore } from "react";
-import { dueLabel, localToday } from "./format";
+import { dueLabel, localToday, timeLabel } from "./format";
 import { remindersKey, remindersUnsentKey } from "./reminders-key";
 import { kvStorage } from "./storage";
 import { dropReminders, notify, remind } from "./ticks";
@@ -39,7 +39,27 @@ function save() {
   if (!owner || !ready) return;
   // Damaged or full storage only means the choices don't survive a restart.
   void kvStorage.set(remindersKey(owner), JSON.stringify(saved)).catch(() => undefined);
-  void kvStorage.set(remindersUnsentKey(owner), JSON.stringify(unsent)).catch(() => undefined);
+}
+
+/** Changes to the unsent choices on the device, one after another. */
+let writing: Promise<void> = Promise.resolve();
+/**
+ * Keep these choices on the device until the hub has them, or let go of them (`done`). Only these, because another
+ * tab keeps its own in the same place, and may have made a newer one for the same item.
+ */
+function keep(choices: Record<string, ReminderSet>, done = false) {
+  const key = remindersUnsentKey(owner);
+  if (!owner || Object.keys(choices).length === 0) return;
+  writing = writing
+    .then(async () => {
+      const kept = (await read(key)) as typeof unsent;
+      for (const [id, choice] of Object.entries(choices)) {
+        if (!done) kept[id] = choice;
+        else if (kept[id]?.at === choice.at) delete kept[id];
+      }
+      await kvStorage.set(key, JSON.stringify(kept));
+    })
+    .catch(() => undefined);
 }
 
 async function read(key: string): Promise<Record<string, unknown>> {
@@ -105,7 +125,7 @@ export function setReminder(userId: string, spaceId: string, itemId: string, cho
   void load(userId);
   const set = { spaceId, remind: choice, at: new Date().toISOString() };
   unsent[itemId] = set;
-  save();
+  keep({ [itemId]: set });
   sender?.({ t: "remind", zone: deviceZone(), set: { [itemId]: set } });
   emit();
 }
@@ -119,10 +139,14 @@ export function mergeReminders(userId: string, msg: Extract<InboxMessage, { t: "
     else delete next[id];
   }
   saved = next;
-  for (const [id, mine] of Object.entries(unsent))
-    if ((msg.all || id in msg.reminders) && mine.remind === (msg.reminders[id] ?? null)) delete unsent[id];
   const refused = (msg.full ?? []).filter((id) => id in unsent);
-  for (const id of refused) delete unsent[id];
+  const settled = Object.entries(unsent).filter(
+    ([id, mine]) =>
+      refused.includes(id) ||
+      ((msg.all || id in msg.reminders) && mine.remind === (msg.reminders[id] ?? null)),
+  );
+  for (const [id] of settled) delete unsent[id];
+  keep(Object.fromEntries(settled), true);
   if (refused.length) notify(FULL);
   save();
   emit();
@@ -146,6 +170,32 @@ export function useReminder(userId: string, itemId: string): ReminderChoice | nu
   );
 }
 
+/** The choices for an item with this time, in the words shown to people. */
+export const reminderChoices = (dueTime: string | null): [ReminderChoice, string][] =>
+  dueTime
+    ? [
+        ["at", "At the time"],
+        ["5m", "5 minutes before"],
+        ["30m", "30 minutes before"],
+        ["1h", "1 hour before"],
+        ["1d", "1 day before"],
+      ]
+    : [
+        ["at", `${timeLabel(REMINDER_MORNING)} that day`],
+        ["1d", `${timeLabel(REMINDER_MORNING)} the day before`],
+      ];
+
+/** What a choice means on an item with this time: "30 minutes before" is 9:00 that day without one (see reminderAt). */
+export const choiceShown = (choice: ReminderChoice, dueTime: string | null): ReminderChoice =>
+  reminderChoices(dueTime).some(([c]) => c === choice) ? choice : "at";
+
+/** "reminder 30 minutes before", for the line that says when an item is due. */
+export function reminderLabel(choice: ReminderChoice, dueTime: string | null): string {
+  const shown = choiceShown(choice, dueTime);
+  const label = reminderChoices(dueTime).find(([c]) => c === shown)?.[1] ?? "";
+  return `reminder ${label.charAt(0).toLowerCase()}${label.slice(1)}`;
+}
+
 /** How long to wait for an item this device doesn't have yet (it was just added or moved somewhere else). */
 const ITEM_WAIT_MS = 10_000;
 const TITLE_MAX = 80;
@@ -164,22 +214,37 @@ export function reminderText(
           .trimEnd()}…`
       : item.title;
   if (!item.dueOn) return `Reminder for ${title}`;
-  const { text } = dueLabel(item.dueOn, today, item.dueTime);
-  return `${title} is due ${text.replace(/^(Today|Tomorrow|Yesterday)/, (w) => w.toLowerCase())}`;
+  const { text, late } = dueLabel(item.dueOn, today, item.dueTime);
+  return `${title} ${late ? "was" : "is"} due ${text.replace(/^(Today|Tomorrow|Yesterday)/, (w) => w.toLowerCase())}`;
 }
 
 /** The parts of a space's sync used here. */
 type Source = { getSnapshot(): { view: SpaceState }; subscribe(l: () => void): () => void };
 
-/** A reminder is due: show it with the title from this device's own copy of the space. */
+/**
+ * A reminder is due: show it with the title from this device's own copy of the space. It may have to wait (a sheet,
+ * a hidden tab), so what it says is worked out when it shows, and it is dropped when the item was closed, moved to
+ * another time or is gone by then.
+ */
 export function showDue(userId: string, spaceId: string, itemId: string, space: Source) {
-  const show = (): boolean => {
+  const find = () => space.getSnapshot().view.items[itemId];
+  /** The day and time it is about: what the item had when it was first seen here. */
+  let about: string | null = null;
+  const when = (item: { dueOn: string | null; dueTime: string | null }) => `${item.dueOn} ${item.dueTime}`;
+  const say = (): string | null => {
     // Signed out, or someone else is here since it was due.
-    if (owner !== userId) return true;
-    const item = space.getSnapshot().view.items[itemId];
-    if (!item) return false;
-    // Finished on this device a moment ago, and the room doesn't know yet.
-    if (item.status === "open") remind(reminderText(item, localToday()), { spaceId, itemId });
+    if (owner !== userId) return null;
+    const item = find();
+    if (!item) return about === null ? "You have a reminder" : null;
+    about ??= when(item);
+    if (when(item) !== about || !stillToDo(item, space.getSnapshot().view.items)) return null;
+    return reminderText(item, localToday());
+  };
+  const show = (): boolean => {
+    const item = find();
+    if (!item && owner === userId) return false;
+    if (item) about = when(item);
+    remind(say, { spaceId, itemId });
     return true;
   };
   if (show()) return;
@@ -192,6 +257,6 @@ export function showDue(userId: string, spaceId: string, itemId: string, space: 
   });
   const timer = setTimeout(() => {
     stop();
-    if (owner === userId && !show()) remind("You have a reminder", { spaceId, itemId });
+    if (!show()) remind(say, { spaceId, itemId });
   }, ITEM_WAIT_MS);
 }

@@ -138,8 +138,8 @@ describe("reminders in the notice", () => {
 
   it("shows them one after another, each for its own time", () => {
     vi.useFakeTimers();
-    remind("First", open);
-    remind("Second", { ...open, itemId: "b" });
+    remind(() => "First", open);
+    remind(() => "Second", { ...open, itemId: "b" });
     expect(currentNotice()).toMatchObject({ text: "First", open });
     vi.advanceTimersByTime(REMINDER_MS);
     expect(currentNotice()).toMatchObject({ text: "Second", open: { itemId: "b" } });
@@ -149,7 +149,7 @@ describe("reminders in the notice", () => {
 
   it("lets an Undo notice go first and comes back after it", () => {
     vi.useFakeTimers();
-    remind("Call the bank", open);
+    remind(() => "Call the bank", open);
     notify("Done", () => undefined);
     expect(currentNotice()?.text).toBe("Done");
     vi.advanceTimersByTime(UNDO_MS);
@@ -157,12 +157,12 @@ describe("reminders in the notice", () => {
     // And doesn't push away one that is showing.
     dismiss();
     notify("Done", () => undefined);
-    remind("Later", open);
+    remind(() => "Later", open);
     expect(currentNotice()?.text).toBe("Done");
   });
 
   it("waits while a sheet covers it", () => {
-    remind("Call the bank", open);
+    remind(() => "Call the bank", open);
     const close = holdReminders();
     const closeSecond = holdReminders();
     expect(currentNotice()).toBeNull();
@@ -170,5 +170,19 @@ describe("reminders in the notice", () => {
     expect(currentNotice()).toBeNull();
     closeSecond();
     expect(currentNotice()?.text).toBe("Call the bank");
+  });
+
+  it("asks what to say each time it is about to show, and skips one that has nothing to say any more", () => {
+    let text: string | null = "Call the bank is due today";
+    remind(() => text, open);
+    const close = holdReminders();
+    text = "Call the bank was due yesterday";
+    close();
+    expect(currentNotice()?.text).toBe("Call the bank was due yesterday");
+    const again = holdReminders();
+    remind(() => "Second", { ...open, itemId: "b" });
+    text = null;
+    again();
+    expect(currentNotice()?.text).toBe("Second");
   });
 });
