@@ -2,7 +2,7 @@
 
 Written 2026-12-18 after the owner asked for "a modern perspective", with a site that is "very functional and useful but exciting". The screens were looked at with made-up data at desktop and phone width, in light and dark.
 
-**The answer in short.** Redesign the landing page. Refresh the web app, and keep its structure. The proposal is a [canvas](https://claude.ai/artifact/2EsrP14BFW1uTC1mqKG31W) (private to the owner) with the landing page, Today and a space at both widths. Nothing on the live site changes until the owner approves it.
+**The answer in short.** Redesign the landing page. Refresh the web app, and keep its structure. The proposal is a [canvas](https://claude.ai/artifact/2EsrP14BFW1uTC1mqKG31W) (private to the owner) with the landing page, Today and chat at both widths, redrawn on 2026-12-20 after the owner's feedback. Nothing on the live site changes until the owner approves it.
 
 ## What we compared with
 
@@ -30,6 +30,8 @@ Two things to know.
 - The name and password still have to be asked for. They would follow in the same place after the email, so there is nothing more to fill in, but it becomes two short steps in place of one long one.
 - Evidence on where to ask for sign-up is mixed. [Nielsen Norman Group](https://www.nngroup.com/articles/login-walls/) advises showing value first. [A 2021 field experiment](https://pubsonline.informs.org/doi/10.1287/isre.2021.0999) found that asking early raised registrations. One email box beside a working picture is a middle way, and we should compare sign-ups before and after.
 
+**The phone page, redrawn 2026-12-20.** The owner found it "a bit busy". It is now less than half as long, with one button and one idea in each part. It says what Buildpair is, shows a friend answering, and shows that you choose who sees what.
+
 ## Web app
 
 | Screen | Works | Gets in the way | Dated or flat |
@@ -56,6 +58,16 @@ Dark mode works on all of them.
 - **Nothing important is cut off.** Names and to-dos wrap. A run of messages shows its sender and time once.
 - **Bigger type, fewer lines.** The app takes the typeface the landing page already has, in place of the system one. Overdue items sit in their own block.
 - **The + button moves into the middle of the phone's tab bar,** so it covers nothing.
+
+**Chat, redrawn 2026-12-20.** The owner called chat "one of the core features" and asked for it to be really polished. The canvas shows an ordinary day, a busy evening and a new empty space.
+
+- A run of messages from one person sits together under one name and time.
+- After time away, a line marks where the new messages start.
+- A finished to-do is a card with a high five on it, and a nudge is a quiet line, so neither reads like a message.
+- Reactions sit on the message they belong to.
+- A new space says what to do first, which is to invite someone or add a to-do.
+
+These build on [the chat study](chat-study.md).
 
 ## What it must not cost
 
