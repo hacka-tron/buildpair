@@ -1,4 +1,4 @@
-import { isOneEmoji, SPACE_ICONS, type SpaceSymbol } from "@buildpair/protocol";
+import { addSelectors, isOneEmoji, SPACE_ICONS, type SpaceSymbol } from "@buildpair/protocol";
 import { Image as ExpoImage } from "expo-image";
 import { useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
@@ -37,7 +37,9 @@ export function SymbolSheet(props: {
   const [gridWidth, setGridWidth] = useState(0);
   const cell = gridWidth > 0 ? (gridWidth - 4 * 9) / 5 : 0;
 
-  const emojiOk = isOneEmoji(emoji);
+  // A pasted heart or sun often lacks the selector that makes it an emoji, so it is added before the check.
+  const fixed = addSelectors(emoji);
+  const emojiOk = isOneEmoji(fixed);
   // What would be saved from the tab that is open.
   const chosen: SpaceSymbol | null =
     tab === "symbol"
@@ -45,7 +47,7 @@ export function SymbolSheet(props: {
         ? { kind: "icon", name: icon }
         : null
       : emojiOk
-        ? { kind: "emoji", value: emoji }
+        ? { kind: "emoji", value: fixed }
         : null;
   // The large tile follows the pick; with nothing valid yet it keeps showing the saved one.
   const preview = chosen ?? current;

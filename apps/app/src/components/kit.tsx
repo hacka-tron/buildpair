@@ -230,6 +230,7 @@ export function SpaceTile({
         />
       ) : (
         <Text
+          numberOfLines={1}
           style={{
             fontSize: size * 0.54,
             lineHeight: size * 0.7,

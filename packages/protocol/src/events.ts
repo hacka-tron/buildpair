@@ -22,7 +22,9 @@ export const SpaceEdited = ev(
       name: z.string().min(1).max(60).optional(),
       purpose: z.string().min(1).max(280).optional(),
       color: SpaceColor.nullable().optional(),
-      symbol: SpaceSymbol.nullable().optional(),
+      // Read forgivingly: a symbol this version doesn't know (a newer emoji, say) reads as automatic, so the
+      // event, and a new name in it, still count. Commands stay strict.
+      symbol: SpaceSymbol.nullable().optional().catch(null),
     }),
   }),
 );

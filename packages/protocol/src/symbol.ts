@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+export { EMOJI_JOINED_SEQUENCES } from "./emoji-data";
+
+import { FLAG_REGIONS, JOINED_KEYS, MODIFIER_BASES, TAG_FLAGS } from "./emoji-data";
+
 /**
  * The twenty icons a space can wear, in the order the "Make it yours" sheet shows them. The names are stored
  * in the log, so a name never changes meaning and is never reused. The drawings live in the app.
@@ -258,56 +262,83 @@ const PICTURE_BLOCKS: readonly Range[] = [
 /** The code point ranges this check accepts as a base, so the tests can compare them with Unicode. */
 export const EMOJI_BASE_RANGES = { picture: [...PICTURE, ...PICTURE_BLOCKS], textFirst: TEXT_FIRST } as const;
 
-/** One emoji: a base and either a selector or a skin tone. Returns the index after it, or -1. */
+const upper = (c: number) => c.toString(16).toUpperCase();
+
+/** The code points as the table writes them: tones become A (the first one) and B (a different one). */
+function toneKey(cps: number[]): string {
+  const seen: number[] = [];
+  return cps
+    .map((c) => {
+      if (!isModifier(c)) return upper(c);
+      if (!seen.includes(c)) seen.push(c);
+      return seen.length > 2 ? "?" : "AB"[seen.indexOf(c)];
+    })
+    .join(" ");
+}
+
+/** One picture: a base with the selector it needs, or (where Unicode lists one) a skin tone. Index after it, or -1. */
 function element(cps: number[], at: number): number {
   const base = cps[at];
   if (base === undefined) return -1;
   const picture = inRanges(base, PICTURE) || inRanges(base, PICTURE_BLOCKS);
-  const textFirst = inRanges(base, TEXT_FIRST);
-  if (!picture && !textFirst) return -1;
+  if (!picture && !inRanges(base, TEXT_FIRST)) return -1;
   const next = cps[at + 1];
   if (next === VS16) return at + 2;
-  if (next !== undefined && isModifier(next)) return at + 2;
+  if (next !== undefined && isModifier(next)) return inRanges(base, MODIFIER_BASES) ? at + 2 : -1;
   return picture ? at + 1 : -1;
 }
 
-/** The most pieces a joined emoji may have (a family or a couple with a heart has four). */
-const MAX_JOINED = 4;
 /** No real emoji is longer than this many UTF-16 units, so anything longer is refused before it is read. */
 const MAX_UNITS = 32;
 
 /**
- * True for exactly one emoji and nothing else: one picture (with a skin tone or the selector it needs),
- * pictures joined by the zero-width joiner (at most four), a flag, a keycap or a region flag made of tags.
- * Letters, digits, spaces, invisible characters and a second emoji are all refused.
+ * True for exactly one emoji and nothing else, as Unicode (version 16) lists them: one picture (with the
+ * selector it needs, or a skin tone where it takes one), a recommended joined sequence, a flag of a real
+ * region, a keycap, or one of the three flags of England, Scotland and Wales. Letters, digits, spaces,
+ * invisible characters, two emoji, unrelated emoji joined by hand and long runs are all refused. Emoji
+ * added after Unicode 16 are refused until the lists are updated.
  */
 export function isOneEmoji(text: unknown): boolean {
   if (typeof text !== "string" || text.length === 0 || text.length > MAX_UNITS) return false;
   const cps = Array.from(text, (ch) => ch.codePointAt(0) as number);
   const n = cps.length;
   const first = cps[0] as number;
-  // A flag: two regional indicators.
-  if (isRegional(first)) return n === 2 && isRegional(cps[1] as number);
+  // A flag: two regional indicators that make a real region.
+  if (isRegional(first))
+    return (
+      n === 2 &&
+      isRegional(cps[1] as number) &&
+      FLAG_REGIONS.has(String.fromCharCode(first - 0x1f1e6 + 65, (cps[1] as number) - 0x1f1e6 + 65))
+    );
   // A keycap: 0-9, # or *, the selector (optional), then the keycap mark.
   if ((first >= 0x30 && first <= 0x39) || first === 0x23 || first === 0x2a) {
     if (n === 2) return cps[1] === KEYCAP;
     return n === 3 && cps[1] === VS16 && cps[2] === KEYCAP;
   }
-  // A flag of a region (England, Scotland, Wales): the black flag, tag letters, the end tag.
+  // A flag of a region: the black flag, tag letters, the end tag. Only the three that exist.
   if (first === 0x1f3f4 && n > 2 && isTag(cps[1] as number)) {
-    if (n < 4 || n > 9 || cps[n - 1] !== TAG_END) return false;
-    return cps.slice(1, n - 1).every(isTag);
+    if (cps[n - 1] !== TAG_END) return false;
+    const letters = cps.slice(1, n - 1);
+    return letters.every(isTag) && TAG_FLAGS.has(String.fromCharCode(...letters.map((c) => c - 0xe0000)));
   }
-  // Pictures joined by the zero-width joiner, a single picture being the case of one piece.
-  let at = 0;
-  for (let pieces = 1; pieces <= MAX_JOINED; pieces++) {
-    at = element(cps, at);
-    if (at < 0) return false;
-    if (at === n) return true;
-    if (cps[at] !== ZWJ) return false;
-    at++;
-  }
-  return false;
+  // Joined pictures: only a sequence on Unicode's list (skin tones aside).
+  if (cps.includes(ZWJ)) return JOINED_KEYS.has(toneKey(cps));
+  return element(cps, 0) === n;
+}
+
+/**
+ * Adds the variation selector (U+FE0F) that a pasted text-style symbol such as a heart or a sun lacks, so it
+ * draws as the emoji. Everything else is left as it was, and the result still has to pass `isOneEmoji`.
+ */
+export function addSelectors(text: string): string {
+  const out: number[] = [];
+  const cps = Array.from(text, (ch) => ch.codePointAt(0) as number);
+  cps.forEach((c, i) => {
+    out.push(c);
+    const next = cps[i + 1];
+    if (inRanges(c, TEXT_FIRST) && next !== VS16 && !(next !== undefined && isModifier(next))) out.push(VS16);
+  });
+  return String.fromCodePoint(...out);
 }
 
 /** Either one of the listed icons or one emoji. A name and an emoji can't be mixed up: `kind` says which. */

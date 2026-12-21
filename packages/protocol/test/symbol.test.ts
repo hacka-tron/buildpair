@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  addSelectors,
   autoSymbol,
   Command,
   EMOJI_BASE_RANGES,
+  EMOJI_JOINED_SEQUENCES,
   isOneEmoji,
+  parseServerMessage,
   SPACE_ICONS,
   SpaceEvent,
   SpaceSymbol,
@@ -80,6 +83,16 @@ describe("a space's symbol", () => {
     ["a joined profession", "👩🏽‍🚀"],
     ["a rainbow flag", "🏳️‍🌈"],
     ["a pirate flag", "🏴‍☠️"],
+    ["the flag of Scotland", u(0x1f3f4, 0xe0067, 0xe0062, 0xe0073, 0xe0063, 0xe0074, 0xe007f)],
+    ["the flag of Wales", u(0x1f3f4, 0xe0067, 0xe0062, 0xe0077, 0xe006c, 0xe0073, 0xe007f)],
+    ["a man technologist", "👨‍💻"],
+    ["a woman running", "🏃🏽‍♀️"],
+    ["a heart on fire", "❤️‍🔥"],
+    ["a bear in the snow", "🐻‍❄️"],
+    ["a handshake between two skin tones", "🫱🏻‍🫲🏼"],
+    ["the Ukrainian flag", "🇺🇦"],
+    ["the flag of the United Nations", "🇺🇳"],
+    ["a waving hand with a skin tone", "👋🏿"],
     ["the flag of England", "🏴󠁧󠁢󠁥󠁮󠁧󠁿"],
     ["a flexed arm", "💪"],
     ["a sun", "☀️"],
@@ -145,6 +158,22 @@ describe("a space's symbol", () => {
     ["a private-use character", u(0xe000)],
     ["a noncharacter", u(0xfffe)],
     ["a very long string", "a".repeat(5000)],
+    ["a skin tone after a house", `🏠${u(0x1f3fd)}`],
+    ["a skin tone after a star", `⭐${u(0x1f3fd)}`],
+    ["a skin tone after a heart", `❤${u(0x1f3fd)}`],
+    ["a skin tone after a heart with its selector", `❤️${u(0x1f3fd)}`],
+    ["a word hidden in a black flag", u(0x1f3f4, 0xe0068, 0xe0065, 0xe006c, 0xe006c, 0xe006f, 0xe007f)],
+    ["a made-up tag flag", u(0x1f3f4, 0xe0067, 0xe0062, 0xe0075, 0xe0073, 0xe0063, 0xe0061, 0xe007f)],
+    ["a tag flag cut short", u(0x1f3f4, 0xe0067, 0xe0062, 0xe0065, 0xe006e, 0xe007f)],
+    ["unrelated emoji joined by hand", "😀‍🏠‍🚗‍🍕"],
+    ["two unrelated emoji joined", "😀‍😀"],
+    ["a house joined to a car", "🏠‍🚗"],
+    ["a man and a woman joined with nothing else", "👨‍👩"],
+    ["a joined run with a tone in the wrong place", `🏠${u(0x1f3fd)}‍🚗`],
+    ["a joined sequence missing its selector", "❤‍🔥"],
+    ["a flag of a country that does not exist", "🇫🇺"],
+    ["a flag made of AA", u(0x1f1e6, 0x1f1e6)],
+    ["a flag made of ZZ", u(0x1f1ff, 0x1f1ff)],
   ];
   for (const [what, e] of bad)
     it(`refuses ${what}`, () => {
@@ -194,7 +223,8 @@ describe("a space's symbol", () => {
     expect(ev({ symbol: { kind: "icon", name: "leaf" } }).success).toBe(true);
     expect(ev({ symbol: null }).success).toBe(true);
     expect(ev({ color: "teal" }).success).toBe(true);
-    expect(ev({ symbol: { kind: "emoji", value: "x" } }).success).toBe(false);
+    // Events are read forgivingly (see the next tests), commands are not.
+    expect(ev({ symbol: { kind: "emoji", value: "x" } }).success).toBe(true);
   });
 
   it("accepts only code points Unicode calls emoji, and every picture emoji it lists", () => {
@@ -234,5 +264,134 @@ describe("a space's symbol", () => {
       expect(rgi.test(s)).toBe(true);
       expect(isOneEmoji(s)).toBe(true);
     }
+  });
+
+  // Built from text because the `v` flag is newer than this project's TypeScript target.
+  // biome-ignore lint/complexity/useRegexLiterals: a literal with the v flag fails the typecheck
+  const rgi = new RegExp("^\\p{RGI_Emoji}$", "v");
+  // This runtime knows Unicode 18. These are real there but were added after Unicode 16, so they are
+  // refused here until the lists are updated: skin tones on 👯 and 🤼, and 🧑‍🩰.
+  const NEWER = { tones: new Set([0x1f46f, 0x1f93c]), pairs: new Set([`${0x1f9d1}/${0x1fa70}`]) };
+  const q = (c: number) =>
+    EMOJI_BASE_RANGES.textFirst.some(([a, b]) => c >= a && c <= b) ? `${u(c)}\uFE0F` : u(c);
+
+  it("takes a skin tone only after a base that has one, as Unicode lists them", () => {
+    const tones = [0x1f3fb, 0x1f3fc, 0x1f3fd, 0x1f3fe, 0x1f3ff];
+    const bases = [...EMOJI_BASE_RANGES.picture, ...EMOJI_BASE_RANGES.textFirst];
+    for (const [a, b] of bases)
+      for (let c = a; c <= b; c++) {
+        const withTone = `${u(c)}${u(0x1f3fd)}`;
+        const real = rgi.test(withTone);
+        // Anything accepted must be a real sequence; every real one up to Unicode 16 must be accepted.
+        if (isOneEmoji(withTone)) expect(real, `U+${c.toString(16)} + tone`).toBe(true);
+        if (real && !NEWER.tones.has(c))
+          expect(isOneEmoji(withTone), `U+${c.toString(16)} + tone`).toBe(true);
+      }
+    expect(tones.every((t) => isOneEmoji(`👍${u(t)}`))).toBe(true);
+  });
+
+  it("takes every flag Unicode lists and no other pair of regional indicators", () => {
+    let real = 0;
+    for (let a = 0; a < 26; a++)
+      for (let b = 0; b < 26; b++) {
+        const flag = u(0x1f1e6 + a, 0x1f1e6 + b);
+        if (rgi.test(flag)) real++;
+        expect(isOneEmoji(flag), String.fromCharCode(65 + a, 65 + b)).toBe(rgi.test(flag));
+      }
+    expect(real).toBe(259);
+  });
+
+  it("takes exactly the joined sequences Unicode lists (pairs checked against the runtime, longer ones by sample)", {
+    timeout: 60_000,
+  }, () => {
+    const bases: number[] = [];
+    for (const [a, b] of [...EMOJI_BASE_RANGES.picture, ...EMOJI_BASE_RANGES.textFirst])
+      for (let c = a; c <= b; c++) bases.push(c);
+    let found = 0;
+    const wrong: string[] = [];
+    for (const x of bases)
+      for (const y of bases) {
+        const joined = `${q(x)}\u200D${q(y)}`;
+        const real = rgi.test(joined) && !NEWER.pairs.has(`${x}/${y}`);
+        if (real) found++;
+        if (isOneEmoji(joined) !== real) wrong.push(`U+${x.toString(16)} U+${y.toString(16)}`);
+      }
+    expect(wrong).toEqual([]);
+    expect(found).toBeGreaterThan(50);
+  });
+
+  it("reads every sequence of the table back as the runtime's own emoji", () => {
+    for (const skeleton of EMOJI_JOINED_SEQUENCES) {
+      // A is any tone, B is a different one.
+      for (const [a, b] of [
+        [0x1f3fb, 0x1f3ff],
+        [0x1f3fd, 0x1f3fc],
+      ]) {
+        const text = skeleton.replaceAll("A", u(a as number)).replaceAll("B", u(b as number));
+        expect(rgi.test(text), skeleton).toBe(true);
+        expect(isOneEmoji(text), skeleton).toBe(true);
+      }
+    }
+    // The same tone twice is not a handshake.
+    expect(isOneEmoji("🫱🏻‍🫲🏻")).toBe(false);
+    expect(rgi.test("🫱🏻‍🫲🏻")).toBe(false);
+    expect(EMOJI_JOINED_SEQUENCES.length).toBe(453);
+  });
+
+  it("adds the selector a pasted heart or sun lacks, and nothing else", () => {
+    expect(addSelectors("❤")).toBe("❤️");
+    expect(addSelectors("☀")).toBe("☀️");
+    expect(isOneEmoji(addSelectors("❤"))).toBe(true);
+    expect(addSelectors("❤️")).toBe("❤️");
+    expect(addSelectors("😀")).toBe("😀");
+    expect(addSelectors("☝🏽")).toBe("☝🏽");
+    expect(addSelectors("❤‍🔥")).toBe("❤️‍🔥");
+    expect(addSelectors("a")).toBe("a");
+    expect(isOneEmoji(addSelectors("aa"))).toBe(false);
+    expect(isOneEmoji(addSelectors("😀😀"))).toBe(false);
+    expect(addSelectors("")).toBe("");
+  });
+
+  it("reads an edit event with a symbol it does not know as the automatic one, and keeps the rest", () => {
+    const edited = (changes: unknown) => ({
+      seq: 3,
+      type: "space.edited",
+      actorId: "maya",
+      commandId: null,
+      at,
+      payload: { changes },
+    });
+    for (const symbol of [
+      { kind: "emoji", value: "🫟🫟" },
+      { kind: "icon", name: "rocket" },
+      { kind: "sticker", id: 9 },
+      "🏠",
+      7,
+    ]) {
+      const event = SpaceEvent.safeParse(edited({ name: "New name", symbol }));
+      expect(event.success, JSON.stringify(symbol)).toBe(true);
+      if (event.success && event.data.type === "space.edited")
+        expect(event.data.payload.changes).toEqual({ name: "New name", symbol: null });
+      const message = parseServerMessage({
+        t: "events",
+        after: 2,
+        upTo: 3,
+        events: [edited({ name: "New name", symbol })],
+      });
+      expect(message?.t === "events" && message.events.length).toBe(1);
+    }
+    // A good symbol, a missing one and an explicit null read as they are.
+    const good = SpaceEvent.parse(edited({ symbol: { kind: "emoji", value: "💪" } }));
+    expect(good.type === "space.edited" && good.payload.changes.symbol).toEqual({
+      kind: "emoji",
+      value: "💪",
+    });
+    const none = SpaceEvent.parse(edited({ name: "X" }));
+    expect(none.type === "space.edited" && "symbol" in none.payload.changes).toBe(false);
+    // The command stays strict.
+    expect(
+      Command.safeParse({ id, type: "space.edit", at, payload: { symbol: { kind: "emoji", value: "🫟🫟" } } })
+        .success,
+    ).toBe(false);
   });
 });
