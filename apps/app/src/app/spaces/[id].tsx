@@ -115,7 +115,8 @@ export default function SpaceScreen() {
   const [person, setPerson] = useState<{ userId: string; messageId?: string } | null>(null);
   const [peopleOpen, setPeopleOpen] = useState(false);
 
-  const nameOf = (uid: string) => (uid === userId ? "You" : (view.members[uid]?.name ?? "Someone"));
+  const nameOf = (uid: string) =>
+    uid === userId ? "You" : (view.members[uid]?.name ?? view.former[uid] ?? "Someone");
   const members = Object.values(view.members);
   const others = members.filter((m) => m.userId !== userId);
   const items = useMemo(() => Object.values(view.items).filter((i) => !i.parentId), [view.items]);
@@ -1081,13 +1082,20 @@ function Chat(props: {
               itemTitle={r.message.itemId ? props.view.items[r.message.itemId]?.title : undefined}
               author={props.nameOf(r.message.authorId)}
               nameOf={props.nameOf}
-              authorName={props.view.members[r.message.authorId]?.name ?? "Someone"}
+              authorName={
+                props.view.members[r.message.authorId]?.name ??
+                props.view.former[r.message.authorId] ??
+                "Someone"
+              }
               pending={props.pendingIds.has(r.message.id)}
               nudge={
                 r.message.kind === "nudge" && r.message.targetId
                   ? nudgeLine({
                       // Real names on every screen, so the ending ("and owes them a coffee") reads right.
-                      author: props.view.members[r.message.authorId]?.name ?? "Someone",
+                      author:
+                        props.view.members[r.message.authorId]?.name ??
+                        props.view.former[r.message.authorId] ??
+                        "Someone",
                       target: props.view.members[r.message.targetId]?.name ?? "someone",
                       ending: props.view.endings[r.message.targetId],
                       targetBlocked: props.blocked.has(r.message.targetId),

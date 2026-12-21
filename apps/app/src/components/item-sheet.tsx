@@ -83,7 +83,7 @@ export function ItemSheet(props: {
   const doneToday = (live.kind === "habit" || Boolean(live.repeat)) && live.doneOn.includes(props.today);
   const skippedToday = live.skippedOn.includes(props.today);
   const steps = Object.values(view?.items ?? {}).filter((i) => i.parentId === live.id);
-  const owner = view?.members[live.ownerId]?.name ?? "Someone";
+  const owner = view?.members[live.ownerId]?.name ?? view?.former[live.ownerId] ?? "Someone";
 
   const run = (change: Change, after?: () => void) => {
     const problem = props.apply(change);

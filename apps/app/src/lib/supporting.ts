@@ -83,7 +83,7 @@ export function supportedRows(
           ? ""
           : last.authorId === userId
             ? "You"
-            : (view?.members[last.authorId]?.name ?? "Someone"),
+            : (view?.members[last.authorId]?.name ?? view?.former[last.authorId] ?? "Someone"),
       };
     })
     .sort((a, b) => (b.last?.createdAt ?? "").localeCompare(a.last?.createdAt ?? ""));
@@ -127,7 +127,7 @@ export function activity(
               emoji,
               users
                 .filter((u) => u !== userId && !blocked.has(u))
-                .map((u) => view.members[u]?.name ?? "Someone"),
+                .map((u) => view.members[u]?.name ?? view.former[u] ?? "Someone"),
             ] as [string, string[]],
         )
         .filter(([, names]) => names.length > 0);

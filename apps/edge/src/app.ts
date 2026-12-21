@@ -784,10 +784,28 @@ app.post("/invites/:token/accept", async (c) => {
         target: [joinRequests.spaceId, joinRequests.userId],
         set: { createdAt: new Date(), name: c.get("userName") },
       });
-    await tellOwner(c.env, invite.spaceId);
+    // A block may have landed between the check above and the insert, after the block's own sweep. The
+    // block is written first, so looking again now always sees it.
+    if (!(await dropIfBlocked(c.env, invite.spaceId, userId))) await tellOwner(c.env, invite.spaceId);
   }
   return c.json({ spaceId: invite.spaceId, spaceName: invite.name, status: "requested" });
 });
+
+/** Takes a person's request back out if the space's owner has blocked them. True when it did. */
+async function dropIfBlocked(env: Env, spaceId: string, userId: string): Promise<boolean> {
+  const db = drizzle(env.DB);
+  const blocked = await db
+    .select({ id: blocks.blockedId })
+    .from(blocks)
+    .innerJoin(spaces, eq(spaces.ownerId, blocks.blockerId))
+    .where(and(eq(spaces.id, spaceId), eq(blocks.blockedId, userId)))
+    .get();
+  if (!blocked) return false;
+  await db
+    .delete(joinRequests)
+    .where(and(eq(joinRequests.spaceId, spaceId), eq(joinRequests.userId, userId)));
+  return true;
+}
 
 /** Owner only: who's asking to join. */
 app.get("/spaces/:id/requests", async (c) => {
@@ -1049,6 +1067,30 @@ app.post("/spaces/:id/invites/reset", async (c) => {
   return c.json({ ok: true });
 });
 
+/** Whether someone is in a space, was, or is waiting to join it (an approval may be finishing). */
+async function knownToSpace(env: Env, spaceId: string, userId: string): Promise<boolean> {
+  if (await room(env, spaceId).isMember(userId)) return true;
+  const db = drizzle(env.DB);
+  const rows = await Promise.all([
+    db
+      .select({ id: memberships.userId })
+      .from(memberships)
+      .where(and(eq(memberships.spaceId, spaceId), eq(memberships.userId, userId)))
+      .get(),
+    db
+      .select({ id: pastMemberships.userId })
+      .from(pastMemberships)
+      .where(and(eq(pastMemberships.spaceId, spaceId), eq(pastMemberships.userId, userId)))
+      .get(),
+    db
+      .select({ id: joinRequests.userId })
+      .from(joinRequests)
+      .where(and(eq(joinRequests.spaceId, spaceId), eq(joinRequests.userId, userId)))
+      .get(),
+  ]);
+  return rows.some(Boolean);
+}
+
 /** Leave a space (your own ID), or as its owner remove someone from it. */
 app.post("/spaces/:id/members/:userId/remove", async (c) => {
   const spaceId = c.req.param("id");
@@ -1056,6 +1098,10 @@ app.post("/spaces/:id/members/:userId/remove", async (c) => {
   if (!(await isMember(c.env, spaceId, c.get("userId"))))
     return c.json(err("not_found", "Space not found."), 404);
   const db = drizzle(c.env.DB);
+  // Someone with no tie to this space (not in it, never was, not waiting to join) gets "not found" and
+  // nothing is written, so no record of them is made and an ID can't be used to probe for accounts.
+  if (!(await knownToSpace(c.env, spaceId, target)))
+    return c.json(err("not_found", "That person isn't in this space."), 404);
   // Recorded first, so deleting their account later still reaches this room. It is never undone: a spare
   // row only sends account deletion to a room that has nothing of theirs, which does nothing.
   await db
@@ -1228,7 +1274,7 @@ app.post("/discover/:spaceId/offer", async (c) => {
         target: [joinRequests.spaceId, joinRequests.userId],
         set: { note: row.note, mutualSpaceId: row.mutualSpaceId, createdAt: row.createdAt },
       });
-    await tellOwner(c.env, spaceId);
+    if (!(await dropIfBlocked(c.env, spaceId, me))) await tellOwner(c.env, spaceId);
   }
   return c.json({ status: "requested" });
 });
@@ -1242,8 +1288,11 @@ app.post("/me/blocks", async (c) => {
   const me = c.get("userId");
   if (body.data.userId === me) return c.json(err("invalid", "You can't block yourself."), 400);
   const db = drizzle(c.env.DB);
+  // Only people you share or shared a space with, or who asked to join one of yours. Anyone else gets the
+  // answer an ID that doesn't exist gets, so this can't be used to find out who has an account.
   const exists = await db.select({ id: user.id }).from(user).where(eq(user.id, body.data.userId)).get();
-  if (!exists) return c.json(err("not_found", "That person isn't on Buildpair any more."), 404);
+  if (!exists || !(await mayBlock(c.env, me, body.data.userId)))
+    return c.json(err("not_found", "That person isn't on Buildpair any more."), 404);
   await db
     .insert(blocks)
     .values({ blockerId: me, blockedId: body.data.userId, createdAt: new Date() })
@@ -1265,12 +1314,53 @@ app.post("/me/blocks", async (c) => {
   return c.json({ ok: true });
 });
 
+/** Whether `me` shares, or once shared, a space with `them`, or `them` has asked to join a space `me` owns. */
+async function mayBlock(env: Env, me: string, them: string): Promise<boolean> {
+  const db = drizzle(env.DB);
+  const mine = db.select({ id: memberships.spaceId }).from(memberships).where(eq(memberships.userId, me));
+  const minePast = db
+    .select({ id: pastMemberships.spaceId })
+    .from(pastMemberships)
+    .where(eq(pastMemberships.userId, me));
+  const owned = db.select({ id: spaces.id }).from(spaces).where(eq(spaces.ownerId, me));
+  const rows = await Promise.all([
+    db
+      .select({ id: memberships.spaceId })
+      .from(memberships)
+      .where(and(eq(memberships.userId, them), inArray(memberships.spaceId, mine)))
+      .get(),
+    db
+      .select({ id: memberships.spaceId })
+      .from(memberships)
+      .where(and(eq(memberships.userId, them), inArray(memberships.spaceId, minePast)))
+      .get(),
+    db
+      .select({ id: pastMemberships.spaceId })
+      .from(pastMemberships)
+      .where(and(eq(pastMemberships.userId, them), inArray(pastMemberships.spaceId, mine)))
+      .get(),
+    db
+      .select({ id: pastMemberships.spaceId })
+      .from(pastMemberships)
+      .where(and(eq(pastMemberships.userId, them), inArray(pastMemberships.spaceId, minePast)))
+      .get(),
+    db
+      .select({ id: joinRequests.spaceId })
+      .from(joinRequests)
+      .where(and(eq(joinRequests.userId, them), inArray(joinRequests.spaceId, owned)))
+      .get(),
+  ]);
+  return rows.some(Boolean);
+}
+
 app.post("/me/blocks/:userId/remove", async (c) => {
   await drizzle(c.env.DB)
     .delete(blocks)
     .where(and(eq(blocks.blockerId, c.get("userId")), eq(blocks.blockedId, c.req.param("userId"))));
   return c.json({ ok: true });
 });
+
+const REPORTS_PER_DAY = 20;
 
 const Report = z.object({
   spaceId: z.string().min(1).max(64),
@@ -1287,6 +1377,11 @@ app.post("/reports", async (c) => {
   const me = c.get("userId");
   const { spaceId, userId, messageId, reason, note } = body.data;
   if (userId === me) return c.json(err("invalid", "You can't report yourself."), 400);
+  const tooManyReports = () =>
+    c.json(
+      err("too_many_requests", "You've sent a lot of reports today. We're on them; try again tomorrow."),
+      429,
+    );
   if (!(await isMember(c.env, spaceId, me))) return c.json(err("not_found", "Space not found."), 404);
   if (!(await room(c.env, spaceId).knows(userId, me)))
     return c.json(err("not_found", "That person isn't in this space."), 404);
@@ -1294,13 +1389,9 @@ app.post("/reports", async (c) => {
   const today = await db
     .select({ n: count() })
     .from(reports)
-    .where(and(eq(reports.reporterId, me), gt(reports.createdAt, new Date(Date.now() - 86_400_000))))
+    .where(and(eq(reports.reporterId, me), gt(reports.createdAt, new Date(Date.now() - DAY_MS))))
     .get();
-  if ((today?.n ?? 0) >= 20)
-    return c.json(
-      err("too_many_requests", "You've sent a lot of reports today. We're on them; try again tomorrow."),
-      429,
-    );
+  if ((today?.n ?? 0) >= REPORTS_PER_DAY) return tooManyReports();
   let reported: string | null = null;
   if (messageId) {
     const message = await room(c.env, spaceId).messageFor(messageId, me);
@@ -1327,17 +1418,30 @@ app.post("/reports", async (c) => {
     )
     .get();
   const id = newId();
-  await db.insert(reports).values({
-    id,
-    reporterId: me,
-    targetId: userId,
-    spaceId,
-    messageId: messageId ?? null,
-    body: reported,
-    reason,
-    note: note || null,
-    createdAt: new Date(),
-  });
+  // The limit is the insert's own condition, so reports arriving together can't pass it (the database runs
+  // one statement at a time). Nothing is counted for a report that was refused before this point.
+  const now = Date.now();
+  const stored = await c.env.DB.prepare(
+    `INSERT INTO reports (id, reporter_id, target_id, space_id, message_id, body, reason, note, created_at)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+     WHERE (SELECT count(*) FROM reports WHERE reporter_id = ? AND created_at > ?) < ?`,
+  )
+    .bind(
+      id,
+      me,
+      userId,
+      spaceId,
+      messageId ?? null,
+      reported,
+      reason,
+      note || null,
+      now,
+      me,
+      now - DAY_MS,
+      REPORTS_PER_DAY,
+    )
+    .run();
+  if (!stored.meta.changes) return tooManyReports();
   if (c.env.MODERATION_EMAIL && !repeat) {
     const text = [
       `Report ${id}`,

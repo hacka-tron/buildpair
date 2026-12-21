@@ -9,6 +9,8 @@ export interface SpaceState {
   /** Picked by the owner; null means the automatic color. */
   color: SpaceColor | null;
   members: Record<UserId, Member>;
+  /** userId -> the name of someone who left or was removed, so their old messages still say who wrote them. */
+  former: Record<UserId, string>;
   items: Record<string, Item>;
   /** Chat log in sequence order. */
   messages: Message[];
@@ -37,6 +39,7 @@ export function emptySpace(): SpaceState {
     purpose: "",
     color: null,
     members: {},
+    former: {},
     items: {},
     messages: [],
     reactions: {},
@@ -69,10 +72,13 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
     }
     case "member.joined":
       next.members = { ...state.members, [event.payload.member.userId]: event.payload.member };
+      next.former = withoutKey(state.former, event.payload.member.userId);
       break;
     case "member.removed": {
       const { [event.payload.userId]: _, ...members } = state.members;
       next.members = members;
+      const left = state.members[event.payload.userId];
+      if (left) next.former = { ...state.former, [left.userId]: left.name };
       // Their ending goes with them, and so do nudges to them, which would have no name to show.
       next.endings = withoutKey(state.endings, event.payload.userId);
       next.messages = withoutNudgesTo(state.messages, event.payload.userId);
@@ -82,6 +88,7 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       const gone = event.payload.userId;
       const { [gone]: _, ...members } = state.members;
       next.members = members;
+      next.former = withoutKey(state.former, gone);
       next.endings = withoutKey(state.endings, gone);
       next.undone = Object.fromEntries(Object.entries(state.undone).filter(([k]) => k !== gone));
       next.items = Object.fromEntries(Object.entries(state.items).filter(([, i]) => i.ownerId !== gone));
@@ -297,6 +304,7 @@ export function normalizeSpace(state: SpaceState): SpaceState {
   return {
     ...state,
     color: state.color ?? null,
+    former: state.former ?? {},
     tickLines: state.tickLines ?? {},
     rolledFrom: state.rolledFrom ?? {},
     endings: state.endings ?? {},
