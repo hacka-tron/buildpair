@@ -554,9 +554,10 @@ export class SpaceRoom extends DurableObject<Env> {
     // A retried command (same ID) returns its original result instead of applying twice.
     const seen = this.commandSeq(command.id);
     if (seen !== undefined) return { ok: true, seq: seen };
-    // An item on its way to another space still owns its ID here: it may come back.
+    // An item on its way to another space still owns its ID here: it may come back. The answer is the one for
+    // any ID in use, so nobody can tell from it that somebody's private item is being moved.
     if (command.type === "item.create" && this.onItsWay(command.payload.itemId))
-      return { ok: false, reason: "That item is on its way to another space. Try again in a moment." };
+      return { ok: false, reason: "An item with this ID already exists." };
     const decision = decide(this.load(), command, actorId);
     if (!decision.ok) return decision;
     // Never store an event a device couldn't read back.
