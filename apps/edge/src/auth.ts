@@ -30,7 +30,7 @@ export const NOT_INVITED = {
 
 /**
  * Signs in a person whose address has just been confirmed. Has no path, so no request can reach it: confirm-codes.ts calls it
- * once the code has been used up and the address confirmed, and makes the session the way Better Auth's own verify-email did.
+ * once the code has been used up and the address confirmed. It confirms nothing itself, and makes the session the way Better Auth's own verify-email did.
  */
 const confirmSession = {
   id: "confirm-session",
@@ -38,7 +38,8 @@ const confirmSession = {
     confirmEmailSession: createAuthEndpoint(
       { method: "POST", body: z.object({ userId: z.string() }) },
       async (ctx) => {
-        const user = await ctx.context.internalAdapter.updateUser(ctx.body.userId, { emailVerified: true });
+        const user = await ctx.context.internalAdapter.findUserById(ctx.body.userId);
+        if (!user?.emailVerified) throw new APIError("FORBIDDEN");
         const session = await ctx.context.internalAdapter.createSession(user.id);
         await setSessionCookie(ctx, { session, user });
         return ctx.json({

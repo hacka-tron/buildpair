@@ -22,7 +22,7 @@ import {
 /**
  * Confirmation codes: the code that proves an address when an account is made. It uses the same mechanism as
  * password reset codes (reset-codes.ts), so a request belongs to the device that made it (a random secret in an
- * httpOnly cookie, `better-auth.confirm_…`), the code is stored hashed under the account and that secret, and a
+ * httpOnly cookie, `better-auth.confirm_…`), the code is stored hashed under the address and that secret, and a
  * wrong try counts only against the sender's own request (5 tries and 10 minutes).
  *
  * A device gets a request in three ways, all through `openConfirm`: making an account (`afterSignUp`), asking for a
@@ -32,7 +32,7 @@ import {
  * left to `afterSignUp`.
  *
  * Requests are held under a keyed hash of the address, never the account's id, so an answer never changes because an
- * account was made, confirmed or deleted in the meantime.
+ * account was made or confirmed in the meantime. Deleting the account removes them.
  *
  * Confirming (`confirmWithCode`) checks the code without using it up, then does everything that decides in one
  * batch: end sessions made with an earlier password, save the password of the person who proved the inbox, confirm

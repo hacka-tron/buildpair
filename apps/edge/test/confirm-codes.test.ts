@@ -3,7 +3,7 @@ import { newId } from "@buildpair/domain";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
 import * as auth from "../src/auth";
-import { TEST_OTP } from "../src/auth";
+import { createAuth, TEST_OTP } from "../src/auth";
 import * as email from "../src/email";
 import { keyed } from "../src/keyed";
 import { PASSWORD, signIn } from "./helpers";
@@ -691,5 +691,24 @@ describe("the rest of confirming", () => {
       message: expect.stringMatching(/Sign in with your email and password/),
     });
     expect((await signInWith(to, PASSWORD)).status).toBe(200);
+  });
+});
+
+describe("the session made after confirming", () => {
+  it("is refused for an account that isn't confirmed, and confirms nothing itself", async () => {
+    const id = newId();
+    const to = `quinn-${id}@example.com`.toLowerCase();
+    await env.DB.prepare(
+      "INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, 'Quinn', ?, 0, 0, 0)",
+    )
+      .bind(id, to)
+      .run();
+    await expect(createAuth(env).api.confirmEmailSession({ body: { userId: id } })).rejects.toThrow();
+    const row = await env.DB.prepare(
+      "SELECT email_verified AS ok, (SELECT count(*) FROM session WHERE user_id = ?1) AS sessions FROM user WHERE id = ?1",
+    )
+      .bind(id)
+      .first();
+    expect(row).toEqual({ ok: 0, sessions: 0 });
   });
 });

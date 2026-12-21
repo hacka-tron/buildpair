@@ -37,7 +37,7 @@ export interface Purpose {
   prefix: string;
   /** What the cookie's name starts with (then 12 characters of a keyed hash of the address). */
   cookie: string;
-  /** True: the requests are held under a keyed hash of the address, so nothing about them changes when an account is made, confirmed or deleted. False: under the account's id. */
+  /** True: the requests are held under a keyed hash of the address, so nothing about them changes when an account is made or confirmed. False: under the account's id. */
   byAddress: boolean;
   /** Names the keyed hashes, so a secret or code of one purpose hashes to something else under another. */
   label: string;
@@ -92,7 +92,10 @@ function same(a: string, b: string): boolean {
   return diff === 0;
 }
 
-/** What an account's rows are held under: its id, or for an address with no account a stand-in made from the address. */
+/**
+ * What a request's rows are held under. Reset: the account's id, or for an address with no account a stand-in made
+ * from the address. Confirm: always the name made from the address.
+ */
 export async function holderOf(
   deps: CodeDeps,
   env: Env,
