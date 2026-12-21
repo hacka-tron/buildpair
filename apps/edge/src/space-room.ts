@@ -31,7 +31,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { listings, profileStats, spaces, user } from "./db/schema";
 import { type Env, SLOW_DOWN, withinLimit } from "./env";
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 /** A move whose space can't be reached is tried this many times (about a day in all), then comes back. */
 export const MOVE_MAX_TRIES = 30;
 /** What a refused or closed move ID is stored as on the receiving side (no item set can match it). */
@@ -48,7 +48,17 @@ export const moveRetryDelay = (tries: number) => Math.min(30_000 * 2 ** (tries -
  * events, so rooms rebuild from their log instead of trusting an old snapshot.
  */
 const SNAPSHOT_VERSION = PROTOCOL_VERSION * 100 + 4;
+/** A copy up to this size is one row (a row holds 2 MB). Bigger ones are split into parts. */
 const SNAPSHOT_MAX_BYTES = 1_500_000;
+/** Each part of a split copy, in bytes of UTF-8 (well under the row limit). */
+const SNAPSHOT_PART_BYTES = 1_000_000;
+/**
+ * The most a split copy may hold in total. A room has 128 MB of memory and a wake holds the joined text, the
+ * parsed state and the log's tail at once, so past this a space stays replay-only, as it was before parts.
+ */
+const SNAPSHOT_TOTAL_MAX_BYTES = 16_000_000;
+/** `v` of the one-row marker that says "the copy is in parts". Older code looks for its own version only, so it ignores the marker. */
+const SNAPSHOT_SPLIT = -1;
 const MAX_EVENTS_PER_BATCH = 500;
 /** The app sends a typing notice about every three seconds. */
 export const MAX_TYPING_PER_WINDOW = 10;
@@ -206,6 +216,16 @@ export class SpaceRoom extends DurableObject<Env> {
         retry_at INTEGER NOT NULL
       )`);
     }
+    if (version < 9) {
+      // The parts of a copy too big for one row. Kept apart from `snapshot` so older code never sees them.
+      sql.exec(`CREATE TABLE IF NOT EXISTS snapshot_part (
+        save TEXT NOT NULL,
+        n INTEGER NOT NULL,
+        v INTEGER NOT NULL,
+        data TEXT NOT NULL,
+        PRIMARY KEY (save, n)
+      )`);
+    }
     sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)", String(SCHEMA_VERSION));
   }
 
@@ -213,14 +233,9 @@ export class SpaceRoom extends DurableObject<Env> {
   private load(): SpaceState {
     if (!this.state) {
       // Start from the snapshot if it was made by this version of the rules; otherwise replay everything.
-      const snap = this.ctx.storage.sql
-        .exec<{ seq: number; data: string }>(
-          "SELECT seq, data FROM snapshot WHERE id = 1 AND v = ?",
-          SNAPSHOT_VERSION,
-        )
-        .toArray()[0];
-      const base = snap ? normalizeSpace(JSON.parse(snap.data) as SpaceState) : emptySpace();
-      this.snapshotSeq = snap?.seq ?? 0;
+      const snap = this.readSnapshot();
+      const base = snap ?? emptySpace();
+      this.snapshotSeq = snap ? base.seq : 0;
       this.state = applyEvents(base, this.readLog(base.seq));
     }
     return this.state;
@@ -229,8 +244,65 @@ export class SpaceRoom extends DurableObject<Env> {
   private snapshotSeq = 0;
 
   /**
+   * The saved state, or null when there is none to trust: an old version, a missing, mixed or unreadable part.
+   * Never throws; the caller then replays the whole log. Parts of any other save are deleted.
+   */
+  private readSnapshot(): SpaceState | null {
+    const sql = this.ctx.storage.sql;
+    try {
+      const row = sql
+        .exec<{ seq: number; v: number; data: string }>(
+          "SELECT seq, v, data FROM snapshot WHERE id = 1 AND v IN (?, ?)",
+          SNAPSHOT_VERSION,
+          SNAPSHOT_SPLIT,
+        )
+        .toArray()[0];
+      const marker =
+        row?.v === SNAPSHOT_SPLIT
+          ? (JSON.parse(row.data) as { save: string; v: number; count: number })
+          : null;
+      // Parts the marker doesn't name (an older save, or left by older code erasing the marker).
+      sql.exec("DELETE FROM snapshot_part WHERE save != ?", marker?.save ?? "");
+      if (!row) return null;
+      if (!marker) return normalizeSpace(JSON.parse(row.data) as SpaceState);
+      if (marker.v !== SNAPSHOT_VERSION) return null;
+      const texts = sql
+        .exec<{ data: string }>(
+          "SELECT data FROM snapshot_part WHERE save = ? AND v = ? AND n < ? ORDER BY n",
+          marker.save,
+          SNAPSHOT_VERSION,
+          marker.count,
+        )
+        .toArray();
+      if (texts.length !== marker.count) return null;
+      const state = normalizeSpace(JSON.parse(texts.map((t) => t.data).join("")) as SpaceState);
+      return state.seq === row.seq ? state : null;
+    } catch {
+      console.error("snapshot unreadable", { spaceId: this.spaceId() });
+      return null;
+    }
+  }
+
+  /** Cut text into pieces of at most `max` UTF-8 bytes, never inside a character (or a surrogate pair). */
+  private splitText(data: string, max: number): string[] {
+    const bytes = new TextEncoder().encode(data);
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    const pieces: string[] = [];
+    for (let at = 0; at < bytes.length; ) {
+      let end = Math.min(at + max, bytes.length);
+      // 0b10xxxxxx continues a character, so step back to the start of one.
+      while (end < bytes.length && (bytes[end]! & 0xc0) === 0x80) end--;
+      pieces.push(decoder.decode(bytes.subarray(at, end)));
+      at = end;
+    }
+    return pieces;
+  }
+
+  /**
    * Save the state now and then, so a long history isn't replayed on every wake. Never fails a change: the
-   * events are already stored, and a missing snapshot only means a slower wake.
+   * events are already stored, and a missing snapshot only means a slower wake. Up to 1.5 MB it is one row;
+   * up to 16 MB it is split over parts, written together with the marker row in one transaction, so the
+   * old copy is replaced all or nothing.
    */
   private maybeSnapshot() {
     const state = this.state;
@@ -240,14 +312,37 @@ export class SpaceRoom extends DurableObject<Env> {
     this.snapshotSeq = state.seq;
     try {
       const data = JSON.stringify(state);
-      // Rows hold 2 MB; very large spaces stay replay-only.
-      if (new TextEncoder().encode(data).length > SNAPSHOT_MAX_BYTES) return;
-      this.ctx.storage.sql.exec(
-        "INSERT OR REPLACE INTO snapshot (id, seq, v, data) VALUES (1, ?, ?, ?)",
-        state.seq,
-        SNAPSHOT_VERSION,
-        data,
-      );
+      const size = new TextEncoder().encode(data).length;
+      if (size > SNAPSHOT_TOTAL_MAX_BYTES) return;
+      const sql = this.ctx.storage.sql;
+      const pieces = size > SNAPSHOT_MAX_BYTES ? this.splitText(data, SNAPSHOT_PART_BYTES) : null;
+      this.ctx.storage.transactionSync(() => {
+        sql.exec("DELETE FROM snapshot_part");
+        if (!pieces) {
+          sql.exec(
+            "INSERT OR REPLACE INTO snapshot (id, seq, v, data) VALUES (1, ?, ?, ?)",
+            state.seq,
+            SNAPSHOT_VERSION,
+            data,
+          );
+          return;
+        }
+        const save = crypto.randomUUID();
+        for (const [n, piece] of pieces.entries())
+          sql.exec(
+            "INSERT INTO snapshot_part (save, n, v, data) VALUES (?, ?, ?, ?)",
+            save,
+            n,
+            SNAPSHOT_VERSION,
+            piece,
+          );
+        sql.exec(
+          "INSERT OR REPLACE INTO snapshot (id, seq, v, data) VALUES (1, ?, ?, ?)",
+          state.seq,
+          SNAPSHOT_SPLIT,
+          JSON.stringify({ save, v: SNAPSHOT_VERSION, count: pieces.length }),
+        );
+      });
     } catch {
       console.error("snapshot failed", { spaceId: this.spaceId() });
     }
@@ -255,7 +350,10 @@ export class SpaceRoom extends DurableObject<Env> {
 
   /** The log was rewritten (someone erased, an item moved out): the old snapshot would bring things back. */
   private dropSnapshot() {
-    this.ctx.storage.sql.exec("DELETE FROM snapshot");
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec("DELETE FROM snapshot");
+      this.ctx.storage.sql.exec("DELETE FROM snapshot_part");
+    });
     this.snapshotSeq = 0;
   }
 
