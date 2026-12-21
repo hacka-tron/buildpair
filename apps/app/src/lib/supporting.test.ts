@@ -90,7 +90,14 @@ describe("checking in", () => {
   it("flags a space whose owner has been quiet a week with something open", () => {
     const view = space({ items: [{}], messages: [{ createdAt: daysAgo(9) }] });
     expect(checkIns(supporting, { run: view }, NOW)).toEqual([
-      { spaceId: "run", spaceName: "Running", symbol: null, ownerName: "Alex", quietDays: 9 },
+      {
+        spaceId: "run",
+        spaceName: "Running",
+        symbol: null,
+        ownerId: "alex",
+        ownerName: "Alex",
+        quietDays: 9,
+      },
     ]);
   });
 

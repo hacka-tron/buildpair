@@ -46,3 +46,17 @@ export function withTypeface(style: TextStyle, platform: string = Platform.OS): 
   const { fontWeight, ...rest } = style;
   return { ...rest, fontFamily: nativeFamily(fontWeight) };
 }
+
+/**
+ * Source Serif 4 italic, for the notes from your people (what someone said, in their own words). One style, so
+ * one family on the web and one static file on a phone. The phone's file is already slanted, so a style using
+ * this family does not ask for italic again. Text with it still falls back to a serif if the file is missing.
+ */
+export const NOTE_WEB_FAMILY = '"Source Serif 4", Georgia, "Times New Roman", serif';
+export const NOTE_NATIVE_FAMILY = "SourceSerif4_400Regular_Italic";
+
+export function noteStyle(platform: string = Platform.OS): TextStyle {
+  return platform === "web"
+    ? { fontFamily: NOTE_WEB_FAMILY, fontStyle: "italic", fontWeight: "400" }
+    : { fontFamily: NOTE_NATIVE_FAMILY };
+}

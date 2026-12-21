@@ -16,7 +16,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { pressedState } from "../lib/accessibility";
 import { authClient } from "../lib/auth";
-import { dueLabel, repeatLabel } from "../lib/format";
+import { dueLabel, repeatLabel, timeLabel } from "../lib/format";
 import { fingerMoved, swipeActions } from "../lib/swipe";
 import { iconUri, symbolFor } from "../lib/symbols";
 import { radius, space, useColors } from "../lib/theme";
@@ -252,22 +252,34 @@ export function SectionHeader({
   onToggle,
   children,
   right,
+  arrow = true,
 }: {
   open: boolean;
   onToggle: () => void;
   children: ReactNode;
   right?: ReactNode;
+  /** Draw the arrow. A space's group on Today has none (the canvas); tapping its name still folds it. */
+  arrow?: boolean;
 }) {
   const colors = useColors();
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.sm }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
       <Pressable
         onPress={onToggle}
         accessibilityRole="button"
         aria-expanded={open}
-        style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flex: 1, minWidth: 0 }}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: space.sm,
+          flex: 1,
+          minWidth: 0,
+          minHeight: 44,
+        }}
       >
-        <Icon name={open ? "chevron-down" : "chevron-right"} size={14} color={colors.faint} />
+        {arrow ? (
+          <Icon name={open ? "chevron-down" : "chevron-right"} size={14} color={colors.faint} />
+        ) : null}
         {children}
       </Pressable>
       {right}
@@ -388,10 +400,14 @@ export function ItemRow({
     ((item.kind === "habit" || Boolean(item.repeat)) && item.doneOn.includes(today));
   const closed = item.status !== "open";
   // On a list that's already "today", a bare "Today" says nothing (a time still shows).
-  const due =
-    item.dueOn && !(quietToday && item.dueOn === today && !item.dueTime)
-      ? dueLabel(item.dueOn, today, item.dueTime)
-      : null;
+  // Today's rows say "2:00 PM", not "Today 2:00 PM".
+  const due = !item.dueOn
+    ? null
+    : quietToday && item.dueOn === today
+      ? item.dueTime
+        ? { text: timeLabel(item.dueTime), late: false }
+        : null
+      : dueLabel(item.dueOn, today, item.dueTime);
   const selecting = selection?.active ?? false;
   const picked = selection?.selected ?? false;
   const canPick = Boolean(selection?.onSelect);
@@ -473,13 +489,16 @@ export function ItemRow({
           >
             {item.title}
           </Text>
-          {item.kind !== "todo" ? <Tag>{item.kind === "habit" ? "Habit" : "Goal"}</Tag> : null}
+          {/* A habit's line under the title already starts with "Habit", so it needs no tag there. */}
+          {item.kind !== "todo" && !(item.kind === "habit" && meta?.startsWith("Habit")) ? (
+            <Tag>{item.kind === "habit" ? "Habit" : "Goal"}</Tag>
+          ) : null}
           {item.visibility === "owner" ? (
             <View accessible accessibilityLabel="Only you can see this">
               <Icon name="lock" size={12} color={colors.faint} />
             </View>
           ) : null}
-          {item.repeat ? (
+          {item.repeat && !meta?.startsWith("Repeats") ? (
             <View accessible accessibilityLabel={repeatLabel(item.repeat)}>
               <Icon name="repeat" size={12} color={colors.faint} />
             </View>
@@ -566,37 +585,6 @@ export function Card({ children, style }: { children: ReactNode; style?: ViewSty
     >
       {children}
     </View>
-  );
-}
-
-/** The floating + in the bottom-right corner, in the same spot on every platform. */
-export function Fab({ onPress, label, bottom = 0 }: { onPress: () => void; label: string; bottom?: number }) {
-  const colors = useColors();
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      style={({ pressed }) => ({
-        position: "absolute",
-        right: 20,
-        bottom: bottom + 20,
-        width: 56,
-        height: 56,
-        borderRadius: 18,
-        backgroundColor: colors.solid,
-        alignItems: "center",
-        justifyContent: "center",
-        opacity: pressed ? 0.85 : 1,
-        shadowColor: "#000",
-        shadowOpacity: 0.3,
-        shadowRadius: 12,
-        shadowOffset: { width: 0, height: 6 },
-        elevation: 6,
-      })}
-    >
-      <Icon name="plus" size={26} color="#fff" />
-    </Pressable>
   );
 }
 

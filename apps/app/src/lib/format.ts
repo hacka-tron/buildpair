@@ -33,7 +33,10 @@ export function timeLabel(time: string): string {
   return `${hour}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
 }
 
-/** A due date relative to today: "Today", "Tomorrow", "Yesterday", "Fri", "Oct 20", with the time if set. */
+/**
+ * A due date relative to today: "Today", "Tomorrow", "Yesterday", "Fri" (for the next and the last few days),
+ * "Oct 20", with the time if set.
+ */
 export function dueLabel(
   dueOn: string,
   today = localToday(),
@@ -57,7 +60,9 @@ function dayLabel(dueOn: string, today: string): { text: string; late: boolean }
   if (diff === 1) return { text: "Tomorrow", late };
   if (diff === -1) return { text: "Yesterday", late };
   const date = new Date(`${dueOn}T12:00:00`);
-  if (diff > 1 && diff < 7) return { text: date.toLocaleDateString(undefined, { weekday: "short" }), late };
+  // The last few days read as a weekday ("Wed"), like the ones coming up.
+  if ((diff > 1 && diff < 7) || (diff < -1 && diff > -7))
+    return { text: date.toLocaleDateString(undefined, { weekday: "short" }), late };
   return { text: date.toLocaleDateString(undefined, { month: "short", day: "numeric" }), late };
 }
 
@@ -96,6 +101,23 @@ export function repeatLabel(repeat: Repeat): string {
     .sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7))
     .map((d) => DAY_SHORT[d])
     .join(", ")}`;
+}
+
+const DAY_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** "Repeats every Friday", "Repeats on weekdays", "Repeats every month": the sentence under a repeating to-do. */
+export function repeatsLine(repeat: Repeat): string {
+  if (repeat.kind === "month") return "Repeats every month";
+  if (repeat.kind === "days")
+    return repeat.every === 1 ? "Repeats every day" : `Repeats every ${repeat.every} days`;
+  const days = [...repeat.days].sort();
+  const key = days.join(",");
+  if (key === "1,2,3,4,5") return "Repeats on weekdays";
+  if (key === "0,6") return "Repeats on weekends";
+  if (days.length === 7) return "Repeats every day";
+  const names = [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((d) => DAY_LONG[d] as string);
+  const last = names.pop() as string;
+  return `Repeats every ${names.length ? `${names.join(", ")} and ${last}` : last}`;
 }
 
 /** What to call someone in a space: their name, or the one they had when they left, or "Someone". */

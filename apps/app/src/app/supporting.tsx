@@ -35,7 +35,7 @@ export default function Supporting() {
       <ScrollView
         contentContainerStyle={{
           padding: wide ? space.xxl : space.lg,
-          paddingBottom: 120,
+          paddingBottom: 32,
           maxWidth: 760,
           width: "100%",
           alignSelf: wide ? "flex-start" : "center",

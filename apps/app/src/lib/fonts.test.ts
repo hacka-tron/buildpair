@@ -2,7 +2,16 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 
-import { NATIVE_FAMILIES, nativeFamily, WEB_FAMILY, weightNumber, withTypeface } from "./fonts";
+import {
+  NATIVE_FAMILIES,
+  NOTE_NATIVE_FAMILY,
+  NOTE_WEB_FAMILY,
+  nativeFamily,
+  noteStyle,
+  WEB_FAMILY,
+  weightNumber,
+  withTypeface,
+} from "./fonts";
 
 describe("nativeFamily", () => {
   it("maps each weight the app uses to its own file", () => {
@@ -54,5 +63,18 @@ describe("withTypeface", () => {
   });
   it("gives regular to text with no weight", () => {
     expect(withTypeface({}, "ios").fontFamily).toBe(NATIVE_FAMILIES[400]);
+  });
+});
+
+describe("noteStyle", () => {
+  it("is the serif italic by name on the web, and its own static file on a phone", () => {
+    expect(noteStyle("web")).toMatchObject({ fontFamily: NOTE_WEB_FAMILY, fontStyle: "italic" });
+    expect(NOTE_WEB_FAMILY).toContain("Source Serif 4");
+    expect(noteStyle("ios")).toEqual({ fontFamily: NOTE_NATIVE_FAMILY });
+    expect(noteStyle("android").fontStyle).toBeUndefined();
+  });
+  it("is left alone by withTypeface, which skips a style that names its family", () => {
+    expect(withTypeface(noteStyle("web"), "web").fontFamily).toBe(NOTE_WEB_FAMILY);
+    expect(withTypeface(noteStyle("ios"), "ios").fontFamily).toBe(NOTE_NATIVE_FAMILY);
   });
 });

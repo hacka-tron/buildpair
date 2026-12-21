@@ -12,6 +12,7 @@ export interface CheckIn {
   spaceId: string;
   spaceName: string;
   symbol: SpaceSymbol | null;
+  ownerId: string;
   ownerName: string;
   quietDays: number;
 }
@@ -63,6 +64,7 @@ export function checkIns(
         spaceId: s.id,
         spaceName: s.name,
         symbol: shownSymbol(s.symbol, view),
+        ownerId: owner.userId,
         ownerName: owner.name,
         quietDays,
       });
