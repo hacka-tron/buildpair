@@ -18,7 +18,10 @@ export type Change = DistributiveOmit<CommandInput, "id" | "at">;
 export interface SyncSnapshot {
   /** What the screen should show: confirmed state plus this device's pending changes. */
   view: SpaceState;
-  /** IDs of commands not yet confirmed (show these as "sending"). */
+  /**
+   * What is not confirmed yet (show these as "sending"): a chat line someone writes by the line's own ID,
+   * every other change by its command ID, which is also the ID of any line that change posts.
+   */
   pendingIds: ReadonlySet<string>;
   connected: boolean;
   online: readonly string[];
@@ -26,6 +29,12 @@ export interface SyncSnapshot {
   typing: readonly string[];
   /** The last change the server turned down, with its reason. Cleared by `dismissError`. */
   error: { commandId: string; reason: string } | null;
+}
+
+/** Written lines bring an ID of their own; a reaction or an undo only points at a line that exists. */
+function waitingId(c: Command): string {
+  const writes = c.type === "message.send" || c.type === "reflection.post" || c.type === "nudge.send";
+  return writes ? c.payload.messageId : c.id;
 }
 
 /**
@@ -272,7 +281,7 @@ export class SpaceSync {
   private makeSnapshot(): SyncSnapshot {
     return {
       view: this.view,
-      pendingIds: new Set(this.pending.map((c) => c.id)),
+      pendingIds: new Set(this.pending.map(waitingId)),
       connected: this.connected,
       online: this.online,
       typing: [...this.typingTimers.keys()],
