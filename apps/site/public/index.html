@@ -50,8 +50,9 @@
           <div class="pill">
             <label class="sr" for="email">Email</label>
             <input id="email" name="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required>
-            <button class="pill-btn" type="submit" data-label="Start free">Start free</button>
+            <button class="pill-btn" type="submit" disabled data-label="Start free">Start free</button>
           </div>
+          <noscript><p class="fine">Making an account needs JavaScript. Turn it on in your browser, then reload this page.</p></noscript>
           <div class="or" data-google hidden><span>or</span></div>
           <button class="google" type="button" id="google" data-google hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.5 12.3c0-.8-.1-1.5-.2-2.2H12v4.2h5.9a5 5 0 0 1-2.2 3.3v2.7h3.5c2.1-1.9 3.3-4.7 3.3-8z"/><path fill="#34A853" d="M12 23c3 0 5.5-1 7.2-2.7l-3.5-2.7c-1 .7-2.2 1-3.7 1-2.9 0-5.3-1.9-6.2-4.5H2.2v2.8A11 11 0 0 0 12 23z"/><path fill="#FBBC05" d="M5.8 14.1a6.6 6.6 0 0 1 0-4.2V7.1H2.2a11 11 0 0 0 0 9.8l3.6-2.8z"/><path fill="#EA4335" d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.1-3.1A11 11 0 0 0 2.2 7.1l3.6 2.8C6.7 7.3 9.1 5.4 12 5.4z"/></svg>
@@ -77,7 +78,7 @@
 </div>
 
 <div class="stage only-wide" data-try="wide">
-  <section class="try" aria-label="Try it. Tick a to-do">
+  <section class="try" aria-label="Example to-do list">
     <div class="try-head">
       <span class="tile" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg></span>
       <div class="grow"><h2>Ledgerly</h2><div class="small">Invoicing for freelancers</div></div>
@@ -86,14 +87,14 @@
     <div class="goal-row"><strong>Launch v1</strong><span aria-live="polite"><span data-steps>5</span> of 8 steps</span></div>
     <div class="bar" aria-hidden="true"><div class="bar-fill" data-bar></div></div>
     <div class="todos">
-      <button type="button" class="todo" data-id="pdf" aria-pressed="true"><span class="box"><svg viewBox="0 0 16 16" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.8"/></svg></span><span class="label">Fix invoice PDF bug</span></button>
-      <button type="button" class="todo" data-id="price" aria-pressed="false"><span class="box"><svg viewBox="0 0 16 16" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.8"/></svg></span><span class="seen" aria-hidden="true" data-seen hidden>S</span><span class="label">Put a price on the site</span><span class="hint">Try it</span></button>
-      <button type="button" class="todo" data-id="beta" aria-pressed="false"><span class="box"><svg viewBox="0 0 16 16" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.8"/></svg></span><span class="label">Email 3 beta users</span></button>
-      <button type="button" class="todo" data-id="video" aria-pressed="false"><span class="box"><svg viewBox="0 0 16 16" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.8"/></svg></span><span class="label">Record the demo video</span></button>
+      <button type="button" disabled class="todo" data-id="pdf" aria-pressed="true"><span class="box"><svg viewBox="0 0 16 16" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.8"/></svg></span><span class="label">Fix invoice PDF bug</span></button>
+      <button type="button" disabled class="todo" data-id="price" aria-pressed="false"><span class="box"><svg viewBox="0 0 16 16" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.8"/></svg></span><span class="seen" aria-hidden="true" data-seen hidden>S</span><span class="label">Put a price on the site</span><span class="hint" aria-hidden="true">Try it</span></button>
+      <button type="button" disabled class="todo" data-id="beta" aria-pressed="false"><span class="box"><svg viewBox="0 0 16 16" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.8"/></svg></span><span class="label">Email 3 beta users</span></button>
+      <button type="button" disabled class="todo" data-id="video" aria-pressed="false"><span class="box"><svg viewBox="0 0 16 16" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.8"/></svg></span><span class="label">Record the demo video</span></button>
     </div>
   </section>
 
-  <section class="notes" aria-label="Notes from your people">
+  <section class="notes" aria-label="Notes from your people" aria-live="polite">
     <div class="note"><span class="face" aria-hidden="true">C</span><div><p class="said">Pricing has been on the list for three weeks. Pick a number by Wednesday?</p><div class="by">Chloe, on Put a price on the site</div></div></div>
     <div class="note reply" data-reply hidden><span class="face" aria-hidden="true">S</span><div><p class="said">There it is. Proud of you, that one was hard.</p><div class="by">Sam, just now <span class="chip">🙌 3</span><span class="chip">🔥 2</span></div></div></div>
     <div class="note nudge" data-waiting>Go on, tick it. This is what your people are for.</div>
@@ -102,11 +103,11 @@
 </div>
 
 <div class="stage-narrow only-narrow">
-  <section class="try-phone" aria-label="Try it. Tick a to-do" data-try="phone">
+  <section class="try-phone" aria-label="Example to-do list" data-try="phone">
     <div class="try-phone-card">
       <div class="goal-row"><h2>Launch v1</h2><span aria-live="polite"><span data-steps>5</span> of 8 steps</span></div>
       <div class="bar" aria-hidden="true"><div class="bar-fill" data-bar></div></div>
-      <button type="button" class="todo" data-id="price" aria-pressed="false"><span class="box"><svg viewBox="0 0 16 16" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.8"/></svg></span><span class="seen" aria-hidden="true" data-seen hidden>S</span><span class="label">Put a price on the site</span><span class="hint">Tick it</span></button>
+      <button type="button" disabled class="todo" data-id="price" aria-pressed="false"><span class="box"><svg viewBox="0 0 16 16" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.8"/></svg></span><span class="seen" aria-hidden="true" data-seen hidden>S</span><span class="label">Put a price on the site</span><span class="hint" aria-hidden="true">Tick it</span></button>
     </div>
     <div class="says-card"><span class="face" aria-hidden="true" data-face>C</span><div class="says" aria-live="polite" data-says>Pick a number by Wednesday?</div></div>
   </section>
