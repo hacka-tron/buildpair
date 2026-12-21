@@ -91,6 +91,8 @@ describe("Discover", () => {
   it("hides listings between people who blocked each other", async () => {
     const { maya, spaceId, name } = await listedSpace();
     const sam = await signIn(`sam-${newId()}@example.com`);
+    // A block needs a tie first (blocking a complete stranger is refused): Sam offers, then Maya blocks.
+    await sam.post(`/discover/${spaceId}/offer`, {});
     await maya.post("/me/blocks", { userId: await idOf(sam) });
     expect((await discover(sam, name)).some((l) => l.spaceId === spaceId)).toBe(false);
   });
