@@ -3,6 +3,7 @@ import type { PersistedSpace, SpaceStorage } from "@buildpair/sync";
 import { openDatabaseSync, type SQLiteDatabase } from "expo-sqlite";
 import { BLOCKS_PREFIX, blocksKey } from "./blocks-key";
 import { REMINDERS_PREFIX, remindersKey, remindersUnsentKey } from "./reminders-key";
+import { SEEN_PREFIX, seenKey, seenUnsentKey } from "./seen-key";
 
 let db: SQLiteDatabase | null = null;
 function database() {
@@ -55,6 +56,7 @@ export async function clearCopies(keep = ""): Promise<void> {
   for (const [prefix, theirs] of [
     [BLOCKS_PREFIX, blocksKey(keep)],
     [REMINDERS_PREFIX, remindersKey(keep)],
+    [SEEN_PREFIX, seenKey(keep)],
   ] as const)
     await database().runAsync("DELETE FROM kv WHERE key LIKE ? AND key <> ?", `${prefix}%`, theirs);
 }
@@ -62,7 +64,13 @@ export async function clearCopies(keep = ""): Promise<void> {
 /** After someone deletes their account: remove their waiting changes too. */
 export async function forgetPerson(userId: string): Promise<void> {
   await database().runAsync("DELETE FROM copies WHERE user_id = ?", userId);
-  for (const key of [blocksKey(userId), remindersKey(userId), remindersUnsentKey(userId)])
+  for (const key of [
+    blocksKey(userId),
+    remindersKey(userId),
+    remindersUnsentKey(userId),
+    seenKey(userId),
+    seenUnsentKey(userId),
+  ])
     await database().runAsync("DELETE FROM kv WHERE key = ?", key);
 }
 

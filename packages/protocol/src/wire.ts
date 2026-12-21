@@ -29,6 +29,8 @@ export const ServerMessage = z.discriminatedUnion("t", [
     after: z.number().int().nonnegative(),
     upTo: z.number().int().nonnegative(),
     events: z.array(SpaceEvent),
+    /** Set by the catch-up over HTTP when the room has more after `upTo`. Left out by the socket and older apps: nothing more is coming. */
+    more: z.boolean().optional(),
   }),
   z.object({ t: z.literal("ack"), id: Ulid, seq: z.number().int().nonnegative() }),
   z.object({ t: z.literal("reject"), id: Ulid, reason: z.string() }),
@@ -43,6 +45,12 @@ export type ServerMessage = z.infer<typeof ServerMessage>;
 /** spaceId -> the last chat position someone has read there, on any of their devices. */
 export const ReadPositions = z.record(z.string().min(1).max(64), z.number().int().nonnegative());
 export type ReadPositions = z.infer<typeof ReadPositions>;
+
+/**
+ * How far someone has looked at Activity, on any of their devices: per space, the last event number they had
+ * seen there, and (`requests`) the time, as the server wrote it, of the newest join request they had seen.
+ */
+export const SeenRequests = z.number().int().nonnegative();
 
 /**
  * When to remind someone, relative to the item's own date, so it follows the item. For an item with a day and no
@@ -76,6 +84,13 @@ export const InboxMessage = z.discriminatedUnion("t", [
   z.object({ t: z.literal("requests"), spaceId: z.string() }),
   /** `all` marks the answer to a hello: every saved position. */
   z.object({ t: z.literal("reads"), reads: ReadPositions, all: z.boolean().optional() }),
+  /** How far they have looked at Activity: what moved (which also tells a device its own arrived), or all (the answer to a hello). Left out by an older server. */
+  z.object({
+    t: z.literal("seen"),
+    spaces: ReadPositions,
+    requests: SeenRequests.optional(),
+    all: z.boolean().optional(),
+  }),
   /**
    * Reminders as the hub now holds them: the ones that changed (which also tells a device its choice arrived), or
    * every one (`all`, the answer to a hello). `full` names the ones it has no room for. `overruled` names, by item,
@@ -113,6 +128,12 @@ export const InboxClientMessage = z.discriminatedUnion("t", [
   z.object({
     t: z.literal("read"),
     reads: ReadPositions.refine((r) => Object.keys(r).length <= 200, "Too many at once."),
+    all: z.boolean().optional(),
+  }),
+  z.object({
+    t: z.literal("seen"),
+    spaces: ReadPositions.refine((r) => Object.keys(r).length <= 200, "Too many at once."),
+    requests: SeenRequests.optional(),
     all: z.boolean().optional(),
   }),
   z.object({

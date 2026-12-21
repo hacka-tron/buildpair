@@ -55,6 +55,9 @@ export function viewFor(state: SpaceState, userId: UserId): SpaceState {
   const messages = state.messages.filter((m) => !m.itemId || !gone.has(m.itemId));
   const kept = new Set(messages.map((m) => m.id));
   const reactions = Object.fromEntries(Object.entries(state.reactions).filter(([id]) => kept.has(id)));
+  const reactedSeq = Object.fromEntries(
+    Object.entries(state.reactedSeq ?? {}).filter(([id]) => kept.has(id)),
+  );
   // Taking back a tick or a skip carries its date and chat line in the event, and only the owner can send
   // either, so these records can go. `rolledFrom` stays: an untick from before it carried its date still reads
   // it, and a long log arrives in batches that can end while the item is private.
@@ -67,5 +70,6 @@ export function viewFor(state: SpaceState, userId: UserId): SpaceState {
     items,
     messages,
     reactions,
+    reactedSeq,
   };
 }

@@ -420,4 +420,56 @@ describe("a copy saved by another protocol version", () => {
     await settle();
     expect(maya.sync.getSnapshot().view.name).toBe("Kept");
   });
+
+  it("counts only confirmed events as its position, never the changes still waiting", async () => {
+    const room = new FakeRoom(["maya", "jordan"]);
+    const maya = device(room, "maya");
+    const jordan = device(room, "jordan");
+    await maya.sync.start();
+    await jordan.sync.start();
+    await settle();
+    const noteId = newId();
+    maya.sync.dispatch({ type: "message.send", payload: { messageId: noteId, body: "hi" } });
+    await settle();
+    const confirmed = maya.sync.getSnapshot().confirmedSeq;
+    expect(confirmed).toBe(room.state.seq);
+
+    // Offline, Maya's own changes make her view run ahead of what the room has confirmed.
+    maya.transport.goOffline();
+    maya.sync.dispatch({ type: "message.send", payload: { messageId: newId(), body: "one" } });
+    maya.sync.dispatch({ type: "message.send", payload: { messageId: newId(), body: "two" } });
+    expect(maya.sync.getSnapshot().view.seq).toBe(confirmed + 2);
+    expect(maya.sync.getSnapshot().confirmedSeq).toBe(confirmed);
+    // Jordan's reaction gets the number in that gap.
+    jordan.sync.dispatch({ type: "reaction.toggle", payload: { messageId: noteId, emoji: "🔥" } });
+    await settle();
+    expect(room.state.reactedSeq[noteId]?.jordan).toBe(confirmed + 1);
+    maya.transport.goOnline();
+    await settle();
+    expect(maya.sync.getSnapshot().view.reactedSeq[noteId]?.jordan).toBe(confirmed + 1);
+    expect(maya.sync.getSnapshot().confirmedSeq).toBe(room.state.seq);
+    expect(maya.sync.getSnapshot().pendingIds.size).toBe(0);
+  });
+
+  it("is caught up only once the room has answered, and not while more is coming or when offline", async () => {
+    const room = new FakeRoom(["maya"]);
+    const maya = device(room, "maya");
+    // A saved copy from an old session is not caught up until the room says so.
+    maya.transport.goOffline();
+    await maya.sync.start();
+    await settle();
+    expect(maya.sync.getSnapshot().caughtUp).toBe(false);
+    maya.transport.goOnline();
+    await settle();
+    expect(maya.sync.getSnapshot().caughtUp).toBe(true);
+    maya.transport.goOffline();
+    expect(maya.sync.getSnapshot().caughtUp).toBe(false);
+    // A batch that says more is coming doesn't count; the last one does.
+    maya.transport.goOnline();
+    const last = room.log.at(-1)!.seq;
+    maya.transport.socket!.deliver({ t: "events", after: last, upTo: last, events: [], more: true });
+    expect(maya.sync.getSnapshot().caughtUp).toBe(false);
+    await settle();
+    expect(maya.sync.getSnapshot().caughtUp).toBe(true);
+  });
 });

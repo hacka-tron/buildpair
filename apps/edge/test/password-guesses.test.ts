@@ -227,7 +227,7 @@ describe("guessing one account's password from many addresses", () => {
     const stub = env.USER_HUB.get(env.USER_HUB.idFromName(names[0] as string));
     const tables = await runInDurableObject(stub, async (_hub, state) =>
       state.storage.sql
-        .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('reads', 'erased')")
+        .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('reads', 'seen', 'erased')")
         .toArray(),
     );
     expect(tables).toEqual([]);

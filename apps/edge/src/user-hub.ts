@@ -8,6 +8,8 @@ import type { Keys } from "./webpush";
 
 /** Read positions kept per person. Past this, new spaces aren't saved (old ones still move on). */
 export const MAX_READ_POSITIONS = 2000;
+/** The most spaces whose seen position a hub keeps. */
+export const MAX_SEEN_POSITIONS = 2000;
 
 /**
  * Messages one socket may send per window. The app sends about one a second, plus a few chunks when it
@@ -49,6 +51,8 @@ export class UserHub extends DurableObject<Env> {
     if (this.tablesMade) return;
     const sql = this.ctx.storage.sql;
     sql.exec("CREATE TABLE IF NOT EXISTS reads (space_id TEXT PRIMARY KEY, seq INTEGER NOT NULL)");
+    // What they have seen in Activity: `s:<spaceId>` for a space, and `requests` for the newest join request.
+    sql.exec("CREATE TABLE IF NOT EXISTS seen (k TEXT PRIMARY KEY, n INTEGER NOT NULL)");
     // Set when the account is deleted, so a device still connecting can't save anything afterwards.
     sql.exec("CREATE TABLE IF NOT EXISTS erased (id INTEGER PRIMARY KEY CHECK (id = 1))");
     this.agenda.tables();
@@ -200,6 +204,7 @@ export class UserHub extends DurableObject<Env> {
     this.tables();
     this.ctx.storage.sql.exec("INSERT OR IGNORE INTO erased (id) VALUES (1)");
     this.ctx.storage.sql.exec("DELETE FROM reads");
+    this.ctx.storage.sql.exec("DELETE FROM seen");
     await this.agenda.erase();
     this.push.erase();
     await this.ctx.storage.deleteAlarm();
@@ -221,6 +226,13 @@ export class UserHub extends DurableObject<Env> {
     if (msg.data.t === "remind") {
       const answer = await this.agenda.receive(msg.data);
       if (answer) this.send(ws, answer);
+      return;
+    }
+    if (msg.data.t === "seen") {
+      const moved = this.saveSeen(msg.data.spaces, msg.data.requests);
+      if (Object.keys(moved.spaces).length || moved.requests !== undefined)
+        this.sendAll({ t: "seen", ...moved }, ws);
+      if (msg.data.all) this.send(ws, { t: "seen", ...this.allSeen(), all: true });
       return;
     }
     const moved = this.saveReads(msg.data.reads);
@@ -258,6 +270,38 @@ export class UserHub extends DurableObject<Env> {
       moved[spaceId] = seq;
     }
     return moved;
+  }
+
+  /** Seen positions only move forward, like read ones. Returns what moved. */
+  private saveSeen(
+    spaces: ReadPositions,
+    requests: number | undefined,
+  ): { spaces: ReadPositions; requests?: number } {
+    const sql = this.ctx.storage.sql;
+    let count = sql.exec<{ n: number }>("SELECT count(*) AS n FROM seen WHERE k <> 'requests'").one().n;
+    const moved: { spaces: ReadPositions; requests?: number } = { spaces: {} };
+    const take = (k: string, n: number, isNew: boolean): boolean => {
+      const had = sql.exec<{ n: number }>("SELECT n FROM seen WHERE k = ?", k).toArray()[0];
+      if (had && had.n >= n) return false;
+      if (!had && isNew && count >= MAX_SEEN_POSITIONS) return false;
+      if (!had && isNew) count++;
+      sql.exec("INSERT OR REPLACE INTO seen (k, n) VALUES (?, ?)", k, n);
+      return true;
+    };
+    for (const [spaceId, seq] of Object.entries(spaces))
+      if (take(`s:${spaceId}`, seq, true)) moved.spaces[spaceId] = seq;
+    if (requests !== undefined && take("requests", requests, false)) moved.requests = requests;
+    return moved;
+  }
+
+  private allSeen(): { spaces: ReadPositions; requests?: number } {
+    const rows = this.ctx.storage.sql.exec<{ k: string; n: number }>("SELECT k, n FROM seen").toArray();
+    const out: { spaces: ReadPositions; requests?: number } = { spaces: {} };
+    for (const r of rows) {
+      if (r.k === "requests") out.requests = r.n;
+      else out.spaces[r.k.slice(2)] = r.n;
+    }
+    return out;
   }
 
   private erased(): boolean {

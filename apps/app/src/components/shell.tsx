@@ -5,8 +5,9 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { currentPageState } from "../lib/accessibility";
 import { authClient } from "../lib/auth";
 import { useBlockedState } from "../lib/blocks";
+import { useNewActivity } from "../lib/seen";
 import { signOut } from "../lib/sign-out";
-import { useSpaces } from "../lib/spaces";
+import { useConfirmedSeqs, useSpaces } from "../lib/spaces";
 import { space, useColors, WIDE } from "../lib/theme";
 import { dismiss, useNotice } from "../lib/ticks";
 import { useUnread } from "../lib/unread";
@@ -258,8 +259,10 @@ function Sidebar({ active }: { active: Section }) {
   const { data: session } = authClient.useSession();
   const ids = useMemo(() => (spaces ?? []).map((s) => s.id), [spaces]);
   const views = useVisibleViews(ids, session?.user.id ?? "");
+  const confirmed = useConfirmedSeqs(ids, session?.user.id ?? "");
   const { blocked, loaded: blocksKnown } = useBlockedState();
   const unread = useUnread(ids, views, session?.user.id ?? "", blocked, blocksKnown);
+  const newActivity = useNewActivity(spaces, views, confirmed, session?.user.id ?? "", blocked, blocksKnown);
   const activeSpace = typeof active === "object" ? active.spaceId : null;
   const name = session?.user.name || session?.user.email || "";
   return (
@@ -280,7 +283,7 @@ function Sidebar({ active }: { active: Section }) {
         <NavRow icon="grid" label="Spaces" href="/spaces" on={active === "spaces"} />
         <NavRow icon="users" label="Supporting" href="/supporting" on={active === "supporting"} />
         <NavRow icon="compass" label="Discover" href="/discover" on={active === "discover"} />
-        <NavRow icon="bell" label="Activity" href="/activity" on={active === "activity"} />
+        <NavRow icon="bell" label="Activity" href="/activity" on={active === "activity"} dot={newActivity} />
         <View
           style={{
             flexDirection: "row",
@@ -370,12 +373,26 @@ function Sidebar({ active }: { active: Section }) {
   );
 }
 
-function NavRow({ icon, label, href, on }: { icon: IconName; label: string; href: Href; on: boolean }) {
+function NavRow({
+  icon,
+  label,
+  href,
+  on,
+  dot = false,
+}: {
+  icon: IconName;
+  label: string;
+  href: Href;
+  on: boolean;
+  /** Something new here: the same dot as an unread space. */
+  dot?: boolean;
+}) {
   const colors = useColors();
   return (
     <Pressable
       accessibilityRole="link"
       {...currentPageState(on)}
+      accessibilityLabel={dot ? `${label}, something new` : undefined}
       onPress={() => router.replace(href)}
       style={({ hovered }: HoverState) => ({
         flexDirection: "row",
@@ -391,6 +408,11 @@ function NavRow({ icon, label, href, on }: { icon: IconName; label: string; href
       <Text style={{ fontSize: 16, fontWeight: on ? "700" : "500", color: on ? colors.ink : colors.sub }}>
         {label}
       </Text>
+      {dot ? (
+        <View style={{ flex: 1, alignItems: "flex-end" }}>
+          <UnreadDot label="Something new" />
+        </View>
+      ) : null}
     </Pressable>
   );
 }

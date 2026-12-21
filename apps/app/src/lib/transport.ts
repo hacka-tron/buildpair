@@ -179,7 +179,13 @@ class SpaceConnection implements Connection {
             { as: this.userId },
           );
           if (generation !== this.generation) return;
-          this.deliver({ t: "events", after: batch.after, upTo: batch.upTo, events: batch.events });
+          this.deliver({
+            t: "events",
+            after: batch.after,
+            upTo: batch.upTo,
+            events: batch.events,
+            ...(batch.more ? { more: true } : {}),
+          });
           if (!batch.more || batch.upTo <= after) break;
           after = batch.upTo;
         }
@@ -233,6 +239,7 @@ export function connectInbox(
   handlers: {
     onPoke: (spaceId: string, seq: number) => void;
     onReads: (reads: ReadPositions, all: boolean) => void;
+    onSeen: (msg: Extract<InboxMessage, { t: "seen" }>) => void;
     onRequests: (spaceId: string) => void;
     onReminders: (msg: Extract<InboxMessage, { t: "reminders" }>) => void;
     onDue: (spaceId: string, itemId: string, due: { dueOn?: string | null; dueTime?: string | null }) => void;
@@ -260,6 +267,7 @@ export function connectInbox(
     if (parsed.data.t === "poke") handlers.onPoke(parsed.data.spaceId, parsed.data.seq);
     if (parsed.data.t === "requests") handlers.onRequests(parsed.data.spaceId);
     if (parsed.data.t === "reads") handlers.onReads(parsed.data.reads, parsed.data.all === true);
+    if (parsed.data.t === "seen") handlers.onSeen(parsed.data);
     if (parsed.data.t === "reminders") handlers.onReminders(parsed.data);
     if (parsed.data.t === "due")
       handlers.onDue(parsed.data.spaceId, parsed.data.itemId, {

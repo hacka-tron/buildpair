@@ -32,8 +32,9 @@ import { peopleSummary, spacePeople } from "../lib/hold-back";
 import { inviteToFollow, useDropOpenedInvite } from "../lib/invite";
 import { othersIn, quietPeople, recentWords } from "../lib/people";
 import { setReminder } from "../lib/reminders";
+import { useNewActivity } from "../lib/seen";
 import { useShortcuts } from "../lib/shortcuts";
-import { applyChange, useSpaces } from "../lib/spaces";
+import { applyChange, useConfirmedSeqs, useSpaces } from "../lib/spaces";
 import { TEMPLATES, type Template } from "../lib/templates";
 import { radius, space, useColors } from "../lib/theme";
 import { deleteItem, isTicked, notify, toggle, useHeld, useHidden } from "../lib/ticks";
@@ -96,11 +97,12 @@ function Today() {
   const { data: session } = authClient.useSession();
   const userId = session?.user.id ?? "";
   const { spaces, error } = useSpaces();
-  const waiting = (spaces ?? []).reduce((n, s) => n + (s.role === "owner" ? (s.requests ?? 0) : 0), 0);
   const ids = useMemo(() => (spaces ?? []).map((s) => s.id), [spaces]);
   const views = useVisibleViews(ids, userId);
+  const confirmed = useConfirmedSeqs(ids, userId);
   // Until the blocked list has arrived nothing of anyone else shows: not a note, a face, a cheer or a name.
   const { blocked, loaded: blocksLoaded } = useBlockedState();
+  const newActivity = useNewActivity(spaces, views, confirmed, userId, blocked, blocksLoaded);
   const peopleWidth = usePeopleWidth();
   const yourPeople = useMemo<PeopleView>(() => {
     const list = spaces ?? [];
@@ -300,11 +302,11 @@ function Today() {
             <Pressable
               onPress={() => router.push("/activity")}
               accessibilityRole="link"
-              accessibilityLabel={waiting ? `Activity, ${waiting} asking to join` : "Activity"}
+              accessibilityLabel={newActivity ? "Activity, something new" : "Activity"}
               style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
             >
               <Icon name="bell" size={22} color={colors.ink} />
-              {waiting ? (
+              {newActivity ? (
                 <View
                   style={{
                     position: "absolute",

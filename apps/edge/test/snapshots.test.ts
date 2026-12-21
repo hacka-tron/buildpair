@@ -1,5 +1,6 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { applyEvents, emptySpace, newId, type SpaceState } from "@buildpair/domain";
+import { PROTOCOL_VERSION } from "@buildpair/protocol";
 import { describe, expect, it } from "vitest";
 import type { SpaceRoom } from "../src/space-room";
 import { command, join, PASSWORD, signIn } from "./helpers";
@@ -121,5 +122,39 @@ describe("snapshots", () => {
     expect(await snapshotRows(gone)).toBe(1);
     await owner.post("/api/auth/delete-user", { password: PASSWORD });
     expect(await snapshotRows(gone)).toBe(0);
+  });
+
+  it("rebuilds from the log when the copy was saved before reactions carried their sequence number", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const jordan = await signIn(`jordan-${newId()}@example.com`);
+    const { id: spaceId } = (await (
+      await maya.post("/spaces", { name: "Life", purpose: "Family" })
+    ).json()) as { id: string };
+    await join(maya, jordan, spaceId);
+    const messageId = newId();
+    await maya.post(`/spaces/${spaceId}/commands`, {
+      commands: [command({ type: "message.send", payload: { messageId, body: "hello" } })],
+    });
+    await jordan.post(`/spaces/${spaceId}/commands`, {
+      commands: [command({ type: "reaction.toggle", payload: { messageId, emoji: "🎉" } })],
+    });
+    const stub = env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(spaceId));
+    const woken = await runInDurableObject(stub, async (room: SpaceRoom, state) => {
+      const inside = room as unknown as Inside;
+      inside.state = null;
+      const log = inside.readLog();
+      // What the last release saved: the same state without the new field, under the version before this one.
+      const { reactedSeq: _, ...old } = applyEvents(emptySpace(), log);
+      state.storage.sql.exec(
+        "INSERT OR REPLACE INTO snapshot (id, seq, v, data) VALUES (1, ?, ?, ?)",
+        old.seq,
+        PROTOCOL_VERSION * 100 + 4,
+        JSON.stringify(old),
+      );
+      inside.state = null;
+      return { loaded: inside.load(), replayed: applyEvents(emptySpace(), log) };
+    });
+    expect(woken.loaded).toEqual(woken.replayed);
+    expect(Object.values(woken.loaded.reactedSeq[messageId] ?? {})).toHaveLength(1);
   });
 });

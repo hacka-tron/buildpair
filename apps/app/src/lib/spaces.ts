@@ -178,6 +178,45 @@ export function useSpaceViews(ids: readonly string[], userId: string): Record<st
 }
 
 /**
+ * For each space that has caught up with the room, the last event number the room has confirmed (never counting
+ * this device's own changes still waiting to be sent). A space that hasn't caught up is left out. This is what
+ * "seen up to here" in Activity is measured in.
+ */
+export function useConfirmedSeqs(ids: readonly string[], userId: string): Record<string, number> {
+  const key = ids.join(",");
+  const store = useMemo(() => {
+    const syncs = userId
+      ? key
+          .split(",")
+          .filter(Boolean)
+          .map((id) => getSync(id, userId))
+      : [];
+    let cached: Record<string, number> = {};
+    return {
+      subscribe: (l: () => void) => {
+        const offs = syncs.map((s) => s.subscribe(l));
+        return () => {
+          for (const off of offs) off();
+        };
+      },
+      get: () => {
+        const next: Record<string, number> = {};
+        for (const s of syncs) {
+          const snap = s.getSnapshot();
+          if (snap.caughtUp && snap.confirmedSeq > 0) next[s.spaceId] = snap.confirmedSeq;
+        }
+        const same =
+          Object.keys(next).length === Object.keys(cached).length &&
+          Object.entries(next).every(([id, n]) => cached[id] === n);
+        if (!same) cached = next;
+        return cached;
+      },
+    };
+  }, [key, userId]);
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+/**
  * Applies a change to a space, unless this device hasn't loaded the space yet or the rules refuse it.
  * Returns why it didn't happen, or null when it did.
  */
