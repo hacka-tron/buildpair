@@ -1,4 +1,4 @@
-import type { SpaceColor } from "@buildpair/protocol";
+import type { SpaceColor, SpaceSymbol } from "@buildpair/protocol";
 import { authHeaders } from "./auth";
 import { API_URL } from "./config";
 
@@ -62,6 +62,8 @@ export interface SpaceSummary {
   purpose: string;
   /** Picked by the owner; null or missing means the automatic color. */
   color?: SpaceColor | null;
+  /** Picked by the owner; null or missing means the automatic symbol. */
+  symbol?: SpaceSymbol | null;
   role: "owner" | "supporter";
   /** Owners only: how many people are asking to join. */
   requests?: number;
@@ -129,6 +131,8 @@ export interface Listing {
   spaceId: string;
   name: string;
   purpose: string;
+  /** The owner's pick for the space; null means the automatic symbol. */
+  symbol?: SpaceSymbol | null;
   ownerName: string;
   goals: { title: string; kind: string }[];
   people: number;

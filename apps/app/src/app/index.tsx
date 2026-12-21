@@ -330,7 +330,7 @@ function Today() {
                   </Pressable>
                 }
               >
-                <SpaceTile name={s.name} size={28} />
+                <SpaceTile id={s.id} symbol={s.symbol} size={28} />
                 <Text
                   style={{
                     flexShrink: 1,
@@ -618,7 +618,7 @@ function QuickAdd(props: {
             <Chip
               on={panel === "space"}
               onPress={() => setPanel(panel === "space" ? null : "space")}
-              leading={space_ ? <SpaceTile name={space_.name} size={16} /> : undefined}
+              leading={space_ ? <SpaceTile id={space_.id} symbol={space_.symbol} size={16} /> : undefined}
             >
               {space_?.name ?? "Space"}
             </Chip>
@@ -651,7 +651,7 @@ function QuickAdd(props: {
                     setSpaceId(s.id);
                     setPanel(null);
                   }}
-                  leading={<SpaceTile name={s.name} size={16} />}
+                  leading={<SpaceTile id={s.id} symbol={s.symbol} size={16} />}
                 >
                   {s.name}
                 </Chip>

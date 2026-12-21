@@ -122,7 +122,7 @@ function ListingCard({ listing: l, onOffered }: { listing: Listing; onOffered: (
     <Card>
       <View style={{ gap: space.sm }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
-          <SpaceTile name={l.name} size={40} />
+          <SpaceTile id={l.spaceId} symbol={l.symbol} size={40} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={{ fontSize: 16, fontWeight: "700", color: colors.ink }}>{l.name}</Text>
             <Text style={{ fontSize: 13, color: colors.sub }}>
@@ -199,7 +199,7 @@ function ListingCard({ listing: l, onOffered }: { listing: Listing; onOffered: (
                           paddingVertical: 5,
                         }}
                       >
-                        <SpaceTile name={s.name} size={14} />
+                        <SpaceTile id={s.id} symbol={s.symbol} size={14} />
                         <Text
                           style={{ fontSize: 12, fontWeight: "600", color: on ? colors.deep : colors.sub }}
                         >

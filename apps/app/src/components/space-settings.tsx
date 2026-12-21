@@ -1,11 +1,12 @@
-import type { SpaceColor } from "@buildpair/protocol";
+import type { SpaceColor, SpaceSymbol } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { setListing } from "../lib/api";
 import { refreshSpaces } from "../lib/spaces";
 import { space, useColors } from "../lib/theme";
-import { Sheet } from "./kit";
+import { Sheet, SpaceTile } from "./kit";
+import { SymbolSheet } from "./symbol-sheet";
 import { Text } from "./text";
 import { Button, ErrorText, Field } from "./ui";
 
@@ -15,18 +16,27 @@ export function SpaceSettings(props: {
   name: string;
   purpose: string;
   color: SpaceColor | null;
+  /** The owner's pick; null means the automatic symbol. */
+  symbol: SpaceSymbol | null;
   /** Shown on Discover right now. */
   listed: boolean;
   wide: boolean;
   onClose: () => void;
   /** Applies a change; returns why it didn't happen, or null. */
   apply: (change: Change) => string | null;
-  onSaved: (patch: { name: string; purpose: string; color: SpaceColor | null }) => void;
+  onSaved: (patch: {
+    name: string;
+    purpose: string;
+    color: SpaceColor | null;
+    symbol: SpaceSymbol | null;
+  }) => void;
 }) {
   const colors = useColors();
   const [name, setName] = useState(props.name);
   const [purpose, setPurpose] = useState(props.purpose);
   const [error, setError] = useState("");
+  const [symbol, setSymbol] = useState(props.symbol);
+  const [choosing, setChoosing] = useState(false);
   const [listed, setListed] = useState(props.listed);
   const [listing, setListingBusy] = useState(false);
   const toggleListing = async () => {
@@ -49,7 +59,7 @@ export function SpaceSettings(props: {
       payload: { name: name.trim(), purpose: purpose.trim() },
     });
     if (problem) return setError(problem);
-    props.onSaved({ name: name.trim(), purpose: purpose.trim(), color: props.color });
+    props.onSaved({ name: name.trim(), purpose: purpose.trim(), color: props.color, symbol });
     props.onClose();
   };
   return (
@@ -84,7 +94,35 @@ export function SpaceSettings(props: {
         </Pressable>
       </View>
       {/* The color picker is hidden: spaces have no colors in the new look, so it would change nothing you can
-          see. Card #261 replaces it with a symbol. A color already picked stays as it is. */}
+          see. A symbol replaces it. A color already picked stays as it is. */}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
+        <SpaceTile id={props.spaceId} symbol={symbol} size={44} />
+        <Text style={{ flex: 1, fontSize: 14, fontWeight: "600", color: colors.ink }}>Symbol</Text>
+        <Pressable
+          onPress={() => setChoosing(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Change the symbol"
+          style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.md }}
+        >
+          <Text style={{ fontSize: 14, fontWeight: "700", color: colors.blueText }}>Change</Text>
+        </Pressable>
+      </View>
+      {choosing ? (
+        <SymbolSheet
+          spaceId={props.spaceId}
+          name={name.trim() || props.name}
+          symbol={symbol}
+          wide={props.wide}
+          onClose={() => setChoosing(false)}
+          onSave={(picked) => {
+            const problem = props.apply({ type: "space.edit", payload: { symbol: picked } });
+            if (problem) return problem;
+            setSymbol(picked);
+            props.onSaved({ name: props.name, purpose: props.purpose, color: props.color, symbol: picked });
+            return null;
+          }}
+        />
+      ) : null}
       <ErrorText>{error}</ErrorText>
       <Button label="Save" onPress={save} disabled={!name.trim() || !purpose.trim()} />
     </Sheet>

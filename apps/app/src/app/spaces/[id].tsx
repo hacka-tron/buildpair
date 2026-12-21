@@ -1,4 +1,4 @@
-import { newId, parseQuickAdd, type SpaceState, weekProgress } from "@buildpair/domain";
+import { newId, parseQuickAdd, type SpaceState, sameSymbol, weekProgress } from "@buildpair/domain";
 import type { Item } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
 import { router, useLocalSearchParams } from "expo-router";
@@ -33,6 +33,7 @@ import { goalProgress, pickGoal, toDoCount } from "../../lib/goal";
 import { onRequestsChanged } from "../../lib/request-notices";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
 import { sparkFor, sparkLabel } from "../../lib/spark";
+import { shownSymbol } from "../../lib/symbols";
 import { radius, space, useColors } from "../../lib/theme";
 import { deleteItem, notify, toggle, useHeld, useHidden } from "../../lib/ticks";
 import { markRead, useReadAtOpen } from "../../lib/unread";
@@ -55,6 +56,7 @@ export default function SpaceScreen() {
   const name = view.name || summary?.name || "";
   const purpose = view.purpose || summary?.purpose || "";
   const color = view.seq > 0 ? view.color : (summary?.color ?? null);
+  const symbol = shownSymbol(summary?.symbol, view);
   const [inviting, setInviting] = useState(false);
   const [settings, setSettings] = useState(false);
   const isOwner = view.members[userId]?.role === "owner";
@@ -70,9 +72,15 @@ export default function SpaceScreen() {
     // Only once connected: a copy saved on the device can be older than the list.
     if (!summary || !view.name || !connected) return;
     const color = view.color ?? null;
-    if (view.name !== summary.name || view.purpose !== summary.purpose || color !== (summary.color ?? null))
-      patchSpace(id, { name: view.name, purpose: view.purpose, color });
-  }, [id, summary, connected, view.name, view.purpose, view.color]);
+    const symbol = view.symbol ?? null;
+    if (
+      view.name !== summary.name ||
+      view.purpose !== summary.purpose ||
+      color !== (summary.color ?? null) ||
+      !sameSymbol(symbol, summary.symbol)
+    )
+      patchSpace(id, { name: view.name, purpose: view.purpose, color, symbol });
+  }, [id, summary, connected, view.name, view.purpose, view.color, view.symbol]);
   const [opened, setOpened] = useState<Item | null>(null);
   // Set when a swipe's Reschedule sent us here: the item opens on its Edit form.
   const [openInEdit, setOpenInEdit] = useState(false);
@@ -325,6 +333,7 @@ export default function SpaceScreen() {
           name={name}
           purpose={purpose}
           color={color}
+          symbol={symbol}
           listed={Boolean(summary?.listed)}
           wide={wide}
           onClose={() => setSettings(false)}
@@ -406,7 +415,7 @@ export default function SpaceScreen() {
             borderColor: colors.line,
           }}
         >
-          <SpaceTile name={name || "?"} size={46} />
+          <SpaceTile id={id} symbol={symbol} size={46} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text
               numberOfLines={1}
@@ -495,7 +504,7 @@ export default function SpaceScreen() {
           >
             <Icon name="chevron-left" size={26} color={colors.ink} />
           </Pressable>
-          <SpaceTile name={name || "?"} size={36} />
+          <SpaceTile id={id} symbol={symbol} size={36} />
           <Pressable
             onPress={() => setPeopleOpen(true)}
             accessibilityRole="button"

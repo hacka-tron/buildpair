@@ -1,7 +1,8 @@
 import type { SpaceState } from "@buildpair/domain";
-import type { Message } from "@buildpair/protocol";
+import type { Message, SpaceSymbol } from "@buildpair/protocol";
 import type { SpaceSummary } from "./api";
 import { personName } from "./format";
+import { shownSymbol } from "./symbols";
 
 const DAY = 86_400_000;
 /** A space goes quiet after this many days without a word from its owner. */
@@ -10,6 +11,7 @@ export const QUIET_DAYS = 7;
 export interface CheckIn {
   spaceId: string;
   spaceName: string;
+  symbol: SpaceSymbol | null;
   ownerName: string;
   quietDays: number;
 }
@@ -17,6 +19,7 @@ export interface CheckIn {
 export interface SupportedRow {
   spaceId: string;
   spaceName: string;
+  symbol: SpaceSymbol | null;
   ownerName: string;
   othersCount: number;
   last: Message | undefined;
@@ -56,7 +59,13 @@ export function checkIns(
     if (!since) continue;
     const quietDays = Math.floor((now - Date.parse(since)) / DAY);
     if (quietDays >= QUIET_DAYS)
-      out.push({ spaceId: s.id, spaceName: s.name, ownerName: owner.name, quietDays });
+      out.push({
+        spaceId: s.id,
+        spaceName: s.name,
+        symbol: shownSymbol(s.symbol, view),
+        ownerName: owner.name,
+        quietDays,
+      });
   }
   return out.sort((a, b) => b.quietDays - a.quietDays);
 }
@@ -77,6 +86,7 @@ export function supportedRows(
       return {
         spaceId: s.id,
         spaceName: view?.name || s.name,
+        symbol: shownSymbol(s.symbol, view),
         ownerName: owner?.name ?? "",
         othersCount: Math.max(0, Object.keys(view?.members ?? {}).length - 2),
         last,
@@ -93,11 +103,12 @@ export function supportedRows(
 }
 
 export type ActivityEntry =
-  | { kind: "requests"; spaceId: string; spaceName: string; count: number }
+  | { kind: "requests"; spaceId: string; spaceName: string; symbol: SpaceSymbol | null; count: number }
   | {
       kind: "reactions";
       spaceId: string;
       spaceName: string;
+      symbol: SpaceSymbol | null;
       message: Message;
       /** emoji -> names of the people who reacted (not you). */
       byEmoji: [string, string[]][];
@@ -116,7 +127,13 @@ export function activity(
 ): ActivityEntry[] {
   const requests: ActivityEntry[] = spaces
     .filter((s) => s.role === "owner" && (s.requests ?? 0) > 0)
-    .map((s) => ({ kind: "requests", spaceId: s.id, spaceName: s.name, count: s.requests ?? 0 }));
+    .map((s) => ({
+      kind: "requests",
+      spaceId: s.id,
+      spaceName: s.name,
+      symbol: shownSymbol(s.symbol, views[s.id]),
+      count: s.requests ?? 0,
+    }));
   const reactions: (ActivityEntry & { kind: "reactions" })[] = [];
   for (const s of spaces) {
     const view = views[s.id];
@@ -137,6 +154,7 @@ export function activity(
           kind: "reactions",
           spaceId: s.id,
           spaceName: view.name || s.name,
+          symbol: shownSymbol(s.symbol, view),
           message: m,
           byEmoji,
         });

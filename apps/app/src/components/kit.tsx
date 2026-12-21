@@ -1,5 +1,6 @@
-import type { Item } from "@buildpair/protocol";
+import type { Item, SpaceSymbol } from "@buildpair/protocol";
 import Feather from "@expo/vector-icons/Feather";
+import { Image as ExpoImage } from "expo-image";
 import { router } from "expo-router";
 import { type ReactNode, useRef } from "react";
 import {
@@ -17,6 +18,7 @@ import { pressedState } from "../lib/accessibility";
 import { authClient } from "../lib/auth";
 import { dueLabel, repeatLabel } from "../lib/format";
 import { fingerMoved, swipeActions } from "../lib/swipe";
+import { iconUri, symbolFor } from "../lib/symbols";
 import { radius, space, useColors } from "../lib/theme";
 import { SwipeRow } from "./swipe-row";
 import { Text } from "./text";
@@ -189,11 +191,26 @@ export function CheerSquares(props: {
   );
 }
 
-/** A space: a pale soft square with its letter in deep blue (symbols come with a later card). */
-export function SpaceTile({ name, size = 40 }: { name: string; size?: number }) {
+/**
+ * A space: a pale soft square with its symbol in deep blue, one of the twenty icons or an emoji. A space whose
+ * owner picked nothing wears an icon worked out from its ID, so it looks the same to everyone. The tile is
+ * decoration (the space's name is always beside it), so screen readers skip it.
+ */
+export function SpaceTile({
+  id,
+  symbol,
+  size = 40,
+}: {
+  id: string;
+  symbol?: SpaceSymbol | null;
+  size?: number;
+}) {
   const colors = useColors();
+  const shown = symbolFor(id, symbol);
   return (
     <View
+      aria-hidden
+      importantForAccessibility="no-hide-descendants"
       style={{
         width: size,
         height: size,
@@ -203,9 +220,28 @@ export function SpaceTile({ name, size = 40 }: { name: string; size?: number }) 
         justifyContent: "center",
       }}
     >
-      <Text style={{ color: colors.deep, fontWeight: "800", fontSize: size * 0.42 }}>
-        {(name.trim()[0] ?? "?").toUpperCase()}
-      </Text>
+      {shown.kind === "icon" ? (
+        <ExpoImage
+          source={{ uri: iconUri(shown.name, colors.deep) }}
+          contentFit="contain"
+          transition={0}
+          accessible={false}
+          style={{ width: size * 0.62, height: size * 0.62 }}
+        />
+      ) : (
+        <Text
+          numberOfLines={1}
+          style={{
+            fontSize: size * 0.54,
+            lineHeight: size * 0.7,
+            textAlign: "center",
+            // The emoji keeps its own colors in both themes.
+            color: colors.deep,
+          }}
+        >
+          {shown.value}
+        </Text>
+      )}
     </View>
   );
 }

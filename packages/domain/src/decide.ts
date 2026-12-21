@@ -1,5 +1,13 @@
-import type { Command, Item, Message, Repeat, UnsequencedEvent, UserId } from "@buildpair/protocol";
-import type { SpaceState } from "./state";
+import {
+  type Command,
+  type Item,
+  type Message,
+  type Repeat,
+  SpaceSymbol,
+  type UnsequencedEvent,
+  type UserId,
+} from "@buildpair/protocol";
+import { type SpaceState, sameSymbol } from "./state";
 
 export type Decision = { ok: true; events: UnsequencedEvent[] } | { ok: false; reason: string };
 
@@ -105,6 +113,17 @@ export function decide(state: SpaceState, command: Command, actorId: UserId): De
       if (asked.name !== undefined && asked.name !== state.name) changes.name = asked.name;
       if (asked.purpose !== undefined && asked.purpose !== state.purpose) changes.purpose = asked.purpose;
       if (asked.color !== undefined && asked.color !== state.color) changes.color = asked.color;
+      if (asked.symbol !== undefined) {
+        // Checked again here, not only by the schema, so no way of sending a command can store anything else.
+        // Only the checked fields are copied, so nothing extra is stored.
+        let symbol: SpaceSymbol | null = null;
+        if (asked.symbol !== null) {
+          const checked = SpaceSymbol.safeParse(asked.symbol);
+          if (!checked.success) return reject("Pick one of the symbols, or a single emoji.");
+          symbol = checked.data;
+        }
+        if (!sameSymbol(symbol, state.symbol)) changes.symbol = symbol;
+      }
       if (Object.keys(changes).length === 0) return { ok: true, events: [] };
       return { ok: true, events: [{ ...base, type: "space.edited", payload: { changes } }] };
     }

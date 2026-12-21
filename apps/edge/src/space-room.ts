@@ -24,6 +24,7 @@ import {
   PROTOCOL_VERSION,
   type ServerMessage,
   SpaceEvent,
+  symbolToText,
   type UnsequencedEvent,
 } from "@buildpair/protocol";
 import { eq, sql } from "drizzle-orm";
@@ -1207,11 +1208,11 @@ export class SpaceRoom extends DurableObject<Env> {
     this.savePendingIndex({ seq, tries, retryAt: Date.now() + moveRetryDelay(tries) });
     await this.scheduleAlarm();
     if (this.pendingIndex()?.seq !== seq) return;
-    const { name, purpose, color } = this.load();
+    const { name, purpose, color, symbol } = this.load();
     try {
       await drizzle(this.env.DB)
         .update(spaces)
-        .set({ name, purpose, color })
+        .set({ name, purpose, color, symbol: symbol ? symbolToText(symbol) : null })
         .where(eq(spaces.id, this.spaceId()));
       // A later edit or a deleted space may have changed the pending record during the write.
       if (this.pendingIndex()?.seq === seq)
@@ -1365,6 +1366,7 @@ export class SpaceRoom extends DurableObject<Env> {
         ownerId: owner.userId,
         name: state.name,
         purpose: state.purpose,
+        symbol: state.symbol ? symbolToText(state.symbol) : null,
         ownerName: first || "The owner",
         goals: JSON.stringify(goals),
         people: Object.keys(state.members).length,
