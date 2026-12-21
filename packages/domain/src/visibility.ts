@@ -17,6 +17,7 @@ export function canSee(state: SpaceState, userId: UserId, event: SpaceEvent): bo
       return visibleTo(state, userId, event.payload.item.id);
     case "item.completed":
     case "item.skipped":
+    case "item.unskipped":
     case "item.wont":
     case "item.reopened":
     case "item.edited":

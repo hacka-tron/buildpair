@@ -61,6 +61,7 @@ export function leavesWith(event: SpaceEvent, ids: ReadonlySet<string>, keepLine
     case "item.edited":
     case "item.completed":
     case "item.skipped":
+    case "item.unskipped":
     case "item.wont":
     case "item.reopened":
       return ids.has(event.payload.itemId);
@@ -88,7 +89,11 @@ export function forgetPlan(
 ): { drop: number[]; rewrite: SpaceEvent[] } {
   const gone = new Set<string>();
   for (const e of log) {
-    if (e.type === "item.reopened" && ids.has(e.payload.itemId) && e.payload.messageId)
+    if (
+      (e.type === "item.reopened" || e.type === "item.unskipped") &&
+      ids.has(e.payload.itemId) &&
+      e.payload.messageId
+    )
       gone.add(e.payload.messageId);
     if (
       !keepLines &&

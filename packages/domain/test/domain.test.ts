@@ -1245,3 +1245,207 @@ describe("moving a monthly to-do", () => {
     expect(s.items[itemId]?.dueOn).toBe("2026-03-15");
   });
 });
+
+describe("undoing a skip, and tidying repeating to-do records", () => {
+  const DAY = "2026-10-12";
+  const make = (opts: { repeat?: boolean; title?: string } = {}) => {
+    const itemId = newId();
+    const s = run(
+      space(),
+      cmd({
+        type: "item.create",
+        payload: {
+          itemId,
+          kind: "todo",
+          title: opts.title ?? "Bins",
+          dueOn: DAY,
+          ...(opts.repeat === false ? {} : { repeat: { kind: "days", every: 1 } }),
+        } as never,
+      }),
+    ).state;
+    return { itemId, s };
+  };
+  const skip = (s: SpaceState, itemId: string, on = DAY, actor = "maya") =>
+    run(s, cmd({ type: "item.skip", payload: { itemId, on, reason: "busy" } }), actor);
+  const unskip = (s: SpaceState, itemId: string, on = DAY, actor = "maya") =>
+    decide(s, cmd({ type: "item.unskip", payload: { itemId, on } }), actor);
+  const apply = (s: SpaceState, d: ReturnType<typeof decide>) => {
+    if (!d.ok) throw new Error(d.reason);
+    return applyEvents(s, sequence(d.events, s.seq));
+  };
+
+  it("gives the old date back and takes the chat line away", () => {
+    const { itemId, s } = make();
+    const skipped = skip(s, itemId).state;
+    expect(skipped.items[itemId]).toMatchObject({ dueOn: "2026-10-13", skippedOn: [DAY] });
+    expect(skipped.messages.filter((m) => m.kind === "skip")).toHaveLength(1);
+    const d = unskip(skipped, itemId);
+    expect(d.ok && d.events.map((e) => e.type)).toEqual(["item.unskipped"]);
+    const back = apply(skipped, d);
+    expect(back.items[itemId]).toMatchObject({ dueOn: DAY, skippedOn: [] });
+    expect(back.messages.filter((m) => m.kind === "skip")).toEqual([]);
+    // Skipping again after the undo works as the first time did.
+    expect(skip(back, itemId).state.items[itemId]?.dueOn).toBe("2026-10-13");
+  });
+
+  it("undoes a skip of a one-off to-do too", () => {
+    const { itemId, s } = make({ repeat: false });
+    const skipped = skip(s, itemId).state;
+    expect(skipped.items[itemId]).toMatchObject({ dueOn: DAY, skippedOn: [DAY] });
+    expect(apply(skipped, unskip(skipped, itemId)).items[itemId]).toMatchObject({
+      dueOn: DAY,
+      skippedOn: [],
+    });
+  });
+
+  it("does nothing when tapped twice, or for a day that wasn't skipped", () => {
+    const { itemId, s } = make();
+    const skipped = skip(s, itemId).state;
+    const once = apply(skipped, unskip(skipped, itemId));
+    expect(unskip(once, itemId)).toEqual({ ok: true, events: [] });
+    // A forged day names no skip, so nothing happens and no date comes from the command.
+    expect(unskip(skipped, itemId, "2020-01-01")).toEqual({ ok: true, events: [] });
+    expect(unskip(skipped, itemId, "2099-01-01")).toEqual({ ok: true, events: [] });
+  });
+
+  it("refuses once the item changed meanwhile, so it never invents a date", () => {
+    const { itemId, s } = make();
+    const skipped = skip(s, itemId).state;
+    // Ticked on another device (the next one is now done).
+    const ticked = run(skipped, cmd({ type: "item.complete", payload: { itemId, on: "2026-10-13" } })).state;
+    expect(unskip(ticked, itemId).ok).toBe(false);
+    // The date was edited.
+    const edited = run(skipped, cmd({ type: "item.edit", payload: { itemId, dueOn: "2026-10-20" } })).state;
+    expect(unskip(edited, itemId).ok).toBe(false);
+    // Skipped again, so the first skip is no longer the latest change.
+    const twice = skip(skipped, itemId, "2026-10-13").state;
+    expect(unskip(twice, itemId).ok).toBe(false);
+    // The tick is taken back: the skip can be undone again.
+    const reopened = run(ticked, cmd({ type: "item.reopen", payload: { itemId, on: "2026-10-13" } })).state;
+    expect(apply(reopened, unskip(reopened, itemId)).items[itemId]?.dueOn).toBe(DAY);
+    // One-off to-do finished after the skip.
+    const one = make({ repeat: false });
+    const oneSkipped = skip(one.s, one.itemId).state;
+    const done = run(oneSkipped, cmd({ type: "item.wont", payload: { itemId: one.itemId } })).state;
+    expect(unskip(done, one.itemId).ok).toBe(false);
+  });
+
+  it("refuses someone else, and an item that is gone", () => {
+    const { itemId, s } = make();
+    const skipped = skip(s, itemId).state;
+    const other = unskip(skipped, itemId, DAY, "jordan");
+    expect(other.ok).toBe(false);
+    const gone = run(skipped, cmd({ type: "item.delete", payload: { itemId } })).state;
+    expect(unskip(gone, itemId).ok).toBe(false);
+    expect(gone.skippedFrom[itemId]).toBeUndefined();
+    expect(unskip(skipped, itemId, DAY, "stranger").ok).toBe(false);
+  });
+
+  it("agrees on the same log whether replayed whole or from a saved copy, and from commands sent in a row", () => {
+    const { itemId, s } = make();
+    const a = skip(s, itemId);
+    const d = unskip(a.state, itemId);
+    const all = [...a.events, ...(d.ok ? d.events : [])];
+    const log = sequence(all, s.seq);
+    const whole = applyEvents(s, log);
+    const saved = normalizeSpace(JSON.parse(JSON.stringify(applyEvents(s, log.slice(0, 1)))));
+    expect(applyEvents(saved, log.slice(1))).toEqual(whole);
+    expect(whole.items[itemId]).toMatchObject({ dueOn: DAY, skippedOn: [] });
+  });
+
+  it("sends the undo of a private item's skip to its owner alone", () => {
+    const { itemId, s } = make({ title: "Therapy" });
+    let p = run(s, cmd({ type: "item.visibility", payload: { itemId, visibility: "owner" } })).state;
+    p = skip(p, itemId).state;
+    expect(p.messages.filter((m) => m.kind === "skip")).toEqual([]);
+    const d = unskip(p, itemId);
+    if (!d.ok) throw new Error(d.reason);
+    const [e] = sequence(d.events, p.seq);
+    const after = apply(p, d);
+    expect(e?.type).toBe("item.unskipped");
+    expect(canSee(after, "maya", e!)).toBe(true);
+    expect(canSee(after, "jordan", e!)).toBe(false);
+    expect(JSON.stringify(viewFor(after, "jordan"))).not.toContain(itemId);
+  });
+
+  it("forgets the unskip with the item when it moves or is deleted", () => {
+    const { itemId, s } = make();
+    const a = skip(s, itemId);
+    const d = unskip(a.state, itemId);
+    if (!d.ok) throw new Error(d.reason);
+    const log = sequence([...a.events, ...d.events], s.seq);
+    const e = log.find((x) => x.type === "item.unskipped")!;
+    expect(leavesWith(e, new Set([itemId]), true)).toBe(true);
+    // The skip line it took back goes with it, even when chat lines about shared items stay.
+    const plan = forgetPlan(log, new Set([itemId]), true);
+    expect(plan.drop).toContain(e.seq);
+    const line = log.find((x) => x.type === "message.posted")!;
+    expect(plan.drop).toContain(line.seq);
+  });
+
+  it("keeps only the records something reads for a repeating to-do", () => {
+    const { itemId, s: start } = make();
+    let s = start;
+    for (let n = 12; n <= 20; n++) {
+      s = run(s, cmd({ type: "item.complete", payload: { itemId, on: `2026-10-${n}` } })).state;
+    }
+    expect(s.items[itemId]?.doneOn).toEqual(["2026-10-19", "2026-10-20"]);
+    expect(Object.keys(s.rolledFrom[itemId] ?? {})).toEqual(["2026-10-19", "2026-10-20"]);
+    expect(Object.keys(s.tickLines[itemId] ?? {}).sort()).toEqual(["2026-10-19", "2026-10-20"]);
+    // What a person sees is the same: Undo of today's tick, and the label of the last finish.
+    const back = run(s, cmd({ type: "item.reopen", payload: { itemId, on: "2026-10-20" } })).state;
+    expect(back.items[itemId]).toMatchObject({ dueOn: "2026-10-20", doneOn: ["2026-10-19"] });
+    expect(back.rolledFrom[itemId]).toEqual({ "2026-10-19": "2026-10-19" });
+    // An old tick day sent late is not ticked again.
+    expect(decide(s, cmd({ type: "item.complete", payload: { itemId, on: "2026-10-13" } }), "maya")).toEqual({
+      ok: true,
+      events: [],
+    });
+    // Skips are trimmed the same way.
+    let k = s;
+    for (let n = 21; n <= 25; n++) k = skip(k, itemId, `2026-10-${n}`).state;
+    expect(k.items[itemId]?.skippedOn).toEqual(["2026-10-24", "2026-10-25"]);
+    expect(Object.keys(k.skippedFrom[itemId] ?? {})).toEqual(["2026-10-24", "2026-10-25"]);
+  });
+
+  it("leaves habits and one-off to-dos as they were", () => {
+    const habit = newId();
+    let s = run(
+      space(),
+      cmd({ type: "item.create", payload: { itemId: habit, kind: "habit", title: "Run", timesPerWeek: 3 } }),
+    ).state;
+    for (let n = 10; n <= 14; n++)
+      s = run(s, cmd({ type: "item.complete", payload: { itemId: habit, on: `2026-10-${n}` } })).state;
+    expect(s.items[habit]?.doneOn).toHaveLength(5);
+    expect(s.skippedFrom[habit]).toBeUndefined();
+    s = skip(s, habit, "2026-10-15").state;
+    expect(unskip(s, habit, "2026-10-15").ok).toBe(false);
+  });
+
+  it("trims a saved copy that has piled up records, and reads one saved before skippedFrom existed", () => {
+    const { itemId, s } = make();
+    const fat: SpaceState = {
+      ...s,
+      items: {
+        [itemId]: {
+          ...s.items[itemId]!,
+          doneOn: ["2026-09-01", "2026-09-02", "2026-09-03"],
+          skippedOn: ["2026-08-01", "2026-08-02", "2026-08-03"],
+        },
+      },
+      rolledFrom: { [itemId]: { "2026-09-01": "a", "2026-09-02": "b", "2026-09-03": "2026-09-03" } },
+      tickLines: { [itemId]: { "2026-09-01": "x", "2026-09-03": "z" } },
+    };
+    const { skippedFrom: _skippedFrom, ...old } = fat;
+    const n = normalizeSpace(old as never);
+    expect(n.skippedFrom).toEqual({});
+    expect(n.items[itemId]).toMatchObject({
+      doneOn: ["2026-09-02", "2026-09-03"],
+      skippedOn: ["2026-08-02", "2026-08-03"],
+    });
+    expect(n.rolledFrom[itemId]).toEqual({ "2026-09-02": "b", "2026-09-03": "2026-09-03" });
+    expect(n.tickLines[itemId]).toEqual({ "2026-09-03": "z" });
+    // A skip from before the record existed can't be undone, and says so.
+    expect(unskip(n, itemId, "2026-08-03").ok).toBe(false);
+  });
+});

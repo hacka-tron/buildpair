@@ -46,6 +46,9 @@ export function dismiss(id?: number) {
   emit();
 }
 
+/** The notice showing now, for tests. */
+export const currentNotice = () => notice;
+
 export function useNotice(): Notice | null {
   return useSyncExternalStore(
     subscribe,
@@ -91,6 +94,28 @@ export function toggle(item: Item, today: string, apply: (change: Change) => str
   if (problem) return problem;
   hold(item.id);
   notify(item.kind === "goal" ? "Goal finished" : "Done", () => apply(reopen));
+  return null;
+}
+
+/**
+ * Skip one day of an item, with an Undo notice for the same five seconds as a tick. Undo asks the room, which
+ * works out the old date itself and refuses when the item has changed since; then the reason shows. Returns
+ * why the skip didn't happen, or null.
+ */
+export function skipItem(
+  item: Item,
+  today: string,
+  reason: string | null,
+  apply: (change: Change) => string | null,
+): string | null {
+  const problem = apply({ type: "item.skip", payload: { itemId: item.id, on: today, reason } });
+  if (problem) return problem;
+  // Habits keep no record of a skip, so there is nothing to take back.
+  if (item.kind === "habit") return null;
+  notify("Skipped", () => {
+    const refused = apply({ type: "item.unskip", payload: { itemId: item.id, on: today } });
+    if (refused) notify(refused);
+  });
   return null;
 }
 

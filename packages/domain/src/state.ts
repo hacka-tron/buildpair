@@ -21,6 +21,14 @@ export interface SpaceState {
   tickLines: Record<string, Record<string, string>>;
   /** itemId -> the day a repeating to-do was ticked -> the date it had before, so Undo can put it back. */
   rolledFrom: Record<string, Record<string, string>>;
+  /**
+   * itemId -> the day skipped -> what Undo needs: the due date before the skip and after it (Undo only works
+   * while the item still has the later one) and the chat line the skip posted (its command ID).
+   */
+  skippedFrom: Record<
+    string,
+    Record<string, { from: string | null; to: string | null; line: string | null }>
+  >;
   /** userId -> the ending they set for nudges to them in this space (no entry: none). */
   endings: Record<UserId, string>;
   /**
@@ -42,6 +50,7 @@ export function emptySpace(): SpaceState {
     reactions: {},
     tickLines: {},
     rolledFrom: {},
+    skippedFrom: {},
     endings: {},
     undone: {},
   };
@@ -137,6 +146,7 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
           .filter(([id]) => !gone.has(id))
           .map(([id, i]) => [id, i.parentId && gone.has(i.parentId) ? { ...i, parentId: null } : i]),
       );
+      dropRecords(next, gone);
       // A private item's lines leave with it, as they do from the log.
       if (event.payload.visibility === "owner") {
         next.messages = state.messages.filter((m) => !m.itemId || !gone.has(m.itemId));
@@ -169,6 +179,7 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
         };
       } else updated = { ...item, status: "done", doneOn: [on] };
       next.items = { ...state.items, [item.id]: updated };
+      tidyRepeating(next, item.id);
       break;
     }
     case "item.skipped": {
@@ -182,6 +193,34 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
           skipped.dueOn = nextRepeat(item.repeat, from, item.dueOn);
         }
         next.items = { ...state.items, [item.id]: skipped };
+        // What Undo needs, for the one-off and repeating to-dos it is offered on.
+        if (item.kind !== "habit") {
+          const record = { from: item.dueOn, to: skipped.dueOn, line: event.commandId };
+          next.skippedFrom = {
+            ...state.skippedFrom,
+            [item.id]: { ...state.skippedFrom[item.id], [event.payload.on]: record },
+          };
+        }
+        tidyRepeating(next, item.id);
+      }
+      break;
+    }
+    case "item.unskipped": {
+      const item = state.items[event.payload.itemId];
+      const { on } = event.payload;
+      const record = state.skippedFrom[event.payload.itemId]?.[on];
+      if (item && record) {
+        next.items = {
+          ...state.items,
+          [item.id]: { ...item, skippedOn: item.skippedOn.filter((d) => d !== on), dueOn: record.from },
+        };
+        next.skippedFrom = narrow(state.skippedFrom, item.id, (d) => d !== on);
+      }
+      const line = event.payload.messageId;
+      if (line) {
+        next.messages = state.messages.filter((m) => m.id !== line);
+        const { [line]: _, ...reactions } = state.reactions;
+        next.reactions = reactions;
       }
       break;
     }
@@ -209,6 +248,9 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
         next.items = { ...state.items, [item.id]: reopened };
         const { [wont ? "wont" : event.payload.on]: _, ...rest } = state.tickLines[item.id] ?? {};
         next.tickLines = { ...state.tickLines, [item.id]: rest };
+        // The date it went back from has been used.
+        if (!wont) next.rolledFrom = narrow(state.rolledFrom, item.id, (d) => d !== on);
+        tidyRepeating(next, item.id);
       }
       const line = event.payload.messageId;
       if (line) {
@@ -226,6 +268,7 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
           .filter(([id]) => !gone.has(id))
           .map(([id, i]) => [id, i.parentId && gone.has(i.parentId) ? { ...i, parentId: null } : i]),
       );
+      dropRecords(next, gone);
       // A private item's lines go with it, as they do from the log.
       if (event.payload.visibility === "owner") {
         next.messages = state.messages.filter((m) => !m.itemId || !gone.has(m.itemId));
@@ -267,6 +310,53 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
   return next;
 }
 
+/** How many of a repeating to-do's latest tick and skip days are kept: today's, and a day behind for a device whose clock is. */
+export const KEPT_DAYS = 2;
+
+/** Whether `day` is older than every one of the `kept` days, which was cut to the latest `KEPT_DAYS`. */
+export const isForgotten = (kept: readonly string[], day: string) =>
+  kept.length >= KEPT_DAYS && kept[0] !== undefined && day < kept[0];
+
+const narrow = <T>(
+  all: Record<string, Record<string, T>>,
+  id: string,
+  keep: (day: string) => boolean,
+): Record<string, Record<string, T>> => {
+  const now = all[id];
+  if (!now) return all;
+  const kept = Object.fromEntries(Object.entries(now).filter(([day]) => keep(day)));
+  if (Object.keys(kept).length === Object.keys(now).length) return all;
+  const { [id]: _, ...rest } = all;
+  return Object.keys(kept).length ? { ...rest, [id]: kept } : rest;
+};
+
+/**
+ * A repeating to-do is read only for its latest tick and skip days (is it done or skipped today, when did it
+ * last finish, Undo of today's tick or skip). Everything older goes, with the records that belong to it. Habits
+ * keep their ticks for the week and the streak, and one-off to-dos hold a single one. Changes `s` in place; it
+ * is the fresh copy `applyEvent` is building (or a normalized saved space).
+ */
+function tidyRepeating(s: SpaceState, id: string): void {
+  const item = s.items[id];
+  if (!item || item.kind === "habit" || !item.repeat) return;
+  const doneOn = item.doneOn.slice(-KEPT_DAYS);
+  const skippedOn = item.skippedOn.slice(-KEPT_DAYS);
+  if (doneOn.length !== item.doneOn.length || skippedOn.length !== item.skippedOn.length)
+    s.items = { ...s.items, [id]: { ...item, doneOn, skippedOn } };
+  s.rolledFrom = narrow(s.rolledFrom, id, (d) => doneOn.includes(d));
+  s.tickLines = narrow(s.tickLines, id, (d) => d === "wont" || doneOn.includes(d));
+  s.skippedFrom = narrow(s.skippedFrom, id, (d) => skippedOn.includes(d));
+}
+
+/** Items left the space (moved or deleted): nothing reads their records any more. */
+function dropRecords(s: SpaceState, gone: ReadonlySet<string>): void {
+  const without = <T>(all: Record<string, T>) =>
+    Object.fromEntries(Object.entries(all).filter(([id]) => !gone.has(id)));
+  s.rolledFrom = without(s.rolledFrom);
+  s.tickLines = without(s.tickLines);
+  s.skippedFrom = without(s.skippedFrom);
+}
+
 const withoutKey = (record: Record<string, string>, key: string) =>
   Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
 
@@ -294,15 +384,19 @@ export function normalizeItem(item: Item): Item {
 
 /** The same, for a whole saved space. */
 export function normalizeSpace(state: SpaceState): SpaceState {
-  return {
+  const s: SpaceState = {
     ...state,
     color: state.color ?? null,
     tickLines: state.tickLines ?? {},
     rolledFrom: state.rolledFrom ?? {},
+    skippedFrom: state.skippedFrom ?? {},
     endings: state.endings ?? {},
     undone: state.undone ?? {},
     items: Object.fromEntries(Object.entries(state.items).map(([k, i]) => [k, normalizeItem(i)])),
   };
+  // A copy saved before the tidy-up may hold years of ticks of a repeating to-do.
+  for (const id of Object.keys(s.items)) tidyRepeating(s, id);
+  return s;
 }
 
 export function applyEvents(state: SpaceState, events: readonly SpaceEvent[]): SpaceState {
