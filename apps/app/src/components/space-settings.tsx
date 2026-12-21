@@ -5,7 +5,7 @@ import { Pressable, Text, View } from "react-native";
 import { setListing } from "../lib/api";
 import { colorPatch } from "../lib/space-settings";
 import { refreshSpaces } from "../lib/spaces";
-import { colors, SPACE_SHADES, space } from "../lib/theme";
+import { SPACE_SHADES, space, useColors } from "../lib/theme";
 import { Chip, Icon, Sheet } from "./kit";
 import { Button, ErrorText, Field } from "./ui";
 
@@ -23,6 +23,7 @@ export function SpaceSettings(props: {
   apply: (change: Change) => string | null;
   onSaved: (patch: { name: string; purpose: string; color: SpaceColor | null }) => void;
 }) {
+  const colors = useColors();
   const [name, setName] = useState(props.name);
   const [purpose, setPurpose] = useState(props.purpose);
   const [chosenColor, setColor] = useState<SpaceColor | null>();

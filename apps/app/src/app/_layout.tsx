@@ -6,15 +6,11 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { authClient } from "../lib/auth";
 import { pointerSeen, touchEnded, touchMoved, touchStarted } from "../lib/swipe";
-import { colors, type Scheme, setScheme } from "../lib/theme";
+import { PALETTES, PaletteProvider, pickScheme } from "../lib/theme";
 import { useInbox } from "../lib/use-space";
 
 /** On the web, `?theme=dark` or `?theme=light` overrides the device setting (handy for checking both). */
-const forced: Scheme | null = (() => {
-  if (Platform.OS !== "web" || typeof location === "undefined") return null;
-  const t = new URLSearchParams(location.search).get("theme");
-  return t === "dark" || t === "light" ? t : null;
-})();
+const search = Platform.OS === "web" && typeof location !== "undefined" ? location.search : "";
 
 const nativeTouches = {
   onTouchStartCapture: (e: GestureResponderEvent) => touchStarted(e.nativeEvent.pageX, e.nativeEvent.pageY),
@@ -25,9 +21,9 @@ const nativeTouches = {
 
 export default function RootLayout() {
   const device = useColorScheme();
-  const scheme: Scheme = forced ?? (device === "dark" ? "dark" : "light");
-  // Set before anything renders, so every screen reads the right palette.
-  setScheme(scheme);
+  // Worked out before anything renders, so the first paint has the right palette.
+  const scheme = pickScheme(device, search);
+  const colors = PALETTES[scheme];
   // The web has no capture props for touches, so it listens on the page itself. It uses pointer events: while
   // the browser scrolls (touch-action pan-y) they keep coming where plain touch events can stop. A mouse
   // never swipes a row, and moving one is how we know it is the mouse in use.
@@ -72,29 +68,28 @@ export default function RootLayout() {
     // The swipe on a to-do row needs the gesture root. The capture handlers only watch touches (they never
     // claim one) so a row left open closes when you touch elsewhere or scroll. On the web they would see
     // events without a position, so the page's pointer events (above) do this job there.
-    <GestureHandlerRootView style={{ flex: 1 }} {...(Platform.OS === "web" ? {} : nativeTouches)}>
-      <SafeAreaProvider>
-        <StatusBar style={scheme === "dark" ? "light" : "dark"} />
-        <Stack
-          key={scheme}
-          screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}
-        >
-          <Stack.Protected guard={signedIn}>
-            <Stack.Screen name="index" options={{ animation: "none" }} />
-            <Stack.Screen name="spaces/index" options={{ animation: "none" }} />
-            <Stack.Screen name="spaces/[id]" />
-            <Stack.Screen name="join/[token]" />
-            <Stack.Screen name="profile" />
-            <Stack.Screen name="supporting" options={{ animation: "none" }} />
-            <Stack.Screen name="activity" />
-            <Stack.Screen name="upcoming" options={{ animation: "none" }} />
-            <Stack.Screen name="discover" options={{ animation: "none" }} />
-          </Stack.Protected>
-          <Stack.Protected guard={!signedIn}>
-            <Stack.Screen name="sign-in" />
-          </Stack.Protected>
-        </Stack>
-      </SafeAreaProvider>
-    </GestureHandlerRootView>
+    <PaletteProvider value={colors}>
+      <GestureHandlerRootView style={{ flex: 1 }} {...(Platform.OS === "web" ? {} : nativeTouches)}>
+        <SafeAreaProvider>
+          <StatusBar style={scheme === "dark" ? "light" : "dark"} />
+          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
+            <Stack.Protected guard={signedIn}>
+              <Stack.Screen name="index" options={{ animation: "none" }} />
+              <Stack.Screen name="spaces/index" options={{ animation: "none" }} />
+              <Stack.Screen name="spaces/[id]" />
+              <Stack.Screen name="join/[token]" />
+              <Stack.Screen name="profile" />
+              <Stack.Screen name="supporting" options={{ animation: "none" }} />
+              <Stack.Screen name="activity" />
+              <Stack.Screen name="upcoming" options={{ animation: "none" }} />
+              <Stack.Screen name="discover" options={{ animation: "none" }} />
+            </Stack.Protected>
+            <Stack.Protected guard={!signedIn}>
+              <Stack.Screen name="sign-in" />
+            </Stack.Protected>
+          </Stack>
+        </SafeAreaProvider>
+      </GestureHandlerRootView>
+    </PaletteProvider>
   );
 }

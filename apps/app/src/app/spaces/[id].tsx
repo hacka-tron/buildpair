@@ -48,12 +48,13 @@ import { onRequestsChanged } from "../../lib/request-notices";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
 import { sparkFor, sparkLabel } from "../../lib/spark";
 import { nudgeFor } from "../../lib/supporting";
-import { colors, radius, space } from "../../lib/theme";
+import { radius, space, useColors } from "../../lib/theme";
 import { deleteItem, notify, toggle, useHeld, useHidden } from "../../lib/ticks";
 import { markRead, useReadPositions } from "../../lib/unread";
 import { useSpace } from "../../lib/use-space";
 
 export default function SpaceScreen() {
+  const colors = useColors();
   const {
     id,
     item: itemParam,
@@ -569,6 +570,7 @@ function ItemsPanel(props: {
   wide: boolean;
   selectionFor: (item: Item) => { active: boolean; selected: boolean; onSelect?: () => void };
 }) {
+  const colors = useColors();
   const [open, setOpen] = useState(true);
   const [showDone, setShowDone] = useState(false);
   const [title, setTitle] = useState("");
@@ -679,6 +681,7 @@ function People(props: {
   onInvite: () => void;
   onPerson: (userId: string) => void;
 }) {
+  const colors = useColors();
   const me = props.members.find((m) => m.userId === props.userId);
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState("");
@@ -774,6 +777,7 @@ function PersonSheet(props: {
   wide: boolean;
   onClose: () => void;
 }) {
+  const colors = useColors();
   const [mode, setMode] = useState<null | "report">(props.messageId ? "report" : null);
   const [reason, setReason] = useState<ReportReason | null>(null);
   const [note, setNote] = useState("");
@@ -961,6 +965,7 @@ function Chat(props: {
   onSend: (body: string) => boolean;
   onTyping: () => void;
 }) {
+  const colors = useColors();
   const [draft, setDraft] = useState("");
   const [picker, setPicker] = useState<string | null>(null);
   const nudge = useMemo(() => nudgeFor(props.view, props.userId), [props.view, props.userId]);
@@ -1247,6 +1252,7 @@ function MessageRow(props: {
   /** "You" or a person's name, for who reacted. */
   nameOf: (userId: string) => string;
 }) {
+  const colors = useColors();
   const { message: m } = props;
   const [hovered, setHovered] = useState(false);
   // The bar lingers a moment after the pointer leaves, so moving onto it (or across a gap) doesn't lose it.
@@ -1628,6 +1634,7 @@ function InviteSheet(props: {
   wide: boolean;
   onClose: () => void;
 }) {
+  const colors = useColors();
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

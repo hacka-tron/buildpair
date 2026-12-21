@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
 import {
   ActivityIndicator,
   Linking,
@@ -12,9 +12,10 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { pressedState } from "../lib/accessibility";
 import { SITE_URL } from "../lib/config";
-import { colors, radius, space, type } from "../lib/theme";
+import { type Palette, radius, space, type, useColors } from "../lib/theme";
 
 export function Screen({ children }: { children: ReactNode }) {
+  const styles = useStyles();
   return (
     <SafeAreaView style={styles.screen} edges={["top", "bottom"]}>
       {children}
@@ -37,6 +38,8 @@ export function Button({
   disabled?: boolean;
   selected?: boolean;
 }) {
+  const colors = useColors();
+  const styles = useStyles();
   const primary = kind !== "secondary";
   return (
     <Pressable
@@ -62,6 +65,8 @@ export function Button({
 }
 
 export function Field(props: TextInputProps & { label?: string }) {
+  const colors = useColors();
+  const styles = useStyles();
   const { label, style, ...rest } = props;
   return (
     <View style={{ gap: space.xs }}>
@@ -72,6 +77,7 @@ export function Field(props: TextInputProps & { label?: string }) {
 }
 
 export function ErrorText({ children }: { children: ReactNode }) {
+  const styles = useStyles();
   return children ? (
     <Text accessibilityRole="alert" style={styles.error}>
       {children}
@@ -79,7 +85,7 @@ export function ErrorText({ children }: { children: ReactNode }) {
   ) : null;
 }
 
-const makeStyles = () =>
+const makeStyles = (colors: Palette) =>
   StyleSheet.create({
     screen: { flex: 1, backgroundColor: colors.bg },
     button: {
@@ -111,13 +117,15 @@ const makeStyles = () =>
     sub: { fontSize: type.secondary, color: colors.sub },
   });
 
-/** Shared styles. Read fresh from the current palette, so light and dark both apply. */
-export const styles = new Proxy({} as ReturnType<typeof makeStyles>, {
-  get: (_, key) => makeStyles()[key as keyof ReturnType<typeof makeStyles>],
-});
+/** Shared styles, made again only when the palette changes. */
+export const useStyles = () => {
+  const colors = useColors();
+  return useMemo(() => makeStyles(colors), [colors]);
+};
 
 /** Links to the privacy and terms pages on the landing site. */
 export function LegalLinks() {
+  const colors = useColors();
   const open = (path: string) => void Linking.openURL(`${SITE_URL}${path}`);
   return (
     <View style={{ flexDirection: "row", justifyContent: "center", gap: 16, paddingVertical: 8 }}>

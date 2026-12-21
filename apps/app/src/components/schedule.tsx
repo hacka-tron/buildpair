@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { pressedState } from "../lib/accessibility";
 import { daysBetween, dueLabel, localToday, repeatLabel, timeLabel } from "../lib/format";
-import { colors, radius, space } from "../lib/theme";
+import { radius, space, useColors } from "../lib/theme";
 import { Chip, ChipRow, Icon } from "./kit";
 
 /**
@@ -63,6 +63,7 @@ export function SchedulePanel(props: {
   /** Leave out "Repeats" (moving several things to a new day). */
   noRepeat?: boolean;
 }) {
+  const colors = useColors();
   const today = localToday();
   const { value, onChange, mode } = props;
   const [tab, setTab] = useState<"date" | "repeat">(
@@ -260,6 +261,7 @@ function Calendar(props: {
   selected: string | null;
   onPick: (day: string) => void;
 }) {
+  const colors = useColors();
   const [y, m] = props.month.split("-").map(Number) as [number, number];
   const first = new Date(Date.UTC(y, m - 1, 1));
   const days = new Date(Date.UTC(y, m, 0)).getUTCDate();

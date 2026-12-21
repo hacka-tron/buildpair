@@ -17,7 +17,7 @@ import { pressedState } from "../lib/accessibility";
 import { dueLabel, repeatLabel } from "../lib/format";
 import { useSpaceSummary } from "../lib/spaces";
 import { fingerMoved, swipeActions } from "../lib/swipe";
-import { colors, personColor, radius, space, spaceColor } from "../lib/theme";
+import { personColor, radius, space, spaceColor, useColors } from "../lib/theme";
 import { SwipeRow } from "./swipe-row";
 
 /** react-native-web adds `hovered` to Pressable's style callback; the native types leave it out. */
@@ -25,20 +25,14 @@ export type HoverState = { pressed: boolean; hovered?: boolean };
 
 export type IconName = React.ComponentProps<typeof Feather>["name"];
 
-export function Icon({
-  name,
-  size = 18,
-  color = colors.sub,
-}: {
-  name: IconName;
-  size?: number;
-  color?: string;
-}) {
-  return <Feather name={name} size={size} color={color} />;
+export function Icon({ name, size = 18, color }: { name: IconName; size?: number; color?: string }) {
+  const colors = useColors();
+  return <Feather name={name} size={size} color={color ?? colors.sub} />;
 }
 
 /** The Buildpair mark: two rounded shapes side by side, you and the person in your corner. */
 export function Mark({ size = 28, light = false }: { size?: number; light?: boolean }) {
+  const colors = useColors();
   const w = size * 0.5;
   const h = size * 0.58;
   const r = size * 0.15;
@@ -70,6 +64,7 @@ export function Mark({ size = 28, light = false }: { size?: number; light?: bool
 }
 
 export function Wordmark({ size = 20 }: { size?: number }) {
+  const colors = useColors();
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: size * 0.35 }}>
       <Mark size={size * 1.25} />
@@ -91,6 +86,7 @@ export function Avatar({
   size?: number;
   online?: boolean;
 }) {
+  const colors = useColors();
   return (
     <View>
       <View
@@ -136,6 +132,7 @@ export function Faces({
   size?: number;
   max?: number;
 }) {
+  const colors = useColors();
   return (
     <View style={{ flexDirection: "row" }}>
       {people.slice(0, max).map((p, i) => (
@@ -199,6 +196,7 @@ export function SectionHeader({
   children: ReactNode;
   right?: ReactNode;
 }) {
+  const colors = useColors();
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.sm }}>
       <Pressable
@@ -226,6 +224,7 @@ function Circle(props: {
   label: string;
   onPress: () => void;
 }) {
+  const colors = useColors();
   const scale = useRef(new Animated.Value(1)).current;
   const press = () => {
     if (!props.done)
@@ -312,6 +311,7 @@ export function ItemRow({
     background?: string;
   };
 }) {
+  const colors = useColors();
   // A habit counts as done for the day once it's checked off today.
   // Habits and repeating to-dos count as done for the day once they're ticked today.
   const done =
@@ -448,6 +448,7 @@ export function ItemRow({
 }
 
 export function Tag({ children, tone = "plain" }: { children: ReactNode; tone?: "plain" | "blue" }) {
+  const colors = useColors();
   return (
     <View
       style={{
@@ -467,6 +468,7 @@ export function Tag({ children, tone = "plain" }: { children: ReactNode; tone?: 
 }
 
 export function Card({ children, style }: { children: ReactNode; style?: ViewStyle }) {
+  const colors = useColors();
   return (
     <View
       style={[
@@ -487,6 +489,7 @@ export function Card({ children, style }: { children: ReactNode; style?: ViewSty
 
 /** The floating + in the bottom-right corner, in the same spot on every platform. */
 export function Fab({ onPress, label, bottom = 0 }: { onPress: () => void; label: string; bottom?: number }) {
+  const colors = useColors();
   return (
     <Pressable
       onPress={onPress}
@@ -529,6 +532,7 @@ export function Sheet({
   children: ReactNode;
   wide: boolean;
 }) {
+  const colors = useColors();
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType={wide ? "fade" : "slide"} onRequestClose={onClose}>
@@ -582,6 +586,7 @@ export function Sheet({
 }
 
 export function ChipRow({ label, children }: { label: string; children: ReactNode }) {
+  const colors = useColors();
   return (
     <View style={{ gap: space.sm }}>
       <Text style={{ fontSize: 12, fontWeight: "600", color: colors.sub }}>{label}</Text>
@@ -603,6 +608,7 @@ export function Chip({
   leading?: ReactNode;
   multiple?: boolean;
 }) {
+  const colors = useColors();
   return (
     <Pressable
       onPress={onPress}
@@ -630,6 +636,7 @@ export function Chip({
 
 /** A small blue dot: something new in this space. */
 export function UnreadDot() {
+  const colors = useColors();
   return (
     <View
       accessible
