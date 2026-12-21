@@ -1,0 +1,100 @@
+/* Shared by the board pages. Colors, corners and typefaces follow apps/site/public/styles.css. */
+@font-face {
+  font-family: "Schibsted Grotesk";
+  font-weight: 400 900;
+  src: url("../../../apps/site/public/fonts/schibsted-grotesk-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Source Serif 4";
+  font-style: italic;
+  src: url("../../../apps/site/public/fonts/source-serif-4-italic-latin.woff2") format("woff2");
+}
+:root {
+  --ink: #151a26;
+  --sub: #4a5162;
+  --brand: #1c34b8;
+  --tint: #f2f4fd;
+  --tint2: #dee4fc;
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+body {
+  font-family: "Schibsted Grotesk", system-ui, sans-serif;
+  color: var(--ink);
+  overflow: hidden;
+  position: relative;
+  background: #fff;
+}
+h1,
+h2 {
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 0.98;
+}
+.note {
+  font-family: "Source Serif 4", Georgia, serif;
+  font-style: italic;
+}
+.mark {
+  display: inline-block;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.abs {
+  position: absolute;
+}
+/* A plain browser window: three dots, no address. */
+.win {
+  position: absolute;
+  background: #fff;
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow:
+    0 30px 70px rgba(21, 26, 38, 0.22),
+    0 0 0 1px rgba(21, 26, 38, 0.12);
+}
+.win .bar {
+  height: 34px;
+  background: #e9edfb;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+}
+.win .bar i {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #b9c0d8;
+}
+.win img {
+  display: block;
+  width: 100%;
+}
+/* A plain phone: a black bezel with rounded corners around the screen. */
+.phone {
+  position: absolute;
+  background: #0b0d12;
+  border-radius: 52px;
+  padding: 11px;
+  box-shadow: 0 30px 70px rgba(21, 26, 38, 0.28);
+}
+.phone img {
+  display: block;
+  width: 100%;
+  border-radius: 41px;
+}
+.cap {
+  position: absolute;
+  text-align: center;
+  color: var(--sub);
+  font-size: 24px;
+  font-weight: 500;
+}
