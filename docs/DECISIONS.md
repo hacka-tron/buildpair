@@ -6,6 +6,7 @@ Add each real decision here with its date. Mark one the agent made as "Claude's 
 
 ## Decisions
 
+- Replaying a long space takes time in step with its length (Claude's call, 2026-12-21, #256). `applyEvents` runs the same `applyEvent` rules but keeps a record of the collections that run made itself and changes only those in place (`setKey`, `append`, `dropKey`, `dropLine` in `state.ts`); everything else is copied as before, so `applyEvent` alone, the start state, the events and earlier results are never changed. There is one set of rules. 66,000 events went from about 17 s to about 40 ms. Erase, delete, move and removing a member still rebuild whole collections (about 3 ms each on a 22,000-event log, so hundreds of deletes cost seconds), and taking back a tick scans the chat for its line. No protocol, `SNAPSHOT_VERSION` or stored-data change.
 - Work moved from BACKLOG.md to a GitHub Projects board, set up like job-pilot's (owner, 2026-12-18).
 - Upcoming is one agenda list (Overdue, then each of the next seven days with rows you can tick, then habits), not seven calendar columns. The owner found the columns confusing (2026-10-17).
 - No weekly review. The Today banner, the review screen and its ⌘K entry are gone, so nothing asks for weekly reflections now. Reflections already posted still show in their chats (2026-10-16).
