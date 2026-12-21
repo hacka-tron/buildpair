@@ -38,9 +38,7 @@ async function pull(who: Client, spaceId: string, start: number): Promise<SpaceE
   const out: SpaceEvent[] = [];
   let after = start;
   for (;;) {
-    const b = (await (
-      await who.get(`/spaces/${spaceId}/events?after=${after}`)
-    ).json()) as Batch;
+    const b = (await (await who.get(`/spaces/${spaceId}/events?after=${after}`)).json()) as Batch;
     out.push(...b.events);
     if (!b.more || b.upTo <= after) return out;
     after = b.upTo;

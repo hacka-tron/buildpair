@@ -924,8 +924,7 @@ export class SpaceRoom extends DurableObject<Env> {
       upTo,
       more: upTo < state.seq,
       events: events.filter(
-        (e) =>
-          canSee(state, userId, e) && !(joined !== null && e.seq < joined && wentPrivate(e)),
+        (e) => canSee(state, userId, e) && !(joined !== null && e.seq < joined && wentPrivate(e)),
       ),
     };
   }
