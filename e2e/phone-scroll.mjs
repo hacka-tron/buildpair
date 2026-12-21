@@ -1,4 +1,4 @@
-// End-to-end check with a real touch screen: a list of to-dos keeps scrolling, and rows still swipe.
+// End-to-end check with a real touch screen: a list of to-dos keeps scrolling, rows still swipe, and press and hold selects.
 // Run against the same local servers as two-people-chat.mjs.
 // Usage: node e2e/phone-scroll.mjs [webUrl]
 import { chromium } from "playwright";
@@ -6,9 +6,7 @@ import { chromium } from "playwright";
 const WEB = process.argv[2] ?? "http://localhost:8081";
 const ROWS = 20;
 
-// Google Chrome itself, which GitHub's runners have: Playwright's small headless browser ignored the touch
-// gestures there.
-const browser = await chromium.launch({ channel: "chrome" });
+const browser = await chromium.launch();
 try {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
@@ -22,7 +20,7 @@ try {
   await page.goto(WEB);
   await page.getByText("New here? Make an account").click();
   await page.getByPlaceholder("Maya Chen").fill("Maya");
-  await page.getByPlaceholder("you@example.com").fill(`phone-${Date.now()}@example.com`);
+  await page.getByPlaceholder("you@example.com").fill(`phone-${crypto.randomUUID()}@example.com`);
   await page.getByPlaceholder("At least 8 characters").fill("correct horse battery");
   await page.getByText("Make my account").click();
   await page.getByPlaceholder("123456").fill("424242");
@@ -47,17 +45,23 @@ try {
   await page.waitForTimeout(500);
 
   const cdp = await context.newCDPSession(page);
-  const drag = async (x, y, xDistance, yDistance) => {
-    await cdp.send("Input.synthesizeScrollGesture", {
-      x,
-      y,
-      xDistance,
-      yDistance,
-      speed: 900,
-      gestureSourceType: "touch",
-      preventFling: true,
-    });
+  /** A finger from (x, y), moving a little every frame, with an optional pause after the first move. Chrome's own scroll gesture does nothing on Linux. */
+  const drag = async (x, y, dx, dy, pause = 16) => {
+    const steps = 6;
+    const touch = (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+    await touch("touchStart", [{ x, y }]);
+    for (let i = 1; i <= steps; i++) {
+      await touch("touchMove", [{ x: x + (dx * i) / steps, y: y + (dy * i) / steps }]);
+      await page.waitForTimeout(i === 1 ? pause : 16);
+    }
+    // Hold still before lifting, or the list glides on and takes the next touch for more scrolling.
+    await page.waitForTimeout(150);
+    await touch("touchEnd", []);
     await page.waitForTimeout(500);
+    for (let last = -1, now = (await list()).top; last !== now; now = (await list()).top) {
+      last = now;
+      await page.waitForTimeout(150);
+    }
   };
   /** The list that scrolls: how far it is, and how far it can go. */
   const list = () =>
@@ -96,14 +100,29 @@ try {
   await scrolls("scroll back down", 0, 120, 300);
 
   const row = await middleRow();
-  await drag(320, row.y + 8, -200, 0);
+  // With a pause on the way, because a slow swipe must not turn into a press and hold.
+  await drag(320, row.y + 8, -200, 0, 600);
   if ((await buttons()) !== 2) throw new Error("swiping left didn't open the row");
   await scrolls("scrolling with a row open", 0, -120, row.y + 200);
   await drag(120, (await middleRow()).y + 8, 200, 0);
-  await page.getByText("Undo", { exact: true }).waitFor();
+  await page.getByText("Undo", { exact: true }).click();
+  await page.getByText("Undo", { exact: true }).waitFor({ state: "detached" });
   await scrolls("scrolling after finishing one", 0, 100, 300);
+
+  // Press and hold starts selecting, with the row you held selected.
+  const held = await middleRow();
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: 200, y: held.y + 8 }],
+  });
+  await page.waitForTimeout(700);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await page.waitForTimeout(500);
+  await page.getByText("1 selected", { exact: true }).waitFor();
+  await drag(320, (await middleRow()).y + 8, -200, 0);
+  if (await buttons()) throw new Error("a row swiped open while selecting");
   if (errors.length) throw new Error(`page errors: ${errors.join("; ")}`);
-  console.log("E2E passed: a phone list keeps scrolling, and rows swipe both ways.");
+  console.log("E2E passed: a phone list keeps scrolling, rows swipe both ways, and holding one selects it.");
 } finally {
   await browser.close();
 }

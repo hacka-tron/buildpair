@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { pressedState } from "../lib/accessibility";
 import { dueLabel, repeatLabel } from "../lib/format";
 import { useSpaceSummary } from "../lib/spaces";
-import { swipeActions } from "../lib/swipe";
+import { fingerMoved, swipeActions } from "../lib/swipe";
 import { colors, personColor, radius, space, spaceColor } from "../lib/theme";
 import { SwipeRow } from "./swipe-row";
 
@@ -326,8 +326,10 @@ export function ItemRow({
   const selecting = selection?.active ?? false;
   const picked = selection?.selected ?? false;
   const canPick = Boolean(selection?.onSelect);
+  // The same while selecting (SwipeRow is told to keep still then). Taking the row out of SwipeRow would
+  // rebuild it under the finger that is holding it, and lifting that finger would unselect it.
   const swipeOffer = swipe
-    ? swipeActions({ item, userId: swipe.userId, today, selecting, readOnly: Boolean(readOnly) })
+    ? swipeActions({ item, userId: swipe.userId, today, readOnly: Boolean(readOnly) })
     : null;
   const row = (
     <View
@@ -377,7 +379,7 @@ export function ItemRow({
       )}
       <Pressable
         onPress={selecting ? selection?.onSelect : onOpen}
-        onLongPress={!selecting && canPick ? selection?.onSelect : undefined}
+        onLongPress={!selecting && canPick ? () => !fingerMoved() && selection?.onSelect?.() : undefined}
         delayLongPress={350}
         disabled={selecting ? !canPick : !onOpen && !canPick}
         accessibilityRole="button"
@@ -431,6 +433,7 @@ export function ItemRow({
   return swipe && swipeOffer ? (
     <SwipeRow
       actions={swipeOffer}
+      still={selecting}
       label={item.title}
       onFinish={onToggle}
       onReschedule={swipe.onReschedule}

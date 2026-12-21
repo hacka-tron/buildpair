@@ -12,8 +12,8 @@ export const SCROLL_SLOP = 10;
 export type SwipeActions = { finish: boolean; reschedule: boolean };
 
 /**
- * What a row may offer when swiped, or null when it must not swipe at all: someone else's items, rows that
- * can't be changed, and every row while several are being selected. Mirrors the circle and the item sheet:
+ * What a row may offer when swiped, or null when it must not swipe at all: someone else's items and rows
+ * that can't be changed. Mirrors the circle and the item sheet:
  * right ticks only what the circle would tick, Reschedule is the sheet's Edit (open items only). Delete is
  * always there for your own items.
  */
@@ -21,10 +21,9 @@ export function swipeActions(p: {
   item: Item;
   userId: string;
   today: string;
-  selecting: boolean;
   readOnly: boolean;
 }): SwipeActions | null {
-  if (p.selecting || p.readOnly || !p.userId || p.item.ownerId !== p.userId) return null;
+  if (p.readOnly || !p.userId || p.item.ownerId !== p.userId) return null;
   return {
     // Taking a tick back stays on the circle: it has no Undo notice, so a stray swipe shouldn't do it.
     finish: p.item.status === "open" && !isTicked(p.item, p.today),
@@ -77,6 +76,11 @@ function change(apply: () => void) {
   apply();
   if (was !== swipeAllowed()) for (const w of [...watchers]) w();
 }
+/**
+ * Whether the finger in contact has moved. A press and hold that moved is a slow swipe or drag, not a hold.
+ * react-native-web cancels a hold that moves too, but often misses it on a slow swipe (27 of 36 tries).
+ */
+export const fingerMoved = () => intent !== null;
 /** What is pointing: a mouse never swipes a row (it has hover and a scroll wheel), touch and pen do. */
 export function pointerSeen(type: string) {
   change(() => {

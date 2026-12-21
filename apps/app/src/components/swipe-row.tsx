@@ -45,6 +45,8 @@ if (Platform.OS === "web" && typeof document !== "undefined") {
  */
 export function SwipeRow(props: {
   actions: SwipeActions;
+  /** Don't swipe for now (several rows are being selected). */
+  still: boolean;
   /** The item's title, for the buttons' labels. */
   label: string;
   onFinish: () => void;
@@ -101,7 +103,7 @@ export function SwipeRow(props: {
     <View ref={box} {...SCROLLS}>
       <Swipeable
         ref={swipe}
-        enabled={allowed}
+        enabled={allowed && !props.still}
         hitSlop={EDGES}
         leftThreshold={props.actions.finish ? FINISH_AT : undefined}
         overshootLeft={false}

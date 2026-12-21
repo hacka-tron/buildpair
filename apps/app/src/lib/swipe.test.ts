@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   claimOpenRow,
   closeOpenRow,
+  fingerMoved,
   isScroll,
   pointerSeen,
   releaseOpenRow,
@@ -34,16 +35,15 @@ const item = (over: Partial<Item> = {}): Item => ({
   createdAt: "2026-10-16T09:00:00.000Z",
   ...over,
 });
-const base = { userId: "me", today, selecting: false, readOnly: false };
+const base = { userId: "me", today, readOnly: false };
 
 describe("swipeActions", () => {
   it("offers everything on your own open item", () => {
     expect(swipeActions({ ...base, item: item() })).toEqual({ finish: true, reschedule: true });
   });
-  it("never swipes other people's items, read-only rows, or while selecting", () => {
+  it("never swipes other people's items or read-only rows", () => {
     expect(swipeActions({ ...base, item: item({ ownerId: "you" }) })).toBeNull();
     expect(swipeActions({ ...base, item: item(), readOnly: true })).toBeNull();
-    expect(swipeActions({ ...base, item: item(), selecting: true })).toBeNull();
     expect(swipeActions({ ...base, item: item(), userId: "" })).toBeNull();
     // Near miss: an owner id that only starts the same way.
     expect(swipeActions({ ...base, item: item({ ownerId: "me2" }) })).toBeNull();
@@ -189,4 +189,19 @@ describe("one open row", () => {
     closeOpenRow();
     expect(b.close).not.toHaveBeenCalled();
   });
+});
+
+it("knows a finger that moved from one that holds still", () => {
+  touchStarted(100, 100);
+  expect(fingerMoved()).toBe(false);
+  touchMoved(106, 104); // a finger is never perfectly still
+  expect(fingerMoved()).toBe(false);
+  touchMoved(120, 100);
+  expect(fingerMoved()).toBe(true);
+  touchMoved(100, 100); // back where it began is still a drag
+  expect(fingerMoved()).toBe(true);
+  touchEnded();
+  touchStarted(100, 100);
+  expect(fingerMoved()).toBe(false);
+  touchEnded();
 });
