@@ -9,6 +9,7 @@ import {
   emptySpace,
   forgetPlan,
   normalizeSpace,
+  privateLines,
   type SpaceState,
   sequence,
   viewFor,
@@ -29,10 +30,15 @@ import { drizzle } from "drizzle-orm/d1";
 import { listings, profileStats, spaces, user } from "./db/schema";
 import { type Env, SLOW_DOWN, withinLimit } from "./env";
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 /** A move whose space can't be reached is tried this many times (about a day in all), then comes back. */
 export const MOVE_MAX_TRIES = 30;
 /** 30 seconds, doubling, at most an hour. */
+/** What a refused or closed move ID is stored as on the receiving side (no item set can match it). */
+const CLOSED = "closed";
+const GAVE_UP = "The other space could not be reached.";
+const moveKey = (fromSpaceId: string, items: Item[]) => `${fromSpaceId}:${items.map((i) => i.id).join(",")}`;
+const REFUSED = "The other space didn't take it, so it's back here.";
 export const moveRetryDelay = (tries: number) => Math.min(30_000 * 2 ** (tries - 1), 3_600_000);
 /**
  * What a saved snapshot was built with. Bump the last part whenever applyEvent's results change for the same
@@ -171,6 +177,19 @@ export class SpaceRoom extends DurableObject<Env> {
     }
     if (version < 6) {
       sql.exec("ALTER TABLE outbox ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0");
+    }
+    if (version < 7) {
+      // A waiting move keeps a private item's chat lines, to give back if the move is refused. A refused
+      // move ID is remembered, so sending it again is answered, not run as a new move.
+      // Written to be safe to run again, in case a wake stopped halfway.
+      const has = (table: string, column: string) =>
+        sql
+          .exec<{ name: string }>(`PRAGMA table_info(${table})`)
+          .toArray()
+          .some((c) => c.name === column);
+      if (!has("outbox", "lines")) sql.exec("ALTER TABLE outbox ADD COLUMN lines TEXT");
+      if (!has("moves", "refused"))
+        sql.exec("ALTER TABLE moves ADD COLUMN refused INTEGER NOT NULL DEFAULT 0");
     }
     sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)", String(SCHEMA_VERSION));
   }
@@ -577,14 +596,16 @@ export class SpaceRoom extends DurableObject<Env> {
   ): Promise<{ ok: true; delivered: boolean } | { ok: false; reason: string }> {
     const sql = this.ctx.storage.sql;
     const used = sql
-      .exec<{ item_id: string; to_space: string; actor_id: string }>(
-        "SELECT item_id, to_space, actor_id FROM moves WHERE move_id = ?",
+      .exec<{ item_id: string; to_space: string; actor_id: string; refused: number }>(
+        "SELECT item_id, to_space, actor_id, refused FROM moves WHERE move_id = ?",
         moveId,
       )
       .toArray()[0];
     if (used) {
       if (used.item_id !== itemId || used.to_space !== toSpaceId || used.actor_id !== actorId)
         return { ok: false, reason: "That move didn't go through. Try again." };
+      // Refused before: the same answer again, never a new move under the old ID.
+      if (used.refused) return { ok: false, reason: REFUSED };
       // The same move sent again: finish delivering it if it hasn't landed yet.
       return this.answer(moveId, await this.deliver());
     }
@@ -596,7 +617,17 @@ export class SpaceRoom extends DurableObject<Env> {
     const ids = new Set(d.items.map((i) => i.id));
     // Taken out, its history forgotten and its copy queued, all in one transaction.
     const [moved] = this.commit([d.event], undefined, ([e]) => {
-      this.forget(ids, d.items[0]!.visibility === "space", e!.seq);
+      const shared = d.items[0]!.visibility === "space";
+      // A private item's chat lines are kept with its copy, in case the other space refuses it.
+      const lines = shared
+        ? null
+        : JSON.stringify(
+            privateLines(
+              this.readLog().filter((x) => x.seq < e!.seq),
+              ids,
+            ),
+          );
+      this.forget(ids, shared, e!.seq);
       sql.exec(
         "INSERT INTO moves (move_id, item_id, to_space, actor_id) VALUES (?, ?, ?, ?)",
         moveId,
@@ -605,13 +636,14 @@ export class SpaceRoom extends DurableObject<Env> {
         actorId,
       );
       sql.exec(
-        "INSERT INTO outbox (move_id, item_id, to_space, actor_id, items, retry_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO outbox (move_id, item_id, to_space, actor_id, items, retry_at, lines) VALUES (?, ?, ?, ?, ?, ?, ?)",
         moveId,
         itemId,
         toSpaceId,
         actorId,
         JSON.stringify(d.items),
         Date.now() + moveRetryDelay(1),
+        lines,
       );
       return true;
     });
@@ -625,8 +657,7 @@ export class SpaceRoom extends DurableObject<Env> {
     moveId: string,
     sent: { waiting: boolean; refused: Set<string> },
   ): { ok: true; delivered: boolean } | { ok: false; reason: string } {
-    if (sent.refused.has(moveId))
-      return { ok: false, reason: "The other space didn't take it, so it's back here." };
+    if (sent.refused.has(moveId)) return { ok: false, reason: REFUSED };
     return { ok: true, delivered: !sent.waiting };
   }
 
@@ -641,15 +672,31 @@ export class SpaceRoom extends DurableObject<Env> {
     actorId: string,
   ): Promise<{ ok: true } | { ok: false; reason: string }> {
     const sql = this.ctx.storage.sql;
-    const key = `${fromSpaceId}:${items.map((i) => i.id).join(",")}`;
+    const key = moveKey(fromSpaceId, items);
     const seen = sql.exec<{ key: string }>("SELECT key FROM arrivals WHERE move_id = ?", moveId).toArray()[0];
     if (seen) return seen.key === key ? { ok: true } : { ok: false, reason: "This move was already used." };
     const d = decideArrive(this.load(), items, actorId, { commandId: moveId, at: new Date().toISOString() });
-    if (!d.ok) return d;
+    if (!d.ok) {
+      // A refusal is final: remembered, so a late copy of the same delivery gets the same answer.
+      sql.exec("INSERT INTO arrivals (move_id, key) VALUES (?, ?)", moveId, CLOSED);
+      return d;
+    }
     const events = this.commit(d.events);
     sql.exec("INSERT INTO arrivals (move_id, key) VALUES (?, ?)", moveId, key);
     this.publish(events);
     return { ok: true };
+  }
+
+  /**
+   * The sender is giving up on a move it never got an answer to. If the items arrived, say so (it must not
+   * take them back). If not, close the move ID so a late copy of the delivery is refused.
+   */
+  async cancelMove(moveId: string, fromSpaceId: string, items: Item[]): Promise<{ arrived: boolean }> {
+    const sql = this.ctx.storage.sql;
+    const seen = sql.exec<{ key: string }>("SELECT key FROM arrivals WHERE move_id = ?", moveId).toArray()[0];
+    if (seen) return { arrived: seen.key === moveKey(fromSpaceId, items) };
+    sql.exec("INSERT INTO arrivals (move_id, key) VALUES (?, ?)", moveId, CLOSED);
+    return { arrived: false };
   }
 
   /**
@@ -661,19 +708,30 @@ export class SpaceRoom extends DurableObject<Env> {
   private async deliver(dueBy?: number): Promise<{ waiting: boolean; refused: Set<string> }> {
     const sql = this.ctx.storage.sql;
     const rows = sql
-      .exec<{ move_id: string; to_space: string; actor_id: string; items: string; tries: number }>(
-        "SELECT move_id, to_space, actor_id, items, tries FROM outbox WHERE retry_at <= ?",
+      .exec<{
+        move_id: string;
+        to_space: string;
+        actor_id: string;
+        items: string;
+        tries: number;
+        lines: string | null;
+      }>(
+        "SELECT move_id, to_space, actor_id, items, tries, lines FROM outbox WHERE retry_at <= ?",
         dueBy ?? Number.MAX_SAFE_INTEGER,
       )
       .toArray();
     const refused = new Set<string>();
     for (const row of rows) {
       const items = JSON.parse(row.items) as Item[];
+      const there = this.env.SPACE_ROOM.get(this.env.SPACE_ROOM.idFromName(row.to_space));
       let result: { ok: true } | { ok: false; reason: string };
       try {
-        const there = this.env.SPACE_ROOM.get(this.env.SPACE_ROOM.idFromName(row.to_space));
         result = await there.receiveItems(row.move_id, this.spaceId(), items, row.actor_id);
-      } catch {
+      } catch (e) {
+        // No answer. Whether the other space even got it is unknown, so the same delivery is tried again.
+        this.logMove(e, row.tries);
+        // Another run may have settled this move while we waited.
+        if (!this.waiting(row.move_id)) continue;
         const tries = dueBy !== undefined ? row.tries + 1 : row.tries;
         if (tries < MOVE_MAX_TRIES) {
           if (dueBy !== undefined)
@@ -686,13 +744,28 @@ export class SpaceRoom extends DurableObject<Env> {
             );
           continue;
         }
-        result = { ok: false, reason: "unreachable" };
+        // Giving up. First ask the other space whether it has the items after all, and close the move
+        // there, so the items can't end up in both spaces. If it can't be reached even now, they come back.
+        try {
+          if ((await there.cancelMove(row.move_id, this.spaceId(), items)).arrived) {
+            sql.exec("DELETE FROM outbox WHERE move_id = ?", row.move_id);
+            continue;
+          }
+        } catch (err) {
+          this.logMove(err, row.tries);
+        }
+        result = { ok: false, reason: GAVE_UP };
       }
-      // Another run (a resend, or the alarm) may have settled this move while we waited.
-      if (!sql.exec("SELECT 1 FROM outbox WHERE move_id = ?", row.move_id).toArray().length) continue;
+      if (!this.waiting(row.move_id)) continue;
       if (!result.ok) {
-        this.takeBack(row.actor_id, items);
-        sql.exec("DELETE FROM moves WHERE move_id = ?", row.move_id);
+        // Reasons are fixed sentences, never item text.
+        console.warn("move taken back", {
+          kind: result.reason === GAVE_UP ? "gave_up" : "refused",
+          reason: result.reason,
+          spaceId: this.spaceId(),
+        });
+        this.takeBack(row.actor_id, items, row.lines);
+        sql.exec("UPDATE moves SET refused = 1 WHERE move_id = ?", row.move_id);
         refused.add(row.move_id);
       }
       sql.exec("DELETE FROM outbox WHERE move_id = ?", row.move_id);
@@ -702,12 +775,39 @@ export class SpaceRoom extends DurableObject<Env> {
     return { waiting, refused };
   }
 
-  /** A move the other space refused: the items return here, unless their owner has left. */
-  private takeBack(actorId: string, items: Item[]) {
+  private waiting(moveId: string): boolean {
+    return this.ctx.storage.sql.exec("SELECT 1 FROM outbox WHERE move_id = ?", moveId).toArray().length > 0;
+  }
+
+  /**
+   * An error from the other space during a move, told apart: it ran and threw (`remote`), or it could not
+   * be reached. Only the kind and error name are logged, never text, which could hold item titles or names.
+   */
+  private logMove(e: unknown, tries: number) {
+    const remote = typeof e === "object" && e !== null && (e as { remote?: unknown }).remote === true;
+    console.error("move delivery failed", {
+      kind: remote ? "other_space_error" : "unreachable",
+      error: e instanceof Error ? e.name : "unknown",
+      tries,
+      spaceId: this.spaceId(),
+    });
+  }
+
+  /**
+   * A move the other space refused (or never took): the items return here, with a private item's chat lines.
+   * Someone who has left since still gets their items back, as with anything a person leaves in a space.
+   */
+  private takeBack(actorId: string, items: Item[], lines: string | null) {
     const state = this.load();
-    if (!state.members[actorId] || items.some((i) => state.items[i.id])) return;
+    if (items.some((i) => state.items[i.id])) return;
+    const at = new Date().toISOString();
+    const back = lines ? (JSON.parse(lines) as SpaceEvent[]) : [];
     const events = this.commit([
-      { type: "item.arrived", actorId, commandId: null, at: new Date().toISOString(), payload: { items } },
+      { type: "item.arrived", actorId, commandId: null, at, payload: { items } },
+      ...back.map(
+        ({ type, actorId, at, payload }) =>
+          ({ type, actorId, commandId: null, at, payload }) as UnsequencedEvent,
+      ),
     ]);
     this.publish(events);
   }

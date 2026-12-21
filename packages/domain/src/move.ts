@@ -130,3 +130,16 @@ export function forgetPlan(
   }
   return { drop, rewrite };
 }
+
+/**
+ * The chat lines (and reactions on them) that leave with a private item, in log order. A move that is
+ * refused hands them back so nothing is lost. Lines a reopen had already taken back are not among them.
+ */
+export function privateLines(log: readonly SpaceEvent[], ids: ReadonlySet<string>): SpaceEvent[] {
+  const kept = new Set(forgetPlan(log, ids, true).drop);
+  const all = new Set(forgetPlan(log, ids, false).drop);
+  return log.filter(
+    (e) =>
+      all.has(e.seq) && !kept.has(e.seq) && (e.type === "message.posted" || e.type === "reaction.toggled"),
+  );
+}
