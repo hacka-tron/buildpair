@@ -103,12 +103,22 @@ export function forgetPlan(
     )
       gone.add(e.payload.message.id);
   }
+  // The latest visibility change of each leaving item.
+  const latest = new Map<string, SpaceEvent>();
+  for (const e of log)
+    if (e.type === "item.visibility") for (const id of e.payload.itemIds) if (ids.has(id)) latest.set(id, e);
   const drop: number[] = [];
   const rewrite: SpaceEvent[] = [];
   for (const e of log) {
     if (e.type === "item.visibility" && e.payload.itemIds.some((id) => ids.has(id))) {
-      const itemIds = e.payload.itemIds.filter((id) => !ids.has(id));
+      const private_ = e.payload.visibility === "owner";
+      const itemIds = e.payload.itemIds.filter((id) => !ids.has(id) || (private_ && latest.get(id) === e));
       if (itemIds.length === 0) drop.push(e.seq);
+      else if (private_)
+        rewrite.push({
+          ...e,
+          payload: { itemIds, visibility: "owner", items: [], messages: [], reactions: {} },
+        });
       else {
         const messages = e.payload.messages.filter(
           (m) => !gone.has(m.id) && !(m.itemId && ids.has(m.itemId) && !keepLines),
