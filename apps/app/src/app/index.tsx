@@ -1,6 +1,6 @@
 import { newId, parseQuickAdd, type SpaceState, weekProgress } from "@buildpair/domain";
 import type { Item, ReminderChoice, Repeat } from "@buildpair/protocol";
-import { Redirect, router, useLocalSearchParams } from "expo-router";
+import { Redirect, router, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { ItemSheet } from "../components/item-sheet";
@@ -187,9 +187,6 @@ function Today() {
     onReschedule: () => setOpened({ spaceId, item, edit: true }),
     onDelete: () => deleteItem(item, view?.items, userId, (c) => applyChange(spaceId, userId, c)),
   });
-  // Q adds something from anywhere on Today (on the web, when you're not typing).
-  useShortcuts({ q: () => setAdding(true) }, !adding);
-
   const held = useHeld();
   const hidden = useHidden();
   const groups = (spaces ?? []).map((s) => {
@@ -251,6 +248,11 @@ function Today() {
     />
   );
   const done = groups.reduce((n, g) => n + g.doneToday.length, 0);
+  // Q adds something from anywhere on Today (on the web, when you're not typing). X starts selecting, as
+  // the Select button does; the bar stops it.
+  const canSelect = !selection.active && left + done > 0;
+  const focused = useIsFocused();
+  useShortcuts({ q: () => setAdding(true), x: canSelect ? selection.start : undefined }, !adding && focused);
   // Open things due in the next two weeks, and goals with any deadline, soonest first, so nothing added
   // for later drops out of sight.
   const horizon = localToday(new Date(Date.now() + 14 * 86400000));
@@ -284,9 +286,7 @@ function Today() {
       right={
         wide ? (
           <View style={{ flexDirection: "row", gap: space.sm }}>
-            {!selection.active && left + done > 0 ? (
-              <Button label="Select" kind="secondary" onPress={selection.start} />
-            ) : null}
+            {canSelect ? <Button label="Select" kind="secondary" onPress={selection.start} /> : null}
             <Button label="Add" onPress={() => setAdding(true)} />
           </View>
         ) : (
@@ -535,6 +535,8 @@ function Today() {
           userId={userId}
           itemsOf={(spaceId) => views[spaceId]?.items}
           onDrop={selection.drop}
+          menu={selection.menu}
+          onCloseMenu={selection.closeMenu}
         />
       ) : null}
       <QuickAdd

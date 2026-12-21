@@ -62,6 +62,7 @@ let origin = { x: 0, y: 0 };
 let intent: "scroll" | "swipe" | null = null;
 let scrolling = false;
 let mouse = false;
+let finger = false;
 const watchers = new Set<() => void>();
 
 /** Whether rows may start a swipe right now: not while a finger scrolls, and never for a mouse. */
@@ -83,10 +84,13 @@ function change(apply: () => void) {
 export const fingerMoved = () => intent !== null;
 /** What is pointing: a mouse never swipes a row (it has hover and a scroll wheel), touch and pen do. */
 export function pointerSeen(type: string) {
+  finger = type !== "mouse";
   change(() => {
     mouse = type === "mouse";
   });
 }
+/** Whether the last pointer was a finger or a pen. False before any pointer, as for a keyboard alone. */
+export const touching = () => finger;
 const settle = (next: "scroll" | "swipe" | null) => {
   intent = next;
   change(() => {

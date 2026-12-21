@@ -390,7 +390,13 @@ export function ItemRow({
    * Selecting several items: press and hold starts it (`onSelect`); while `active`, a tap selects
    * instead of opening. Leave out `onSelect` for items that can't be selected.
    */
-  selection?: { active: boolean; selected: boolean; onSelect?: () => void };
+  selection?: {
+    active: boolean;
+    selected: boolean;
+    onSelect?: () => void;
+    /** A right-click on the row (wide screens on the web). */
+    onMenu?: (e: { clientX: number; clientY: number; preventDefault: () => void }) => void;
+  };
   /**
    * Lets a touch screen swipe the row: right finishes it (like the circle), left shows Reschedule and
    * Delete. Leave out where the sheet isn't reachable, or for rows that aren't yours to change.
@@ -429,6 +435,8 @@ export function ItemRow({
     : null;
   const row = (
     <View
+      // The web reads this; React Native's types don't list it.
+      {...({ onContextMenu: selection?.onMenu } as object)}
       style={{
         flexDirection: "row",
         alignItems: "center",

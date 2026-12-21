@@ -11,6 +11,7 @@ import {
   swipeAllowed,
   touchEnded,
   touchedOutside,
+  touching,
   touchMoved,
   touchStarted,
   watchSwipeAllowed,
@@ -204,4 +205,15 @@ it("knows a finger that moved from one that holds still", () => {
   touchStarted(100, 100);
   expect(fingerMoved()).toBe(false);
   touchEnded();
+});
+
+it("tells a finger or pen from a mouse, for the right-click menu", () => {
+  for (const [type, finger] of [
+    ["touch", true],
+    ["pen", true],
+    ["mouse", false],
+  ] as const) {
+    pointerSeen(type);
+    expect(touching()).toBe(finger);
+  }
 });

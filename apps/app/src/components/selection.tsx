@@ -1,11 +1,13 @@
 import { newId } from "@buildpair/domain";
 import type { Item } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
+import { useIsFocused } from "expo-router";
 import { useRef, useState } from "react";
-import { Pressable, useWindowDimensions, View } from "react-native";
+import { Platform, Pressable, useWindowDimensions, View } from "react-native";
 import { moveItem } from "../lib/api";
 import { notesOnTheWay } from "../lib/notes";
 import {
+  allowed,
   duplicate,
   movable,
   moveAll,
@@ -15,19 +17,39 @@ import {
 } from "../lib/selection-actions";
 import { useShortcuts } from "../lib/shortcuts";
 import { useSpaces } from "../lib/spaces";
+import { touching } from "../lib/swipe";
 import { radius, space, useColors } from "../lib/theme";
 import { deleteLater, isTicked, notify, useHidden } from "../lib/ticks";
 import { getSync } from "../lib/use-space";
+import { ContextMenu } from "./context-menu";
 import { MoveList, PromptBox, WAIT_NOTES } from "./item-sheet";
 import { Icon, Sheet } from "./kit";
 import { NO_SCHEDULE, type Schedule, SchedulePanel } from "./schedule";
+import { useWide } from "./shell";
 import { Text } from "./text";
 import { Button } from "./ui";
 
-/** Which items are selected. Selecting starts with a press and hold, or the Select button on wide screens. */
+/** A right-click, as much of it as is used. */
+type MenuClick = { clientX: number; clientY: number; preventDefault: () => void };
+
+/**
+ * Which items are selected. Selecting starts with a press and hold, or on wide screens the Select button,
+ * X or a right-click, which also opens the menu (`menu` is where).
+ */
 export function useSelection() {
   const [active, setActive] = useState(false);
   const [picked, setPicked] = useState<Record<string, Picked>>({});
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const wide = useWide();
+  const openMenu = (p: Picked, e: MenuClick) => {
+    // A long press on a touch screen sends the same event. It keeps what it did before.
+    if (touching()) return;
+    e.preventDefault();
+    setActive(true);
+    // A selected row keeps the whole selection; any other becomes the selection by itself.
+    setPicked((current) => (current[p.item.id] ? current : { [p.item.id]: p }));
+    setMenu({ x: e.clientX, y: e.clientY });
+  };
   const toggle = (p: Picked) => {
     setActive(true);
     setPicked((current) => {
@@ -40,17 +62,25 @@ export function useSelection() {
   const clear = () => {
     setActive(false);
     setPicked({});
+    setMenu(null);
   };
   /** Take these out of the selection, keeping the rest. */
   const drop = (ids: string[]) =>
     setPicked((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !ids.includes(id))));
   /** Row props for one item. Only your own open items can be selected. */
-  const rowProps = (item: Item, spaceId: string, userId: string) => ({
-    active,
-    selected: Boolean(picked[item.id]),
-    onSelect: item.ownerId === userId && item.status === "open" ? () => toggle({ item, spaceId }) : undefined,
-  });
-  return { active, start: () => setActive(true), picked: Object.values(picked), rowProps, clear, drop };
+  const rowProps = (item: Item, spaceId: string, userId: string) => {
+    const mine = item.ownerId === userId && item.status === "open";
+    return {
+      active,
+      selected: Boolean(picked[item.id]),
+      onSelect: mine ? () => toggle({ item, spaceId }) : undefined,
+      onMenu:
+        mine && wide && Platform.OS === "web" ? (e: MenuClick) => openMenu({ item, spaceId }, e) : undefined,
+    };
+  };
+  const closeMenu = () => setMenu(null);
+  const start = () => setActive(true);
+  return { active, start, picked: Object.values(picked), rowProps, clear, drop, menu, closeMenu };
 }
 
 /**
@@ -69,6 +99,9 @@ export function SelectionBar(props: {
   itemsOf: (spaceId: string) => Record<string, Item> | undefined;
   /** Unpick the items that went through when others didn't, so trying again doesn't repeat them. */
   onDrop: (ids: string[]) => void;
+  /** Where the right-click menu is open, if it is. */
+  menu: { x: number; y: number } | null;
+  onCloseMenu: () => void;
 }) {
   const colors = useColors();
   const { picked, today } = props;
@@ -87,6 +120,9 @@ export function SelectionBar(props: {
   const dated = picked.filter((p) => p.item.kind !== "habit");
   const skippable = picked.filter((p) => p.item.kind !== "goal");
   const noUpdate = updateBlock(picked);
+  const can = allowed(picked);
+  // An earlier screen stays mounted under this one, and its selection must not answer keys from there.
+  const focused = useIsFocused();
   const show = (next: typeof open) => {
     setSheetProblem("");
     // A draft left behind must not end up on whichever item is picked next.
@@ -204,18 +240,45 @@ export function SelectionBar(props: {
     run(skippable, (item) => ({ type: "item.skip", payload: { itemId: item.id, on: today, reason: null } }));
   const wont = () =>
     run(picked, (item) => ({ type: "item.wont", payload: { itemId: item.id, reason: null } }));
+  // Every way to an action closes the right-click menu first.
+  const closing = (act: () => void) => () => {
+    props.onCloseMenu();
+    act();
+  };
+  // In the menu's order. The bar and the keys use the same entries, so they can't come to differ.
+  const actions = {
+    done: { label: "Done", hint: "D", enabled: can.done, run: closing(done) },
+    skip: { label: "Skip today", hint: "S", enabled: can.skip, run: closing(skip) },
+    wont: { label: "Won't do", hint: "W", enabled: can.wont, run: closing(wont) },
+    update: { label: "Update", hint: "U", enabled: can.update, run: closing(() => show("update")) },
+    move: { label: "Move", hint: "M", enabled: can.move, run: closing(() => show("move")) },
+    reschedule: {
+      label: "Reschedule",
+      hint: "R",
+      enabled: can.reschedule,
+      run: closing(() => show("reschedule")),
+    },
+    duplicate: { label: "Duplicate", enabled: can.duplicate, run: closing(copy) },
+    delete: { label: "Delete", hint: "⌫", enabled: can.delete, danger: true, run: closing(remove) },
+  };
+  const key = (a: { enabled: boolean; run: () => void }) => (a.enabled ? a.run : undefined);
   useShortcuts(
     {
-      d: n > 0 ? done : undefined,
-      s: skippable.length > 0 ? skip : undefined,
-      w: n > 0 ? wont : undefined,
-      r: dated.length > 0 ? () => show("reschedule") : undefined,
-      Backspace: n > 0 ? remove : undefined,
-      Delete: n > 0 ? remove : undefined,
-      Escape: props.onClear,
+      d: key(actions.done),
+      s: key(actions.skip),
+      w: key(actions.wont),
+      u: key(actions.update),
+      m: key(actions.move),
+      r: key(actions.reschedule),
+      Backspace: key(actions.delete),
+      Delete: key(actions.delete),
+      x: props.onClear,
+      // With the menu open, Escape closes it and leaves the selection.
+      Escape: props.menu ? props.onCloseMenu : props.onClear,
     },
     // A sheet takes the keys over: Escape closes it and leaves the selection.
-    !open,
+    !open && focused,
+    Boolean(props.menu),
   );
 
   const action = (label: string, enabled: boolean, onPress: () => void, key?: string, name?: string) => (
@@ -243,9 +306,9 @@ export function SelectionBar(props: {
       </View>
     </Pressable>
   );
-  const move = action("Move", n > 0, () => show("move"));
+  const move = action("Move", can.move, actions.move.run, "M");
   const more = action("•••", n > 0, () => show("more"), undefined, "More actions");
-  const reschedule = () => show("reschedule");
+  const reschedule = actions.reschedule.run;
 
   return (
     <>
@@ -293,14 +356,14 @@ export function SelectionBar(props: {
             </Text>
           </View>
           <View style={{ flexDirection: "row", justifyContent: props.wide ? "flex-end" : "space-between" }}>
-            {action("Done", n > 0, done, "D")}
-            {action(props.wide ? "Skip today" : "Skip", skippable.length > 0, skip, "S")}
-            {action("Won't do", n > 0, wont, "W")}
+            {action("Done", can.done, actions.done.run, "D")}
+            {action(props.wide ? "Skip today" : "Skip", can.skip, actions.skip.run, "S")}
+            {action("Won't do", can.wont, actions.wont.run, "W")}
             {props.wide ? (
               <>
-                {action("Update", !noUpdate, () => show("update"), undefined, noUpdate ?? undefined)}
+                {action("Update", can.update, actions.update.run, "U", noUpdate ?? undefined)}
                 {move}
-                {action("Reschedule", dated.length > 0, reschedule, "R")}
+                {action("Reschedule", can.reschedule, reschedule, "R")}
               </>
             ) : (
               move
@@ -309,6 +372,14 @@ export function SelectionBar(props: {
           </View>
         </View>
       </View>
+      {props.menu && focused ? (
+        <ContextMenu
+          label={`Actions for ${n} ${n === 1 ? "item" : "items"}`}
+          at={props.menu}
+          actions={Object.values(actions)}
+          onClose={props.onCloseMenu}
+        />
+      ) : null}
       {open === "reschedule" ? (
         <Reschedule
           count={dated.length}

@@ -3,7 +3,7 @@ import { Command, type Item } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
 import { describe, expect, it } from "vitest";
 import { notesOnTheWay, trackNotesSave } from "./notes";
-import { copyTitle, duplicate, moveAll, type Picked, updateBlock } from "./selection-actions";
+import { allowed, copyTitle, duplicate, moveAll, type Picked, updateBlock } from "./selection-actions";
 
 const item = (over: Partial<Item> = {}): Item => ({
   id: newId(),
@@ -204,5 +204,23 @@ describe("notes on their way", () => {
     expect(notesOnTheWay("item-1", new Set(["change-1"]))).toBe(true);
     expect(notesOnTheWay("item-1", new Set())).toBe(false);
     expect(notesOnTheWay("item-2", new Set(["change-1"]))).toBe(false);
+  });
+});
+
+describe("what a selection allows", () => {
+  it("offers nothing but Update's refusal when nothing is picked", () => {
+    expect(Object.values(allowed([]))).not.toContain(true);
+  });
+  it("allows Update (U) only for exactly one shared item, and Move (M) for any selection", () => {
+    expect(allowed(pick(item()))).toMatchObject({ update: true, move: true });
+    expect(allowed(pick(item({ visibility: "owner" })))).toMatchObject({ update: false, move: true });
+    expect(allowed(pick(item(), item()))).toMatchObject({ update: false, move: true });
+  });
+  it("skips no goals and reschedules no habits, unless something else is picked with them", () => {
+    const goal = item({ kind: "goal" });
+    const habit = item({ kind: "habit", timesPerWeek: 3 });
+    expect(allowed(pick(goal))).toMatchObject({ skip: false, reschedule: true });
+    expect(allowed(pick(habit))).toMatchObject({ skip: true, reschedule: false });
+    expect(allowed(pick(goal, habit))).toMatchObject({ skip: true, reschedule: true });
   });
 });
