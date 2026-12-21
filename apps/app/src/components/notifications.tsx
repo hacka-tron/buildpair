@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Pressable, View } from "react-native";
 import { authClient } from "../lib/auth";
 import { disablePush, enablePush, refreshPush, usePush } from "../lib/push";
@@ -27,12 +27,19 @@ export function ReminderNotifications({ reminder, passed }: { reminder: boolean;
   const colors = useColors();
   const { userId, push } = usePushFor();
   const line = (text: string) => <Text style={{ fontSize: 12, color: colors.sub }}>{text}</Text>;
+  const offer = useRef<unknown>(null);
+  const offered = reminder && push.kind === "ask";
+  // The sheet scrolls, and the offer comes in under the choices, which may be at its edge: bring it into view.
+  useEffect(() => {
+    const el = offer.current as { scrollIntoView?: (o: object) => void } | null;
+    if (offered) el?.scrollIntoView?.({ block: "nearest" });
+  }, [offered]);
   if (push.kind === "on") return passed ? line("That time has already passed.") : null;
   return (
     <View style={{ gap: space.xs }}>
       {line(passed ? "That time has already passed." : "Reminders show while Buildpair is open.")}
-      {reminder && push.kind === "ask" ? (
-        <View style={{ gap: space.xs }}>
+      {offered ? (
+        <View ref={offer as never} style={{ gap: space.xs }}>
           {line("Notifications arrive when Buildpair is closed.")}
           <Pressable
             onPress={() => void enablePush(userId)}

@@ -118,11 +118,12 @@ export function createPush(env: PushEnv) {
   /** Work out what to show. Never asks the browser anything. */
   async function refresh(userId: string): Promise<void> {
     const mine = ++turn;
-    if (!userId || !env.supported())
-      return void set({ kind: userId ? "unsupported" : "hidden", busy: false });
+    if (!userId) return void set({ kind: "hidden", busy: false });
+    // Where the server has no key nothing is shown at all, not even that this browser can't.
     const k = await serverKey(userId);
     if (mine !== turn) return;
     if (!k) return void set({ kind: "hidden" });
+    if (!env.supported()) return void set({ kind: "unsupported", busy: false });
     const permission = env.permission();
     if (permission === "denied") return void set({ kind: "blocked" });
     const sub = permission === "granted" ? await current() : null;

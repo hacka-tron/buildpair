@@ -12,4 +12,3 @@ https://:worker.:subdomain.workers.dev/*
 # notifications only and caches nothing.
 /sw.js
   Cache-Control: no-cache
-  Content-Type: text/javascript; charset=utf-8

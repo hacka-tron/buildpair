@@ -93,6 +93,10 @@ describe("what is offered", () => {
     const a = browser({ supported: false });
     await a.push.refresh("maya");
     expect(a.push.getState().kind).toBe("unsupported");
+    // Where the server has no key it is not even said.
+    const off = browser({ supported: false, key: null });
+    await off.push.refresh("maya");
+    expect(off.push.getState().kind).toBe("hidden");
     const d = browser({ permission: "denied" });
     await d.push.refresh("maya");
     expect(d.push.getState().kind).toBe("blocked");
