@@ -1,5 +1,5 @@
 // The "tick a to-do" demo on the landing page. Nothing here is saved or sent anywhere.
-// The page reads fine without it: the buttons are plain buttons and the starting state is in the HTML.
+// Without it the page is a still picture of the starting state: the buttons are disabled in the HTML and turned on here.
 (() => {
   const still = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -30,6 +30,7 @@
     };
 
     for (const todo of todos) {
+      todo.disabled = false;
       todo.addEventListener("click", () => {
         const on = todo.getAttribute("aria-pressed") !== "true";
         todo.setAttribute("aria-pressed", String(on));

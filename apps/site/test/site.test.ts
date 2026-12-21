@@ -96,6 +96,24 @@ describe("landing site", () => {
       expect(html).toContain("/try.js");
     });
 
+    it("does nothing misleading without a script", async () => {
+      const html = await page();
+      const todos = html.match(/<button[^>]*class="todo"[^>]*>/g) ?? [];
+      expect(todos).toHaveLength(5);
+      for (const todo of todos) expect(todo).toMatch(/\sdisabled[\s>]/);
+      // The form's first submit button is the one Enter uses. Disabled, it can't put the email in the URL.
+      expect(html.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).toMatch(/\sdisabled[\s>]/);
+      expect(html).toContain("<noscript>");
+      for (const script of ["/try.js", "/signup.js"])
+        expect(await page(script)).toContain(".disabled = false");
+    });
+
+    it("announces the reply and keeps the hint out of the to-do's name", async () => {
+      const html = await page();
+      expect(html).toMatch(/<section class="notes"[^>]*aria-live="polite"/);
+      expect(html).not.toMatch(/class="hint"(?! aria-hidden="true")/);
+    });
+
     it("keeps the link preview tags", async () => {
       const html = await page();
       expect(html).toContain('property="og:title" content="Buildpair"');

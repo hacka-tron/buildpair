@@ -22,6 +22,9 @@
   let resendAt = 0;
   let busy = false;
 
+  // Disabled in the HTML, so that without this script Enter can't send the form (and put the email in the address bar).
+  steps.details.querySelector('button[type="submit"]').disabled = false;
+
   for (const a of document.querySelectorAll("[data-app-link]")) a.href = config.appUrl;
   if (config.googleEnabled) for (const el of document.querySelectorAll("[data-google]")) el.hidden = false;
   for (const a of document.querySelectorAll("[data-focus-signup]")) {
