@@ -35,6 +35,56 @@ describe("SpaceSync", () => {
     expect(maya.sync.getSnapshot().view.seq).toBe(room.state.seq);
   });
 
+  it("names a waiting line by the line's own id, until it went through", async () => {
+    const room = new FakeRoom(["maya"]);
+    const maya = device(room, "maya");
+    await maya.sync.start();
+    await settle();
+    maya.transport.goOffline();
+    const messageId = newId();
+    const reflectionId = newId();
+    maya.sync.dispatch({ type: "message.send", payload: { messageId, body: "hi" } });
+    maya.sync.dispatch({
+      type: "reflection.post",
+      payload: { messageId: reflectionId, wins: "shipped", blockers: "", next: "" },
+    });
+    // A change to a line that exists doesn't make that line look unsent.
+    const reaction = maya.sync.dispatch({ type: "reaction.toggle", payload: { messageId, emoji: "🔥" } });
+    expect(reaction.ok).toBe(true);
+    const waiting = maya.sync.getSnapshot().pendingIds;
+    expect([...waiting]).toEqual([messageId, reflectionId, reaction.ok ? reaction.id : ""]);
+    for (const m of maya.sync.getSnapshot().view.messages) expect(waiting.has(m.id)).toBe(true);
+    maya.transport.goOnline();
+    await settle();
+    expect(maya.sync.getSnapshot().pendingIds.size).toBe(0);
+  });
+
+  it("stops naming a waiting line the server turns down", async () => {
+    const room = new FakeRoom(["maya", "jordan"]);
+    const maya = device(room, "maya");
+    await maya.sync.start();
+    await settle();
+    maya.transport.goOffline();
+    const messageId = newId();
+    maya.sync.dispatch({ type: "nudge.send", payload: { messageId, targetId: "jordan" } });
+    expect(maya.sync.getSnapshot().pendingIds.has(messageId)).toBe(true);
+    // Jordan leaves meanwhile, so the nudge can't go out any more.
+    room.commit([
+      {
+        type: "member.removed",
+        actorId: "jordan",
+        commandId: null,
+        at: "2026-10-10T10:00:00.000Z",
+        payload: { userId: "jordan" },
+      },
+    ]);
+    maya.transport.goOnline();
+    await settle();
+    expect(maya.sync.getSnapshot().error).not.toBeNull();
+    expect(maya.sync.getSnapshot().pendingIds.size).toBe(0);
+    expect(maya.sync.getSnapshot().view.messages.some((m) => m.id === messageId)).toBe(false);
+  });
+
   it("queues changes while offline and sends them once, in order, after reconnecting", async () => {
     const room = new FakeRoom(["maya", "jordan"]);
     const maya = device(room, "maya");

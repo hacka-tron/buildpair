@@ -849,7 +849,7 @@ function MessageRow(props: {
                     {"\u2002"}
                   </Text>
                 )}
-                {time}
+                {clockTime(m.createdAt)}
               </Text>
             ) : null}
             {/* Only the message itself (not the whole row) brings up the bar. */}
@@ -888,8 +888,7 @@ function MessageRow(props: {
               ))}
             </View>
             {reactions}
-            {/* The first line of a run says it in its header; the ones after it say it here. */}
-            {props.pending && !props.first ? <StillSending /> : null}
+            {props.pending ? <StillSending /> : null}
           </View>
         </View>
       </Pressable>
