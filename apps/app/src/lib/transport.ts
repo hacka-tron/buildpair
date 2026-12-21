@@ -175,7 +175,7 @@ class SpaceConnection implements Connection {
         let after = msg.afterSeq;
         while (generation === this.generation) {
           const batch = await api<{ after: number; upTo: number; more?: boolean; events: SpaceEvent[] }>(
-            `/spaces/${this.spaceId}/events?after=${after}&v=${PROTOCOL_VERSION}`,
+            `/spaces/${this.spaceId}/events?after=${after}&from=${msg.afterSeq}&v=${PROTOCOL_VERSION}`,
             { as: this.userId },
           );
           if (generation !== this.generation) return;

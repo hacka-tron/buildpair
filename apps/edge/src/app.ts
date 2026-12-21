@@ -670,7 +670,10 @@ app.get("/spaces/:id/events", async (c) => {
   const v = Number(c.req.query("v"));
   if (!Number.isInteger(v) || v < MIN_PROTOCOL_VERSION || v > PROTOCOL_VERSION)
     return c.json(err("update_required", "Please update Buildpair to keep syncing."), 426);
-  const batch = await room(c.env, c.req.param("id")).eventsAfter(after, c.get("userId"));
+  // Later pages of one catch-up name where it began (older apps leave it out).
+  const fromQuery = Number(c.req.query("from"));
+  const from = Number.isInteger(fromQuery) && fromQuery >= 0 && fromQuery <= after ? fromQuery : after;
+  const batch = await room(c.env, c.req.param("id")).eventsAfter(after, c.get("userId"), from);
   if (!batch) return c.json(err("not_found", "Space not found."), 404);
   return c.json(batch);
 });

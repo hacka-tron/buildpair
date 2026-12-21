@@ -902,21 +902,69 @@ export class SpaceRoom extends DurableObject<Env> {
     return at < Infinity ? this.ctx.storage.setAlarm(at) : this.ctx.storage.deleteAlarm();
   }
 
-  /** Everything after `afterSeq` that this person may see. */
+  /**
+   * Everything after `afterSeq` that this person may see. `from` is where the whole catch-up began (a long one
+   * is read in pages), and `pinned` the state it is judged against, so every page agrees with the first.
+   */
   async eventsAfter(
     afterSeq: number,
     userId: string,
+    from = afterSeq,
+    pinned?: SpaceState,
   ): Promise<{ after: number; upTo: number; more: boolean; events: SpaceEvent[] } | null> {
-    const state = this.load();
+    const state = pinned ?? this.load();
     if (!state.members[userId]) return null;
-    const events = this.readLog(afterSeq, MAX_EVENTS_PER_BATCH);
+    const events = this.readLog(afterSeq, MAX_EVENTS_PER_BATCH).filter((e) => e.seq <= state.seq);
     const upTo = events.length === MAX_EVENTS_PER_BATCH ? events.at(-1)!.seq : state.seq;
     return {
       after: afterSeq,
       upTo,
       more: upTo < state.seq,
-      events: events.filter((e) => canSee(state, userId, e)),
+      events: events
+        .filter((e) => canSee(state, userId, e))
+        .flatMap((e) => this.onlyWhatTheyHad(state, userId, e, from)),
     };
+  }
+
+  /**
+   * "Went private" names item IDs, so it goes only to a person whose device held the item: it was shared when
+   * their catch-up began. Someone who joined later, or starts over, never had it and is told nothing. An item
+   * that is shared again by now needs no care, because its owner's sharing brings it back whole.
+   */
+  private onlyWhatTheyHad(state: SpaceState, userId: string, e: SpaceEvent, from: number): SpaceEvent[] {
+    if (e.type !== "item.visibility" || e.payload.visibility !== "owner" || e.actorId === userId) return [e];
+    const itemIds = e.payload.itemIds.filter((id) => {
+      const item = state.items[id];
+      return item?.visibility === "space" || item?.ownerId === userId || this.sharedAt(id, from);
+    });
+    if (itemIds.length === 0) return [];
+    return [itemIds.length === e.payload.itemIds.length ? e : { ...e, payload: { ...e.payload, itemIds } }];
+  }
+
+  /** Whether the item was shared with the space as of event `seq`, read from the log. */
+  private sharedAt(itemId: string, seq: number): boolean {
+    const rows = this.ctx.storage.sql
+      .exec<{ type: string; payload: string }>(
+        `SELECT type, payload FROM events WHERE seq <= ? AND payload LIKE ?
+           AND type IN ('item.created', 'item.arrived', 'item.visibility', 'item.moved', 'item.deleted')
+         ORDER BY seq DESC`,
+        seq,
+        `%${itemId}%`,
+      )
+      .toArray();
+    for (const { type, payload } of rows) {
+      const p = JSON.parse(payload) as Record<string, unknown>;
+      if (type === "item.created") {
+        const item = p.item as { id: string; visibility: string };
+        if (item.id === itemId) return item.visibility === "space";
+      } else if (type === "item.arrived") {
+        const item = (p.items as { id: string; visibility: string }[]).find((i) => i.id === itemId);
+        if (item) return item.visibility === "space";
+      } else if ((p.itemIds as string[]).includes(itemId)) {
+        return type === "item.visibility" && p.visibility === "space";
+      }
+    }
+    return false;
   }
 
   // --- Live connections ---
@@ -952,13 +1000,15 @@ export class SpaceRoom extends DurableObject<Env> {
           return;
         }
         let after = msg.afterSeq;
-        // Send everything missed, in batches.
+        // Send everything missed, in batches, all judged against the state as the catch-up began. Whatever
+        // happens meanwhile reaches this socket as live events.
+        const pinned = this.load();
         for (;;) {
-          const batch = await this.eventsAfter(after, userId);
+          const batch = await this.eventsAfter(after, userId, msg.afterSeq, pinned);
           if (!batch) return;
           const { more: _, ...events } = batch;
           this.send(ws, { t: "events", ...events });
-          if (batch.upTo >= this.load().seq) break;
+          if (batch.upTo >= pinned.seq) break;
           after = batch.upTo;
         }
         return;
