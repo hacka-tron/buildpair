@@ -249,7 +249,7 @@ export function Chat(props: {
               <Text style={{ fontSize: 14, color: colors.sub, textAlign: "center", padding: space.xl }}>
                 No messages yet. Say hello, or tick something off to post it here.
               </Text>
-            ) : null
+            ) : undefined
           }
           renderItem={({ item: r }) =>
             r.kind === "day" ? (
