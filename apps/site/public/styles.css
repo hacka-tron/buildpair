@@ -397,6 +397,16 @@ a:hover {
     width: 100%;
   }
 }
+/* With name and password open, the email gets the full width, and the headline stays where it was. */
+.fields:not([hidden]) + .pill {
+  flex-direction: column;
+}
+.fields:not([hidden]) + .pill .pill-btn {
+  width: 100%;
+}
+.hero:has(.fields:not([hidden])) {
+  align-items: flex-start;
+}
 .fields {
   display: grid;
   gap: 6px;
@@ -603,6 +613,16 @@ a:hover {
 }
 .todo[aria-pressed="true"] .hint {
   display: none;
+}
+/* Without a script nothing can be ticked, so nothing asks for it. */
+@media (scripting: none) {
+  .todo {
+    cursor: default;
+  }
+  .hint,
+  .note.nudge {
+    display: none;
+  }
 }
 .todo .label {
   flex: 1;
