@@ -43,6 +43,7 @@ import { effectFor } from "../../lib/celebrate";
 import { runs } from "../../lib/chat";
 import { ago, dueLabel, localToday, peopleLine } from "../../lib/format";
 import { nudgeLine } from "../../lib/nudge";
+import { onRequestsChanged } from "../../lib/request-notices";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
 import { sparkFor, sparkLabel } from "../../lib/spark";
 import { nudgeFor } from "../../lib/supporting";
@@ -1629,11 +1630,20 @@ function InviteSheet(props: {
   const [requests, setRequests] = useState<JoinRequest[]>([]);
   const [answering, setAnswering] = useState("");
   const { spaceId, isOwner, visible } = props;
+  // Read when the sheet opens, and again on every notice for this space (or after a reconnect, which names none).
   useEffect(() => {
     if (!visible || !isOwner) return;
-    listRequests(spaceId)
-      .then((r) => setRequests(r.requests))
-      .catch((e: Error) => setError(e.message));
+    const load = () =>
+      listRequests(spaceId)
+        .then((r) => setRequests(r.requests))
+        .catch((e: Error) => setError(e.message));
+    load();
+    const off = onRequestsChanged((id) => {
+      if (!id || id === spaceId) load();
+    });
+    return () => {
+      off();
+    };
   }, [spaceId, isOwner, visible]);
   const make = async () => {
     setBusy(true);

@@ -1,5 +1,6 @@
 import { SpaceSync } from "@buildpair/sync";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { requestsChanged } from "./request-notices";
 import { clearCopies, spaceStorage } from "./storage";
 import { connectInbox, setLive, spaceTransport } from "./transport";
 import { connectReads, mergeReads } from "./unread";
@@ -53,8 +54,11 @@ export function useInbox(userId: string) {
     const stop = connectInbox(userId, {
       onPoke: (spaceId, seq) => forSpace(spaceId)?.catchUp(seq),
       onReads: (reads, all) => mergeReads(userId, reads, all),
+      onRequests: requestsChanged,
       onOpen: (send) => {
         connectReads(userId, send);
+        // Notices may have been missed while away.
+        requestsChanged();
         for (const [key, s] of syncs) if (key.startsWith(`${userId}:`)) s.catchUp();
       },
     });
