@@ -7,7 +7,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, View } fr
 import { Chat } from "../../components/chat";
 import { GoalCard, GoalStrip } from "../../components/goal";
 import { ItemSheet } from "../../components/item-sheet";
-import { Avatar, Faces, Icon, ItemRow, Sheet, SpaceTile } from "../../components/kit";
+import { Avatar, BlockedNotice, Faces, Icon, ItemRow, Sheet, SpaceTile } from "../../components/kit";
 import { EndingEditor } from "../../components/nudge";
 import { ProfileSummary } from "../../components/profile-summary";
 import { SelectionBar, useSelection } from "../../components/selection";
@@ -37,7 +37,7 @@ import { shownSymbol } from "../../lib/symbols";
 import { radius, space, useColors } from "../../lib/theme";
 import { deleteItem, notify, toggle, useHeld, useHidden } from "../../lib/ticks";
 import { markRead, useReadAtOpen } from "../../lib/unread";
-import { useSpace } from "../../lib/use-space";
+import { useVisibleSpace } from "../../lib/visible-spaces";
 
 export default function SpaceScreen() {
   const colors = useColors();
@@ -52,7 +52,10 @@ export default function SpaceScreen() {
   const today = localToday();
   const { data: session } = authClient.useSession();
   const userId = session?.user.id ?? "";
-  const { sync, view, pendingIds, connected, online, typing, error } = useSpace(id, userId);
+  const { sync, view, pendingIds, connected, online, typing, error, blocksKnown } = useVisibleSpace(
+    id,
+    userId,
+  );
   const { spaces, gone } = useSpaces();
   const summary = spaces?.find((s) => s.id === id);
   const name = view.name || summary?.name || "";
@@ -113,8 +116,9 @@ export default function SpaceScreen() {
   const readAt = useReadAtOpen(id, userId, view.seq > 0);
   const lastSeq = view.messages.at(-1)?.seq ?? 0;
   useEffect(() => {
-    if (view.seq > 0 && readAt.settled) markRead(id, lastSeq);
-  }, [id, lastSeq, view.seq, readAt.settled]);
+    // Not while we don't know who is blocked: the lines left out would be marked as read too.
+    if (view.seq > 0 && readAt.settled && blocksKnown) markRead(id, lastSeq);
+  }, [id, lastSeq, view.seq, readAt.settled, blocksKnown]);
   /** The person whose sheet is open (report, block, remove), and the message being reported if any. */
   const [person, setPerson] = useState<{ userId: string; messageId?: string } | null>(null);
   const [peopleOpen, setPeopleOpen] = useState(false);
@@ -233,7 +237,7 @@ export default function SpaceScreen() {
       focusOnOpen={focusBox.current}
       header={wide ? undefined : itemsPanel}
       empty={
-        view.seq > 0 && members.length === 1 && members[0]?.userId === userId ? (
+        view.seq > 0 && blocksKnown && members.length === 1 && members[0]?.userId === userId ? (
           <EmptySpace
             wide={wide}
             hasItems={items.length > 0}
@@ -257,18 +261,27 @@ export default function SpaceScreen() {
   );
 
   const problem = error?.reason ?? notice;
-  const errorBar = problem ? (
-    <Pressable
-      onPress={() => {
-        sync.dismissError();
-        setNotice("");
-      }}
-      accessibilityRole="button"
-      style={{ paddingVertical: space.sm, paddingHorizontal: space.lg, backgroundColor: colors.dangerBg }}
-    >
-      <ErrorText>{problem} Tap to dismiss.</ErrorText>
-    </Pressable>
-  ) : null;
+  const errorBar = (
+    <>
+      {blocksKnown ? null : (
+        <View style={{ paddingVertical: space.sm, paddingHorizontal: space.lg }}>
+          <BlockedNotice />
+        </View>
+      )}
+      {problem ? (
+        <Pressable
+          onPress={() => {
+            sync.dismissError();
+            setNotice("");
+          }}
+          accessibilityRole="button"
+          style={{ paddingVertical: space.sm, paddingHorizontal: space.lg, backgroundColor: colors.dangerBg }}
+        >
+          <ErrorText>{problem} Tap to dismiss.</ErrorText>
+        </Pressable>
+      ) : null}
+    </>
+  );
 
   const inviteSheet = (
     <InviteSheet

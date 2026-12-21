@@ -181,16 +181,19 @@ export function useUnread(
   views: Record<string, SpaceState | undefined>,
   userId: string,
   blocked: ReadonlySet<string>,
+  /** False while we don't know who is blocked: nothing counts as new, and no space is marked as read from now. */
+  known = true,
 ): ReadonlySet<string> {
   const positions = useReadPositions(userId);
   useEffect(() => {
-    if (owner !== userId || !ready || !synced) return;
+    if (!known || owner !== userId || !ready || !synced) return;
     for (const id of ids) {
       const v = views[id];
       if (v && v.seq > 0 && positions[id] === undefined)
         startReading(id, latestFromOthers(v, userId, blocked));
     }
-  }, [ids, views, userId, blocked, positions]);
+  }, [ids, views, userId, blocked, positions, known]);
+  if (!known) return new Set();
   return new Set(ids.filter((id) => isUnread(positions[id], views[id], userId, blocked)));
 }
 

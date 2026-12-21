@@ -1,19 +1,20 @@
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
-import { Avatar, type HoverState, SectionHeader, UnreadDot } from "../components/kit";
+import { Avatar, BlockedNotice, type HoverState, SectionHeader, UnreadDot } from "../components/kit";
 import { QuietCard } from "../components/people";
 import { PageHeader, pageStyle, Shell, useWide } from "../components/shell";
 import { Text } from "../components/text";
 import { ErrorText } from "../components/ui";
 import { authClient } from "../lib/auth";
-import { useBlocked } from "../lib/blocks";
+import { useBlockedState } from "../lib/blocks";
 import { ago } from "../lib/format";
 import { quietFor } from "../lib/people";
-import { useSpaces, useSpaceViews } from "../lib/spaces";
+import { useSpaces } from "../lib/spaces";
 import { checkIns, supportedRows } from "../lib/supporting";
 import { space, useColors } from "../lib/theme";
 import { useUnread } from "../lib/unread";
+import { useVisibleViews } from "../lib/visible-spaces";
 
 /** Spaces other people share with you, and who could use a check-in. */
 export default function Supporting() {
@@ -22,11 +23,11 @@ export default function Supporting() {
   const { data: session } = authClient.useSession();
   const userId = session?.user.id ?? "";
   const { spaces, error } = useSpaces();
-  const blocked = useBlocked();
+  const { blocked, loaded: blocksKnown } = useBlockedState();
   const theirs = useMemo(() => (spaces ?? []).filter((s) => s.role === "supporter"), [spaces]);
   const ids = useMemo(() => theirs.map((s) => s.id), [theirs]);
-  const views = useSpaceViews(ids, userId);
-  const unread = useUnread(ids, views, userId, blocked);
+  const views = useVisibleViews(ids, userId);
+  const unread = useUnread(ids, views, userId, blocked, blocksKnown);
   const [collapsed, setCollapsed] = useState(false);
   const quiet = checkIns(theirs, views);
   const rows = supportedRows(theirs, views, userId, blocked);
@@ -40,6 +41,7 @@ export default function Supporting() {
       <ScrollView contentContainerStyle={pageStyle(wide)}>
         <PageHeader title="Supporting" sub="Spaces other people share with you" />
         <ErrorText>{error}</ErrorText>
+        {blocksKnown ? null : <BlockedNotice />}
         {spaces && rows.length === 0 ? (
           <Text style={{ fontSize: 15, color: colors.sub, lineHeight: 21 }}>
             Nobody has shared a space with you yet. When someone sends you an invite link and lets you in,
@@ -117,7 +119,11 @@ export default function Supporting() {
                       </Text>
                     )}
                     <Text numberOfLines={1} style={{ fontSize: 14, color: colors.sub }}>
-                      {r.last ? lastLine(r.lastBy, r.last.kind, r.last.body) : "Nothing here yet"}
+                      {r.last
+                        ? lastLine(r.lastBy, r.last.kind, r.last.body)
+                        : blocksKnown
+                          ? "Nothing here yet"
+                          : ""}
                     </Text>
                   </View>
                 </Pressable>
