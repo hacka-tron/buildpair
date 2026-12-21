@@ -60,7 +60,7 @@ export default function Activity() {
               backgroundColor: hovered ? colors.hover : "transparent",
             })}
           >
-            <SpaceTile name={e.spaceName} size={36} />
+            <SpaceTile id={e.spaceId} symbol={e.symbol} size={36} />
             <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
               {e.kind === "requests" ? (
                 <Text style={{ fontSize: 14, color: colors.ink }}>

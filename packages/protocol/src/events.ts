@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { LocalDate, TimeOfDay, Timestamp, Ulid, UserId } from "./ids";
 import { Item, Member, Message, Repeat, SpaceColor, StoredEnding, Visibility } from "./model";
+import { SpaceSymbol } from "./symbol";
 
 const ev = <T extends string, P extends z.ZodType>(type: T, payload: P) =>
   z.object({
@@ -21,6 +22,7 @@ export const SpaceEdited = ev(
       name: z.string().min(1).max(60).optional(),
       purpose: z.string().min(1).max(280).optional(),
       color: SpaceColor.nullable().optional(),
+      symbol: SpaceSymbol.nullable().optional(),
     }),
   }),
 );

@@ -217,7 +217,15 @@ function makeLog(seed: number, steps: number): SpaceEvent[] {
       ],
       [
         "space.edit",
-        r.pick([{ name: `Home ${n}` }, { purpose: `P ${n}` }, { color: "teal" }, { color: null }]),
+        r.pick([
+          { name: `Home ${n}` },
+          { purpose: `P ${n}` },
+          { color: "teal" },
+          { color: null },
+          { symbol: { kind: "icon", name: "leaf" } },
+          { symbol: { kind: "emoji", value: "💪" } },
+          { symbol: null },
+        ]),
       ],
       ["item.visibility", { itemId: itemId(), visibility: r.pick(["space", "owner"]) }],
       ["item.complete", { itemId: itemId(), on: day(d - r.int(3)) }],

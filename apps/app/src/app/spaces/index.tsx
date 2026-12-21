@@ -106,7 +106,7 @@ export default function Spaces() {
               backgroundColor: hovered ? colors.surface : "transparent",
             })}
           >
-            <SpaceTile name={s.name} size={44} />
+            <SpaceTile id={s.id} symbol={s.symbol} size={48} />
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
                 <Text style={{ flexShrink: 1, fontSize: 16, fontWeight: "700", color: colors.ink }}>

@@ -1,8 +1,10 @@
+import type { SpaceSymbol } from "@buildpair/protocol";
 import { router, useIsFocused } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Modal, Pressable, View } from "react-native";
 import { authClient } from "../lib/auth";
 import { useSpaces, useSpaceViews } from "../lib/spaces";
+import { shownSymbol } from "../lib/symbols";
 import { space, useColors } from "../lib/theme";
 import { Icon, type IconName, SpaceTile } from "./kit";
 import { Text, TextInput } from "./text";
@@ -14,6 +16,7 @@ interface Command {
   icon?: IconName;
   spaceId?: string;
   spaceName?: string;
+  symbol?: SpaceSymbol | null;
   run: () => void;
 }
 
@@ -92,6 +95,7 @@ export function CommandPalette() {
         group: "Spaces",
         spaceId: s.id,
         spaceName: s.name,
+        symbol: shownSymbol(s.symbol, views[s.id]),
         run: go({ pathname: "/spaces/[id]", params: { id: s.id } }),
       });
     for (const s of spaces ?? []) {
@@ -104,6 +108,7 @@ export function CommandPalette() {
           group: "Items",
           spaceId: s.id,
           spaceName: view?.name || s.name,
+          symbol: shownSymbol(s.symbol, view),
           run: go({ pathname: "/spaces/[id]", params: { id: s.id, item: item.id } }),
         });
       }
@@ -211,7 +216,7 @@ export function CommandPalette() {
                   {c.icon ? (
                     <Icon name={c.icon} size={16} color={colors.sub} />
                   ) : (
-                    <SpaceTile name={c.spaceName ?? c.label} size={16} />
+                    <SpaceTile id={c.spaceId ?? c.key} symbol={c.symbol} size={16} />
                   )}
                   <Text
                     numberOfLines={1}

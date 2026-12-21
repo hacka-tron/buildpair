@@ -242,7 +242,7 @@ function Sidebar({ active }: { active: Section }) {
               backgroundColor: activeSpace === s.id ? colors.navOn : hovered ? colors.hover : "transparent",
             })}
           >
-            <SpaceTile name={s.name} size={24} />
+            <SpaceTile id={s.id} symbol={s.symbol} size={24} />
             <Text
               style={{
                 flex: 1,

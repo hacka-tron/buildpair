@@ -70,7 +70,7 @@ export default function Supporting() {
                       backgroundColor: colors.tint,
                     }}
                   >
-                    <SpaceTile name={q.spaceName} size={36} />
+                    <SpaceTile id={q.spaceId} symbol={q.symbol} size={36} />
                     <Text style={{ flex: 1, fontSize: 14, color: colors.ink, lineHeight: 20 }}>
                       <Text style={{ fontWeight: "700" }}>{q.ownerName}</Text> · {q.spaceName} has been quiet
                       for {q.quietDays} days
@@ -98,7 +98,7 @@ export default function Supporting() {
               backgroundColor: hovered ? colors.hover : "transparent",
             })}
           >
-            <SpaceTile name={r.spaceName} size={44} />
+            <SpaceTile id={r.spaceId} symbol={r.symbol} size={44} />
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
                 <Text style={{ flexShrink: 1, fontSize: 16, fontWeight: "700", color: colors.ink }}>

@@ -76,6 +76,8 @@ export const spaces = sqliteTable("spaces", {
   purpose: text("purpose").notNull(),
   /** Picked by the owner (a SpaceColor name); null means the automatic color. */
   color: text("color"),
+  /** The owner's pick as `icon:<name>` or `emoji:<emoji>` (see `symbolToText`); null means the automatic one. */
+  symbol: text("symbol"),
   ownerId: text("owner_id")
     .notNull()
     .references(() => user.id),
@@ -201,6 +203,8 @@ export const listings = sqliteTable(
       .references(() => user.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     purpose: text("purpose").notNull(),
+    /** The same text as `spaces.symbol`; null means the automatic one. */
+    symbol: text("symbol"),
     ownerName: text("owner_name").notNull(),
     /** JSON array of { title, kind } for up to five shared open goals and habits. */
     goals: text("goals").notNull(),
