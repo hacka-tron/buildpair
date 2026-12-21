@@ -103,7 +103,8 @@ export function forgetPlan(
     )
       gone.add(e.payload.message.id);
   }
-  // The latest visibility change of each leaving item.
+  // An item's latest visibility change stays, as IDs only, when it was "went private", so a device that was
+  // offline still removes the item.
   const latest = new Map<string, SpaceEvent>();
   for (const e of log)
     if (e.type === "item.visibility") for (const id of e.payload.itemIds) if (ids.has(id)) latest.set(id, e);
