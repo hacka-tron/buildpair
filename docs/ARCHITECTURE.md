@@ -122,6 +122,7 @@ The protocol is small on purpose: one ordered log per space, which is how mature
 - **Never out of order, never missing**: one sequence per space; a gap triggers a fetch.
 - **Live presence and typing** come over the open space's socket, throttled and never stored.
 - **Unread counts and read positions** are per member, kept in the room and mirrored to each `UserHub` for badges.
+- **What is new in Activity** is per person. The room keeps `reactedSeq` (the event number of each person's latest reaction on a message) beside `reactions`, under the same privacy rules. The person's `UserHub` keeps, forward only, how far they have looked at Activity (an event number per space, and the time of the newest join request they saw), and passes it to their other devices as `seen` messages. A device decides what is new by comparing the two, and the bell's dot is lit while anything in Activity is.
 - **Push only when it helps**: no push if you're active in that space on any device; notifications group ("Alex and 4 others reacted 🔥").
 - **Completions, skips, rolled-up to-dos and update notes** are written by the room as system messages in the same log, so the chat and the list can never disagree.
 - **Keyboard and scrolling** done right on phones (react-native-keyboard-controller, a list that stays anchored to the newest message).
