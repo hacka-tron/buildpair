@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { Command } from "./commands";
 import { SpaceEvent } from "./events";
-import { Ulid, UserId } from "./ids";
+import { SpaceId, Timestamp, Ulid, UserId } from "./ids";
 
 /** Bump when a change would break older clients. */
 export const PROTOCOL_VERSION = 14;
@@ -45,9 +45,30 @@ export const ReadPositions = z.record(z.string().min(1).max(64), z.number().int(
 export type ReadPositions = z.infer<typeof ReadPositions>;
 
 /**
+ * When to remind someone, relative to the item's own date, so it follows the item. For an item with a day and no
+ * time, "1d" is 9:00 the day before and the others are 9:00 that day.
+ */
+export const ReminderChoice = z.enum(["at", "5m", "30m", "1h", "1d"]);
+export type ReminderChoice = z.infer<typeof ReminderChoice>;
+
+/** itemId -> the reminder on it, null for none. A person's own only: it never leaves their UserHub. */
+export const Reminders = z.record(Ulid, ReminderChoice.nullable());
+export type Reminders = z.infer<typeof Reminders>;
+
+/** One choice made on a device: for an item in a space, and when it was made (it may be sent much later). */
+export const ReminderSet = z.object({
+  spaceId: SpaceId,
+  remind: ReminderChoice.nullable(),
+  at: Timestamp,
+});
+export type ReminderSet = z.infer<typeof ReminderSet>;
+/** Choices one message may carry. */
+export const MAX_REMINDERS_PER_MESSAGE = 100;
+
+/**
  * Messages on a person's inbox socket (their UserHub): small notices that a space has news, and how far
  * they've read (all of it after they say hello, then whatever another device reads), and when the people
- * waiting to join one of their spaces change. Older apps skip a message they don't know.
+ * waiting to join one of their spaces change, and their own reminders. Older apps skip a message they don't know.
  */
 export const InboxMessage = z.discriminatedUnion("t", [
   z.object({ t: z.literal("poke"), spaceId: z.string(), seq: z.number().int().nonnegative() }),
@@ -55,16 +76,41 @@ export const InboxMessage = z.discriminatedUnion("t", [
   z.object({ t: z.literal("requests"), spaceId: z.string() }),
   /** `all` marks the answer to a hello: every saved position. */
   z.object({ t: z.literal("reads"), reads: ReadPositions, all: z.boolean().optional() }),
+  /**
+   * Reminders as the hub now holds them: the ones that changed (which also tells a device its choice arrived), or
+   * every one (`all`, the answer to a hello). `full` names the ones it has no room for.
+   */
+  z.object({
+    t: z.literal("reminders"),
+    reminders: Reminders,
+    all: z.boolean().optional(),
+    full: z.array(Ulid).optional(),
+  }),
+  /** A reminder is due now. No title: the device has its own copy of the item. */
+  z.object({ t: z.literal("due"), spaceId: z.string(), itemId: Ulid }),
   z.object({ t: z.literal("error"), reason: z.string() }),
 ]);
 export type InboxMessage = z.infer<typeof InboxMessage>;
 
-/** What a device says on its inbox socket: how far it has read. `all` asks for every saved position back. */
-export const InboxClientMessage = z.object({
-  t: z.literal("read"),
-  reads: ReadPositions.refine((r) => Object.keys(r).length <= 200, "Too many at once."),
-  all: z.boolean().optional(),
-});
+/**
+ * What a device says on its inbox socket: how far it has read, and which reminders were set on it, with its time
+ * zone. `all` asks for everything saved back. An older server ignores a message it doesn't know.
+ */
+export const InboxClientMessage = z.discriminatedUnion("t", [
+  z.object({
+    t: z.literal("read"),
+    reads: ReadPositions.refine((r) => Object.keys(r).length <= 200, "Too many at once."),
+    all: z.boolean().optional(),
+  }),
+  z.object({
+    t: z.literal("remind"),
+    zone: z.string().min(1).max(64),
+    set: z
+      .record(Ulid, ReminderSet)
+      .refine((r) => Object.keys(r).length <= MAX_REMINDERS_PER_MESSAGE, "Too many at once."),
+    all: z.boolean().optional(),
+  }),
+]);
 export type InboxClientMessage = z.infer<typeof InboxClientMessage>;
 
 /**

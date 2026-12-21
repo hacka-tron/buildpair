@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { InboxClientMessage, type InboxMessage, type ReadPositions } from "@buildpair/protocol";
 import type { Env } from "./env";
+import { ReminderAgenda } from "./reminders";
 import { closeQuietly, USER_HEADER } from "./space-room";
 
 /** Read positions kept per person. Past this, new spaces aren't saved (old ones still move on). */
@@ -23,11 +24,12 @@ type Window = { start: number; count: number };
 /**
  * One instance per person. Each of their devices keeps one hibernatable socket here; spaces poke it
  * when they have news, so a device knows which spaces to sync without holding a socket per space.
- * It also keeps how far they've read each space, so reading on one device clears the dot on the others.
- * Later: push tokens, the Activity inbox and the personal reminder agenda.
+ * It also keeps how far they've read each space, so reading on one device clears the dot on the others, and their
+ * reminders (reminders.ts). Later: push tokens and the Activity inbox.
  */
 export class UserHub extends DurableObject<Env> {
   private tablesMade = false;
+  private readonly agenda = new ReminderAgenda(this.ctx, this.env, (msg) => this.sendAll(msg));
 
   /**
    * Made when a person's hub is first used, not in the constructor. The same class also serves as the counter below,
@@ -39,6 +41,7 @@ export class UserHub extends DurableObject<Env> {
     sql.exec("CREATE TABLE IF NOT EXISTS reads (space_id TEXT PRIMARY KEY, seq INTEGER NOT NULL)");
     // Set when the account is deleted, so a device still connecting can't save anything afterwards.
     sql.exec("CREATE TABLE IF NOT EXISTS erased (id INTEGER PRIMARY KEY CHECK (id = 1))");
+    this.agenda.tables();
     this.tablesMade = true;
   }
 
@@ -64,9 +67,10 @@ export class UserHub extends DurableObject<Env> {
     return 0;
   }
 
+  /** The two uses never meet: only a counter has a window, and only a person's hub has reminders. */
   override async alarm(): Promise<void> {
     const win = this.ctx.storage.kv.get<Window>("w");
-    if (!win) return;
+    if (!win) return this.agenda.run();
     const left = win.start + GUESS_WINDOW_MS - Date.now();
     if (left > 0 && left <= GUESS_WINDOW_MS) await this.ctx.storage.setAlarm(Date.now() + left);
     else await this.ctx.storage.deleteAll();
@@ -76,15 +80,24 @@ export class UserHub extends DurableObject<Env> {
     this.tables();
     if (request.headers.get("upgrade") !== "websocket")
       return new Response("Expected a WebSocket", { status: 426 });
-    if (!request.headers.get(USER_HEADER)) return new Response("Unauthorized", { status: 401 });
+    const userId = request.headers.get(USER_HEADER);
+    if (!userId) return new Response("Unauthorized", { status: 401 });
     if (this.erased()) return new Response("Gone", { status: 410 });
+    this.agenda.owner(userId);
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  async poke(spaceId: string, seq: number): Promise<void> {
+  /** A space has news. `mine`: items of this person changed, so their reminders there are looked at again. */
+  async poke(spaceId: string, seq: number, mine = true): Promise<void> {
     this.sendAll({ t: "poke", spaceId, seq });
+    if (mine) await this.agenda.news(spaceId);
+  }
+
+  /** This person left a space or was removed from it, so their reminders there end. */
+  async leftSpace(spaceId: string): Promise<void> {
+    await this.agenda.left(spaceId);
   }
 
   /** Someone asked to join this person's space, or the owner answered: the waiting count changed. */
@@ -97,6 +110,7 @@ export class UserHub extends DurableObject<Env> {
     this.tables();
     this.ctx.storage.sql.exec("INSERT OR IGNORE INTO erased (id) VALUES (1)");
     this.ctx.storage.sql.exec("DELETE FROM reads");
+    await this.agenda.erase();
     for (const ws of this.ctx.getWebSockets()) closeQuietly(ws, 1000, "Account deleted");
   }
 
@@ -112,6 +126,11 @@ export class UserHub extends DurableObject<Env> {
     }
     const msg = InboxClientMessage.safeParse(raw);
     if (!msg.success) return;
+    if (msg.data.t === "remind") {
+      const answer = await this.agenda.receive(msg.data);
+      if (answer) this.send(ws, answer);
+      return;
+    }
     const moved = this.saveReads(msg.data.reads);
     if (Object.keys(moved).length) this.sendAll({ t: "reads", reads: moved }, ws);
     if (msg.data.all) this.send(ws, { t: "reads", reads: this.allReads(), all: true });

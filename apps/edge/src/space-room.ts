@@ -31,6 +31,7 @@ import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { listings, profileStats, spaces, user } from "./db/schema";
 import { type Env, SLOW_DOWN, withinLimit } from "./env";
+import type { ReminderFact } from "./reminders";
 
 const SCHEMA_VERSION = 9;
 /** A move whose space can't be reached is tried this many times (about a day in all), then comes back. */
@@ -624,7 +625,56 @@ export class SpaceRoom extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets(userId))
       closeQuietly(ws, 4003, "You're no longer in this space.");
     this.publish(events);
+    // Best-effort, like pokes: their hub also finds out at its next check.
+    this.ctx.waitUntil(
+      this.env.USER_HUB.get(this.env.USER_HUB.idFromName(userId))
+        .leftSpace(this.spaceId())
+        .catch(() => undefined),
+    );
     return { ok: true, removed: true };
+  }
+
+  /**
+   * What a person's hub needs to know about the items they have reminders on: whether each is open and when it is
+   * due, or where it went. Only their own items are described, and never a title.
+   */
+  async reminderFacts(userId: string, itemIds: string[]): Promise<Record<string, ReminderFact>> {
+    const state = this.load();
+    const member = Boolean(state.members[userId]);
+    const facts: Record<string, ReminderFact> = {};
+    const absent = new Set<string>();
+    for (const id of itemIds) {
+      const item = state.items[id];
+      if (!item) absent.add(id);
+      else if (!member || item.ownerId !== userId || item.kind === "habit") facts[id] = { at: "ended" };
+      else {
+        const goal = item.parentId ? state.items[item.parentId] : undefined;
+        const { dueOn, dueTime } = item;
+        // A one-off to-do skipped on its day is done with for that day. Steps are closed with their goal.
+        const skipped = dueOn !== null && item.skippedOn.includes(dueOn);
+        const open = item.status === "open" && !skipped && (!goal || goal.status === "open");
+        facts[id] = { at: "here", open, dueOn, dueTime };
+      }
+    }
+    if (absent.size === 0) return facts;
+    for (const id of absent) facts[id] = { at: member ? "unknown" : "ended" };
+    const sql = this.ctx.storage.sql;
+    // Their own moves and deletes, oldest first, so the last word on an item is the one that counts.
+    const gone = sql.exec<{ type: string; payload: string; to_space: string | null }>(
+      `SELECT e.type, e.payload, m.to_space FROM events e
+         LEFT JOIN moves m ON m.move_id = e.command_id AND m.refused = 0
+         WHERE e.type IN ('item.moved', 'item.deleted') AND e.actor_id = ? ORDER BY e.seq`,
+      userId,
+    );
+    for (const e of gone)
+      for (const id of (JSON.parse(e.payload) as { itemIds: string[] }).itemIds) {
+        if (!absent.has(id)) continue;
+        facts[id] = e.type === "item.moved" && e.to_space ? { at: "moved", to: e.to_space } : { at: "ended" };
+      }
+    const waiting = sql.exec<{ items: string }>("SELECT items FROM outbox WHERE actor_id = ?", userId);
+    for (const { items } of waiting)
+      for (const { id } of JSON.parse(items) as Item[]) if (absent.has(id)) facts[id] = { at: "moving" };
+    return facts;
   }
 
   /** Whether `viewerId` (a member) shares this space with `userId`: they're in it, or wrote something the viewer sees. */
@@ -1406,9 +1456,17 @@ export class SpaceRoom extends DurableObject<Env> {
       });
     }
     const spaceId = this.spaceId();
+    // Only the person who added an item can change it, so their hub alone looks at its reminders again.
+    const changed = new Set(events.filter((e) => e.type.startsWith("item.")).map((e) => e.actorId));
     const pokes = Object.keys(state.members)
       .filter((userId) => events.some((e) => canSee(state, userId, e)))
-      .map((userId) => this.env.USER_HUB.get(this.env.USER_HUB.idFromName(userId)).poke(spaceId, state.seq));
+      .map((userId) =>
+        this.env.USER_HUB.get(this.env.USER_HUB.idFromName(userId)).poke(
+          spaceId,
+          state.seq,
+          changed.has(userId),
+        ),
+      );
     // Pokes are best-effort: a missed poke only delays catch-up until the next connect.
     this.ctx.waitUntil(Promise.allSettled(pokes));
   }
