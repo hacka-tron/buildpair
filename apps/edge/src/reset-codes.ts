@@ -29,14 +29,16 @@ import { type Env, isEmailAllowed, testLogin } from "./env";
  *   (the address, ids, hashes), so they are never logged or passed on.
  * - The origin check Better Auth does on its own routes is done here too (`checkOrigin`).
  */
-export const RESET_TRIES = 5;
-const RESET_SECONDS = 600;
+export const CODE_TRIES = 5;
+const CODE_SECONDS = 600;
 
 export interface Purpose {
   /** What every row's name starts with. */
   prefix: string;
   /** What the cookie's name starts with (then 12 characters of a keyed hash of the address). */
   cookie: string;
+  /** True: the requests are held under a keyed hash of the address, so nothing about them changes when an account is made, confirmed or deleted. False: under the account's id. */
+  byAddress: boolean;
   /** Names the keyed hashes, so a secret or code of one purpose hashes to something else under another. */
   label: string;
   notRequested: { code: string; message: string };
@@ -45,6 +47,7 @@ export const RESET: Purpose = {
   prefix: "reset-code-",
   cookie: "better-auth.reset_",
   label: "reset",
+  byAddress: false,
   notRequested: {
     code: "RESET_NOT_REQUESTED",
     message: "Ask for a code on this device first. A code works only on the device that asked for it.",
@@ -55,6 +58,7 @@ export const CONFIRM: Purpose = {
   prefix: "confirm-code-",
   cookie: "better-auth.confirm_",
   label: "confirm",
+  byAddress: true,
   notRequested: {
     code: "CONFIRM_NOT_REQUESTED",
     message: "Ask for a new code on this device first. A code works only on the device that asked for it.",
@@ -63,7 +67,7 @@ export const CONFIRM: Purpose = {
 
 export type Ctx = Context<{ Bindings: Env; Variables: { userId: string; userName: string } }>;
 
-export interface ResetDeps {
+export interface CodeDeps {
   keyed(env: Env, label: string, value: string): Promise<string>;
   /** The settings of the device cookie, so the phone app keeps ours the same way. */
   cookie(env: Env): { path: string; httpOnly: true; sameSite: "Lax"; secure: boolean; domain?: string };
@@ -75,7 +79,7 @@ export const reply = (c: Ctx, status: 400 | 403, e: { code: string; message: str
 export const range = (prefix: string) =>
   [prefix, `${prefix.slice(0, -1)}${String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1)}`] as const;
 
-const cookieName = async (deps: ResetDeps, p: Purpose, env: Env, email: string) =>
+const cookieName = async (deps: CodeDeps, p: Purpose, env: Env, email: string) =>
   `${p.cookie}${(await deps.keyed(env, "email", email)).slice(0, 12)}`;
 
 export const SECRET = /^[0-9a-f]{64}$/;
@@ -89,8 +93,14 @@ function same(a: string, b: string): boolean {
 }
 
 /** What an account's rows are held under: its id, or for an address with no account a stand-in made from the address. */
-export async function holderOf(deps: ResetDeps, env: Env, email: string, userId: string | undefined) {
-  return userId ?? `x${await deps.keyed(env, "ghost", email)}`;
+export async function holderOf(
+  deps: CodeDeps,
+  env: Env,
+  p: Purpose,
+  email: string,
+  userId: string | undefined,
+) {
+  return (!p.byAddress && userId) || `x${await deps.keyed(env, "ghost", email)}`;
 }
 
 export function address(body: Record<string, unknown> | null): string | null {
@@ -130,7 +140,7 @@ export const failed = (c: Ctx, what: string, e: { code: string; message: string 
 export const INVALID_EMAIL = { code: "INVALID_EMAIL", message: "Invalid email" };
 
 /** Asking for a code. Same answer whether or not the address has an account. */
-export async function requestReset(c: Ctx, deps: ResetDeps, body: Record<string, unknown> | null) {
+export async function requestReset(c: Ctx, deps: CodeDeps, body: Record<string, unknown> | null) {
   const refused = await checkOrigin(c);
   if (refused) return refused;
   try {
@@ -146,14 +156,14 @@ export async function requestReset(c: Ctx, deps: ResetDeps, body: Record<string,
  */
 export async function openRequest(
   c: Ctx,
-  deps: ResetDeps,
+  deps: CodeDeps,
   p: Purpose,
   email: string,
   userId: string | undefined,
   code: string,
 ): Promise<void> {
   const env = c.env;
-  const holder = await holderOf(deps, env, email, userId);
+  const holder = await holderOf(deps, env, p, email, userId);
   const name = await cookieName(deps, p, env, email);
   const now = Date.now();
 
@@ -175,10 +185,10 @@ export async function openRequest(
   await env.DB.prepare(
     "INSERT INTO verification (id, identifier, value, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
   )
-    .bind(newId(), `${p.prefix}${holder}:${secretHash}`, stored, now + RESET_SECONDS * 1000, now, now)
+    .bind(newId(), `${p.prefix}${holder}:${secretHash}`, stored, now + CODE_SECONDS * 1000, now, now)
     .run();
 
-  setCookie(c, name, secret, { ...deps.cookie(env), maxAge: RESET_SECONDS });
+  setCookie(c, name, secret, { ...deps.cookie(env), maxAge: CODE_SECONDS });
 }
 
 /** The code a request holds: six digits (a fixed one only in automated tests). */
@@ -211,7 +221,7 @@ export interface Tried {
  */
 export async function tryRequest(
   c: Ctx,
-  deps: ResetDeps,
+  deps: CodeDeps,
   p: Purpose,
   email: string,
   otp: string,
@@ -221,7 +231,7 @@ export async function tryRequest(
   const name = await cookieName(deps, p, env, email);
   const secret = getCookie(c, name);
   if (!secret || !SECRET.test(secret)) return reply(c, 400, p.notRequested);
-  const holder = await holderOf(deps, env, email, userId);
+  const holder = await holderOf(deps, env, p, email, userId);
   const secretHash = await deps.keyed(env, `${p.label}-secret`, secret);
   const identifier = `${p.prefix}${holder}:${secretHash}`;
   const counted = await env.DB.prepare(
@@ -229,7 +239,7 @@ export async function tryRequest(
        value = substr(value, 1, instr(value, ':')) || (CAST(substr(value, instr(value, ':') + 1) AS INTEGER) + 1),
        updated_at = ?1
      WHERE identifier = ?2 AND expires_at > ?1
-       AND CAST(substr(value, instr(value, ':') + 1) AS INTEGER) < ${RESET_TRIES}
+       AND CAST(substr(value, instr(value, ':') + 1) AS INTEGER) < ${CODE_TRIES}
      RETURNING value`,
   )
     .bind(Date.now(), identifier)
@@ -262,10 +272,10 @@ export async function removeRequests(env: Env, p: Purpose, userId: string) {
     .run();
 }
 
-export const clearCookie = (c: Ctx, deps: ResetDeps, p: Purpose, email: string) =>
+export const clearCookie = (c: Ctx, deps: CodeDeps, p: Purpose, email: string) =>
   cookieName(deps, p, c.env, email).then((name) => deleteCookie(c, name, deps.cookie(c.env)));
 
-async function ask(c: Ctx, deps: ResetDeps, body: Record<string, unknown> | null) {
+async function ask(c: Ctx, deps: CodeDeps, body: Record<string, unknown> | null) {
   const env = c.env;
   const email = address(body);
   if (!email) return reply(c, 400, INVALID_EMAIL);
@@ -294,7 +304,7 @@ async function mailCode(env: Env, to: string, code: string) {
 }
 
 /** Using a code to set a new password. */
-export async function resetWithCode(c: Ctx, deps: ResetDeps, body: Record<string, unknown> | null) {
+export async function resetWithCode(c: Ctx, deps: CodeDeps, body: Record<string, unknown> | null) {
   const refused = await checkOrigin(c);
   if (refused) return refused;
   // Once the code is claimed it is used up, so a failure after that has other words.
@@ -310,7 +320,7 @@ export async function resetWithCode(c: Ctx, deps: ResetDeps, body: Record<string
 
 async function use(
   c: Ctx,
-  deps: ResetDeps,
+  deps: CodeDeps,
   body: Record<string, unknown> | null,
   state: { claimed: boolean },
 ) {
@@ -368,8 +378,7 @@ async function use(
     );
   if (!ended) console.error("Other sessions could not be ended after a password reset");
   // The account's other open requests go with it.
-  // Reset confirmed the address, so its waiting confirmation requests are no use either.
-  await Promise.all([removeRequests(env, RESET, id), removeRequests(env, CONFIRM, id)]).catch(() =>
+  await removeRequests(env, RESET, id).catch(() =>
     console.error("Other password reset requests could not be removed"),
   );
   deleteCookie(c, name, deps.cookie(env));

@@ -29,8 +29,8 @@ export const NOT_INVITED = {
 };
 
 /**
- * Confirms an address and signs the person in. Has no path, so no request can reach it: confirm-codes.ts calls it
- * once a code has been checked and used up, and what it does is what Better Auth's own verify-email did after that.
+ * Signs in a person whose address has just been confirmed. Has no path, so no request can reach it: confirm-codes.ts calls it
+ * once the code has been used up and the address confirmed, and makes the session the way Better Auth's own verify-email did.
  */
 const confirmSession = {
   id: "confirm-session",
@@ -146,7 +146,8 @@ export function createAuth(env: Env) {
           if (type === "forget-password") throw new APIError("BAD_REQUEST", USE_PASSWORD);
           // Confirmation codes are asked for in confirm-codes.ts, never here.
           if (type === "email-verification") throw new APIError("BAD_REQUEST", USE_PASSWORD);
-          // Every kind of code goes through here, so strangers can't use staging to send email.
+          // Codes of the kinds still sent by Better Auth (not confirmation or reset codes, which are ours) go through
+          // here, so strangers can't use staging to send email.
           if (!isEmailAllowed(env, email)) throw new APIError("FORBIDDEN", NOT_INVITED);
           // The shared test account has no inbox.
           if (email === testLogin(env)?.email) return;

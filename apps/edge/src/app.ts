@@ -27,7 +27,8 @@ import {
 } from "./db/schema";
 import { sendEmail } from "./email";
 import { assertConfig, type Env, isEmailAllowed, SLOW_DOWN, testLogin, withinLimit } from "./env";
-import { address, type ResetDeps, requestReset, resetWithCode } from "./reset-codes";
+import { keyed } from "./keyed";
+import { address, type CodeDeps, requestReset, resetWithCode } from "./reset-codes";
 import { USER_HEADER } from "./space-room";
 import { signTicket, verifyTicket } from "./tickets";
 
@@ -122,23 +123,6 @@ const REMEMBERS = new Set([
   "/api/auth/email-otp/reset-password",
   "/api/auth/email-otp/verify-email",
 ]);
-
-/** A keyed hash (HMAC-SHA256 with a secret the Worker already has), so a key never holds or reveals an email. */
-async function keyed(env: Env, label: string, value: string): Promise<string> {
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    "raw",
-    enc.encode(env.BETTER_AUTH_SECRET),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const mac = await crypto.subtle.sign("HMAC", key, enc.encode(`password-limit:${label}:${value}`));
-  return [...new Uint8Array(mac)]
-    .slice(0, 16)
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
 
 /**
  * The email in the body, written the way sign-in reads it (trimmed, lower case). Null when there is none, and for
@@ -298,7 +282,7 @@ const jsonBody = (c: { req: { raw: Request } }): Promise<Record<string, unknown>
 
 // A password reset code belongs to the device that asked for it (see reset-codes.ts). These are the only handlers
 // of the routes that ask for one (two) and use one, and the plugin's own versions are switched off in auth.ts.
-const resetDeps: ResetDeps = {
+const resetDeps: CodeDeps = {
   keyed,
   cookie: (env) => ({
     path: "/",
@@ -337,16 +321,9 @@ app.post(
 /** Making an account leaves this device with its own request for a confirmation code, and mails the code. */
 async function signUpCode(c: Context<App>, next: Next) {
   const email = address(await jsonBody(c));
-  // Whether the address already had an account decides whether anything is mailed, so it is read first.
-  const existed = email
-    ? await (await createAuth(c.env).$context).internalAdapter.findUserByEmail(email).then(
-        (found) => !!found,
-        () => true,
-      )
-    : true;
   await next();
   if (!email || !c.res.ok) return;
-  const refused = await afterSignUp(c, resetDeps, email, existed);
+  const refused = await afterSignUp(c, resetDeps, email);
   if (refused) c.res = refused;
 }
 

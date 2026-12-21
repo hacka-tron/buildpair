@@ -2,8 +2,10 @@ import { env, SELF } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
+import * as auth from "../src/auth";
 import { TEST_OTP } from "../src/auth";
 import * as email from "../src/email";
+import { keyed } from "../src/keyed";
 import { PASSWORD, signIn } from "./helpers";
 
 const BASE = "http://localhost:8787";
@@ -58,9 +60,8 @@ const rows = async (like: string) =>
       .all<{ identifier: string; value: string }>()
   ).results;
 
-const idOf = async (to: string) =>
-  (await env.DB.prepare("SELECT id FROM user WHERE email = ?").bind(to.toLowerCase()).first<{ id: string }>())
-    ?.id ?? "none";
+/** What an address's requests are held under: a keyed hash of the address, whether or not it has an account. */
+const held = async (to: string) => `confirm-code-x${await keyed(env, "ghost", to.toLowerCase())}:%`;
 
 describe("a confirmation code belongs to the device that asked for it", () => {
   afterEach(() => vi.restoreAllMocks());
@@ -119,7 +120,7 @@ describe("a confirmation code belongs to the device that asked for it", () => {
     const second = await ask(to, first.cookie);
     expect(second.cookie).not.toBe("");
     expect(second.cookie).not.toBe(first.cookie);
-    expect(await rows(`confirm-code-${await idOf(to)}:%`)).toHaveLength(1);
+    expect(await rows(await held(to))).toHaveLength(1);
     for (let i = 0; i < 4; i++) expect((await confirm(to, WRONG, second.cookie)).status).toBe(400);
     expect((await confirm(to, TEST_OTP, second.cookie)).status).toBe(200);
   });
@@ -144,7 +145,7 @@ describe("a confirmation code belongs to the device that asked for it", () => {
   it("stops working after ten minutes, and old requests go when anyone asks", async () => {
     const to = address();
     const { cookie } = await signUp(to);
-    const mineRows = `confirm-code-${await idOf(to)}:%`;
+    const mineRows = await held(to);
     await env.DB.prepare("UPDATE verification SET expires_at = ? WHERE identifier LIKE ?")
       .bind(Date.now() - 1000, mineRows)
       .run();
@@ -156,13 +157,16 @@ describe("a confirmation code belongs to the device that asked for it", () => {
     expect(await rows(mineRows)).toHaveLength(0);
   });
 
-  it("is used up by confirming, and the account's other requests go with it", async () => {
+  it("is used up by confirming, and another device's request is no use on a confirmed account", async () => {
     const to = address();
     const phone = await signUp(to);
     const laptop = await ask(to);
     expect((await confirm(to, TEST_OTP, laptop.cookie)).status).toBe(200);
-    expect(await rows(`confirm-code-${await idOf(to)}:%`)).toHaveLength(0);
-    expect((await confirm(to, TEST_OTP, phone.cookie, "another password")).status).toBe(400);
+    // The other request stays until it expires, and answers like any wrong code.
+    expect(await rows(await held(to))).toHaveLength(1);
+    const late = await confirm(to, TEST_OTP, phone.cookie, "another password");
+    expect(late.status).toBe(400);
+    expect(await late.json()).toMatchObject({ code: "INVALID_OTP" });
     expect((await signInWith(to, PASSWORD)).status).toBe(200);
   });
 
@@ -189,17 +193,35 @@ describe("a confirmation code belongs to the device that asked for it", () => {
     expect(await third.json()).toMatchObject({ code: "CONFIRM_NOT_REQUESTED" });
   });
 
-  it("is asked for by an account made earlier too: a second sign-up leaves that device with a request that can't be used", async () => {
+  it("is asked for again by making the account again on the same device, and a new code is sent", async () => {
+    const to = address();
+    const sent = vi.spyOn(email, "sendEmail");
+    const first = await signUp(to);
+    const second = await signUp(to, first.cookie);
+    expect(sent).toHaveBeenCalledTimes(2);
+    expect(second.cookie).not.toBe("");
+    expect(second.cookie).not.toBe(first.cookie);
+    // The newest request is the one that works on this device, and the old one is replaced.
+    expect((await confirm(to, TEST_OTP, first.cookie)).status).toBe(400);
+    expect((await confirm(to, TEST_OTP, second.cookie)).status).toBe(200);
+  });
+
+  it("is asked for by a second sign-up from another device without disturbing the first", async () => {
     const to = address();
     const first = await signUp(to);
-    const send1 = vi.spyOn(email, "sendEmail");
     const second = await signUp(to);
-    // The email is taken: nothing is sent, and the answer carries a cookie like any other.
-    expect(second.cookie).not.toBe("");
-    expect(send1).not.toHaveBeenCalled();
-    expect((await confirm(to, TEST_OTP, second.cookie)).status).toBe(400);
-    // Whoever made the account first still has a working request.
-    expect((await confirm(to, TEST_OTP, first.cookie)).status).toBe(200);
+    expect((await confirm(to, TEST_OTP, second.cookie)).status).toBe(200);
+    expect((await confirm(to, TEST_OTP, first.cookie, "another password")).status).toBe(400);
+  });
+
+  it("sends nothing when the address is already confirmed, and the answer looks the same", async () => {
+    const to = address();
+    await signIn(to);
+    const sent = vi.spyOn(email, "sendEmail");
+    const again = await signUp(to);
+    expect(again.res.status).toBe(200);
+    expect(again.cookie).not.toBe("");
+    expect(sent).not.toHaveBeenCalled();
   });
 
   it("looks the same for an address with no account, and for one already confirmed", async () => {
@@ -278,19 +300,18 @@ describe("a confirmation code belongs to the device that asked for it", () => {
   it("is deleted with the account", async () => {
     const to = address();
     const owner = await signIn(to);
-    const { id } = (await (await owner.get("/me")).json()) as { id: string };
     await ask(to);
     await ask(to);
-    expect((await rows(`confirm-code-${id}:%`)).length).toBe(2);
+    expect((await rows(await held(to))).length).toBe(2);
     expect((await owner.post("/api/auth/delete-user", { password: PASSWORD })).status).toBe(200);
-    expect(await rows(`confirm-code-${id}:%`)).toHaveLength(0);
+    expect(await rows(await held(to))).toHaveLength(0);
   });
 
   it("holds no code or secret in the clear, and Better Auth keeps no code of its own", async () => {
     const to = address();
     const { cookie } = await signUp(to);
     const secret = cookie.split("=")[1] ?? "x";
-    const text = JSON.stringify(await rows(`confirm-code-${await idOf(to)}:%`));
+    const text = JSON.stringify(await rows(await held(to)));
     expect(text).not.toContain(secret);
     expect(text).not.toContain(TEST_OTP);
     expect(text).not.toContain(to);
@@ -329,7 +350,7 @@ describe("a confirmation code belongs to the device that asked for it", () => {
       400,
     );
     expect((await confirm(other, TEST_OTP, made.cookie)).status).toBe(200);
-    expect(await rows(`confirm-code-${await idOf(other)}:%`)).toHaveLength(0);
+    expect(await rows(await held(other))).toHaveLength(0);
   });
 
   it("is not a way in through Better Auth's own routes, under any spelling", async () => {
@@ -496,5 +517,179 @@ describe("the landing page and the earlier app", () => {
       token: expect.any(String),
       user: { email: to.toLowerCase() },
     });
+  });
+});
+
+describe("confirms sent at the same moment", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const passwords = ["first password here", "second password here", "third password here"];
+  const works = async (to: string) =>
+    (await Promise.all(passwords.map((p) => signInWith(to, p)))).map((r) => r.status === 200);
+
+  it("let one through from one device, and only its password stays", async () => {
+    const to = address();
+    const { cookie } = await signUp(to);
+    const answers = await Promise.all(passwords.map((p) => confirm(to, TEST_OTP, cookie, p)));
+    const won = answers.flatMap((r, i) => (r.status === 200 ? [i] : []));
+    expect(won).toHaveLength(1);
+    expect(await works(to)).toEqual(passwords.map((_, i) => i === won[0]));
+    expect(await signInWith(to, PASSWORD).then((r) => r.status)).toBe(401);
+  });
+
+  it("let one through from two devices with a request each, and the other changes nothing", async () => {
+    const to = address();
+    const phone = await signUp(to);
+    const laptop = await ask(to);
+    const [a, b] = await Promise.all([
+      confirm(to, TEST_OTP, phone.cookie, passwords[0] as string),
+      confirm(to, TEST_OTP, laptop.cookie, passwords[1] as string),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 400]);
+    const winner = a.status === 200 ? 0 : 1;
+    expect(await works(to)).toEqual([winner === 0, winner === 1, false]);
+    // The winner's session is still good.
+    const kept = (a.status === 200 ? a : b).headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
+    expect((await SELF.fetch(`${BASE}/me`, { headers: { cookie: kept, origin: ORIGIN } })).status).toBe(200);
+  });
+
+  it("leave the account unconfirmed, the old password and the code as they were when any one write fails", async () => {
+    for (const [name, on] of [
+      ["no_password", "BEFORE UPDATE ON account"],
+      ["no_confirm", "BEFORE UPDATE ON user"],
+      ["no_claim", "BEFORE DELETE ON verification"],
+    ] as const) {
+      const to = address();
+      const { cookie } = await signUp(to);
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      await env.DB.prepare(
+        `CREATE TRIGGER IF NOT EXISTS ${name} ${on} BEGIN SELECT RAISE(ABORT, 'down ${to}'); END`,
+      ).run();
+      let res: Response;
+      try {
+        res = await confirm(to, TEST_OTP, cookie, passwords[0] as string);
+      } finally {
+        await env.DB.prepare(`DROP TRIGGER IF EXISTS ${name}`).run();
+      }
+      expect(res.status, name).toBe(500);
+      expect(res.headers.getSetCookie(), name).toEqual([]);
+      expect(JSON.stringify(log.mock.calls), name).not.toContain("down");
+      log.mockRestore();
+      const early = await signInWith(to, PASSWORD);
+      expect(early.status, name).toBe(403);
+      expect((await signInWith(to, passwords[0] as string)).status, name).toBe(401);
+      // The same code still works.
+      expect((await confirm(to, TEST_OTP, cookie, passwords[0] as string)).status, name).toBe(200);
+      expect((await signInWith(to, passwords[0] as string)).status, name).toBe(200);
+    }
+  });
+
+  it("make the password when the account has none, and leave nothing behind when that fails", async () => {
+    const to = address();
+    const { cookie } = await signUp(to);
+    await env.DB.prepare("DELETE FROM account WHERE user_id = (SELECT id FROM user WHERE email = ?)")
+      .bind(to.toLowerCase())
+      .run();
+    await env.DB.prepare(
+      "CREATE TRIGGER IF NOT EXISTS no_insert_account BEFORE INSERT ON account BEGIN SELECT RAISE(ABORT, 'down'); END",
+    ).run();
+    try {
+      expect((await confirm(to, TEST_OTP, cookie)).status).toBe(500);
+    } finally {
+      await env.DB.prepare("DROP TRIGGER IF EXISTS no_insert_account").run();
+    }
+    expect(
+      (
+        await env.DB.prepare("SELECT email_verified AS v FROM user WHERE email = ?")
+          .bind(to.toLowerCase())
+          .first<{ v: number }>()
+      )?.v,
+    ).toBe(0);
+    expect((await confirm(to, TEST_OTP, cookie)).status).toBe(200);
+    expect((await signInWith(to, PASSWORD)).status).toBe(200);
+  });
+});
+
+describe("what the answers show about an address", () => {
+  it("is the same for someone who asked before the account existed, before it was confirmed and after", async () => {
+    const to = address();
+    const watcher = await ask(to);
+    const tries = async (n: number) => {
+      const seen: string[] = [];
+      for (let i = 0; i < n; i++)
+        seen.push(((await (await confirm(to, WRONG, watcher.cookie)).json()) as { code: string }).code);
+      return seen;
+    };
+    const seen = [...(await tries(2))];
+    const owner = await signUp(to);
+    seen.push(...(await tries(2)));
+    expect((await confirm(to, TEST_OTP, owner.cookie)).status).toBe(200);
+    seen.push(...(await tries(2)));
+    expect(seen).toEqual([
+      "INVALID_OTP",
+      "INVALID_OTP",
+      "INVALID_OTP",
+      "INVALID_OTP",
+      "INVALID_OTP",
+      "TOO_MANY_ATTEMPTS",
+    ]);
+    // And the watcher's code, whatever it was, never works on the account.
+    const fresh = await ask(to);
+    expect((await confirm(to, TEST_OTP, fresh.cookie)).status).toBe(400);
+  });
+});
+
+describe("the rest of confirming", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("refuses an address that is not on the list before any try is counted", async () => {
+    const res = await app.fetch(
+      new Request(`${BASE}/api/auth/email-otp/verify-email`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: ORIGIN },
+        body: JSON.stringify({ email: "stranger@example.com", otp: WRONG, password: PASSWORD }),
+      }),
+      { ...env, ALLOWED_EMAILS: "maya@example.com" },
+    );
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: "NOT_INVITED" });
+  });
+
+  it("stores the network address and browser of the session it makes", async () => {
+    const to = address();
+    const { cookie } = await signUp(to);
+    await send("/api/auth/email-otp/verify-email", { email: to, otp: TEST_OTP, password: PASSWORD }, cookie, {
+      "user-agent": "Confirm-Test/1.0",
+    });
+    const row = await env.DB.prepare(
+      "SELECT user_agent AS ua FROM session WHERE user_id = (SELECT id FROM user WHERE email = ?)",
+    )
+      .bind(to.toLowerCase())
+      .first<{ ua: string | null }>();
+    expect(row?.ua).toBe("Confirm-Test/1.0");
+  });
+
+  it("says to sign in when only the session could not be made", async () => {
+    const to = address();
+    const { cookie } = await signUp(to);
+    const real = auth.createAuth;
+    vi.spyOn(auth, "createAuth").mockImplementation((e) => {
+      const a = real(e);
+      a.api.confirmEmailSession = (async () => {
+        throw new Error(`down ${to}`);
+      }) as unknown as typeof a.api.confirmEmailSession;
+      return a;
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await confirm(to, TEST_OTP, cookie);
+    vi.restoreAllMocks();
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({
+      code: "CONFIRMED_NOT_SIGNED_IN",
+      message: expect.stringMatching(/Sign in with your email and password/),
+    });
+    expect((await signInWith(to, PASSWORD)).status).toBe(200);
   });
 });
