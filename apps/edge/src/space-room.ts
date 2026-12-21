@@ -13,6 +13,7 @@ import {
   type SpaceState,
   sequence,
   viewFor,
+  withoutPersonLines,
 } from "@buildpair/domain";
 import {
   ClientMessage,
@@ -33,12 +34,14 @@ import { type Env, SLOW_DOWN, withinLimit } from "./env";
 const SCHEMA_VERSION = 7;
 /** A move whose space can't be reached is tried this many times (about a day in all), then comes back. */
 export const MOVE_MAX_TRIES = 30;
-/** 30 seconds, doubling, at most an hour. */
 /** What a refused or closed move ID is stored as on the receiving side (no item set can match it). */
 const CLOSED = "closed";
 const GAVE_UP = "The other space could not be reached.";
 const moveKey = (fromSpaceId: string, items: Item[]) => `${fromSpaceId}:${items.map((i) => i.id).join(",")}`;
 const REFUSED = "The other space didn't take it, so it's back here.";
+/** The longest a waiting move's saved chat lines may be (a row holds 2 MB). Older lines beyond it are dropped. */
+const LINES_MAX_BYTES = 900_000;
+/** The wait before try number `tries`: 30 seconds, doubling, at most an hour. */
 export const moveRetryDelay = (tries: number) => Math.min(30_000 * 2 ** (tries - 1), 3_600_000);
 /**
  * What a saved snapshot was built with. Bump the last part whenever applyEvent's results change for the same
@@ -403,6 +406,7 @@ export class SpaceRoom extends DurableObject<Env> {
     // Their other devices may still be connected. They hear nothing more from this space.
     for (const ws of this.ctx.getWebSockets(userId))
       closeQuietly(ws, 4003, "You're no longer in this space.");
+    this.forgetWaitingMoves(userId);
     if (!this.load().members[userId] && theirs.length === 0 && nudgedThem.length === 0) return;
     const [left] = this.commit([
       {
@@ -416,8 +420,6 @@ export class SpaceRoom extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       sql.exec("DELETE FROM events WHERE actor_id = ? AND type != 'member.erased'", userId);
       for (const { seq } of nudgedThem) sql.exec("DELETE FROM events WHERE seq = ?", seq);
-      // Copies of their items waiting to move elsewhere go too.
-      sql.exec("DELETE FROM outbox WHERE actor_id = ?", userId);
       // Sharing an item copies its chat lines and reactions into someone else's event. Take theirs out too.
       const copies = sql
         .exec<{ seq: number; payload: string }>(
@@ -440,6 +442,30 @@ export class SpaceRoom extends DurableObject<Env> {
     this.state = null;
     this.publish([left!]);
     await this.scheduleAlarm();
+  }
+
+  /**
+   * Someone's account is going: their waiting moves and move records go, and so does anything of theirs in
+   * other people's waiting chat lines (a reaction they made while the item was shared).
+   */
+  private forgetWaitingMoves(userId: string) {
+    const sql = this.ctx.storage.sql;
+    this.ctx.storage.transactionSync(() => {
+      sql.exec("DELETE FROM outbox WHERE actor_id = ?", userId);
+      sql.exec("DELETE FROM moves WHERE actor_id = ?", userId);
+      const rows = sql
+        .exec<{ move_id: string; lines: string }>(
+          "SELECT move_id, lines FROM outbox WHERE lines IS NOT NULL AND lines LIKE ?",
+          `%${userId}%`,
+        )
+        .toArray();
+      for (const row of rows)
+        sql.exec(
+          "UPDATE outbox SET lines = ? WHERE move_id = ?",
+          JSON.stringify(withoutPersonLines(JSON.parse(row.lines) as SpaceEvent[], userId)),
+          row.move_id,
+        );
+    });
   }
 
   /** The owner deleted their account: close every connection and delete everything the space stored. */
@@ -528,6 +554,9 @@ export class SpaceRoom extends DurableObject<Env> {
     // A retried command (same ID) returns its original result instead of applying twice.
     const seen = this.commandSeq(command.id);
     if (seen !== undefined) return { ok: true, seq: seen };
+    // An item on its way to another space still owns its ID here: it may come back.
+    if (command.type === "item.create" && this.onItsWay(command.payload.itemId))
+      return { ok: false, reason: "That item is on its way to another space. Try again in a moment." };
     const decision = decide(this.load(), command, actorId);
     if (!decision.ok) return decision;
     // Never store an event a device couldn't read back.
@@ -621,7 +650,7 @@ export class SpaceRoom extends DurableObject<Env> {
       // A private item's chat lines are kept with its copy, in case the other space refuses it.
       const lines = shared
         ? null
-        : JSON.stringify(
+        : this.fitLines(
             privateLines(
               this.readLog().filter((x) => x.seq < e!.seq),
               ids,
@@ -657,7 +686,12 @@ export class SpaceRoom extends DurableObject<Env> {
     moveId: string,
     sent: { waiting: boolean; refused: Set<string> },
   ): { ok: true; delivered: boolean } | { ok: false; reason: string } {
-    if (sent.refused.has(moveId)) return { ok: false, reason: REFUSED };
+    // Another run may have settled this move while this one waited, so the record is the truth.
+    const refused = this.ctx.storage.sql.exec(
+      "SELECT 1 FROM moves WHERE move_id = ? AND refused = 1",
+      moveId,
+    );
+    if (sent.refused.has(moveId) || refused.toArray().length > 0) return { ok: false, reason: REFUSED };
     return { ok: true, delivered: !sent.waiting };
   }
 
@@ -701,7 +735,7 @@ export class SpaceRoom extends DurableObject<Env> {
 
   /**
    * Send waiting moves to their spaces. A space that refuses for good (it was deleted, or the person left)
-   * means the items come back here, and the move ID is freed. A space that can't be reached is tried again
+   * means the items come back here, and the move ID is kept as refused. A space that can't be reached is tried again
    * later, more slowly each time, and after about a day the items come back too. Only the alarm's tries
    * count, so resending a move doesn't use them up.
    */
@@ -714,9 +748,8 @@ export class SpaceRoom extends DurableObject<Env> {
         actor_id: string;
         items: string;
         tries: number;
-        lines: string | null;
       }>(
-        "SELECT move_id, to_space, actor_id, items, tries, lines FROM outbox WHERE retry_at <= ?",
+        "SELECT move_id, to_space, actor_id, items, tries FROM outbox WHERE retry_at <= ?",
         dueBy ?? Number.MAX_SAFE_INTEGER,
       )
       .toArray();
@@ -764,7 +797,11 @@ export class SpaceRoom extends DurableObject<Env> {
           reason: result.reason,
           spaceId: this.spaceId(),
         });
-        this.takeBack(row.actor_id, items, row.lines);
+        // Read now, not before the wait: someone's account may have been deleted meanwhile.
+        const saved = sql
+          .exec<{ lines: string | null }>("SELECT lines FROM outbox WHERE move_id = ?", row.move_id)
+          .one();
+        this.takeBack(row.actor_id, items, saved.lines);
         sql.exec("UPDATE moves SET refused = 1 WHERE move_id = ?", row.move_id);
         refused.add(row.move_id);
       }
@@ -773,6 +810,37 @@ export class SpaceRoom extends DurableObject<Env> {
     const waiting = sql.exec("SELECT 1 FROM outbox LIMIT 1").toArray().length > 0;
     await this.scheduleAlarm();
     return { waiting, refused };
+  }
+
+  /**
+   * Chat lines to keep with a waiting move, as JSON that fits a database row. Too long a history keeps the
+   * newest lines that fit (and the reactions on them) and logs only how many were left behind.
+   */
+  private fitLines(events: SpaceEvent[]): string {
+    const enc = new TextEncoder();
+    let size = 2;
+    let from = events.length;
+    while (from > 0) {
+      const n = enc.encode(JSON.stringify(events[from - 1])).length + 1;
+      if (size + n > LINES_MAX_BYTES) break;
+      size += n;
+      from--;
+    }
+    let kept = events.slice(from);
+    if (from > 0) {
+      const have = new Set(kept.flatMap((e) => (e.type === "message.posted" ? [e.payload.message.id] : [])));
+      kept = kept.filter((e) => e.type !== "reaction.toggled" || have.has(e.payload.messageId));
+      console.warn("move lines trimmed", { kind: "lines_left_behind", count: from, spaceId: this.spaceId() });
+    }
+    return JSON.stringify(kept);
+  }
+
+  private onItsWay(itemId: string): boolean {
+    return (
+      this.ctx.storage.sql
+        .exec("SELECT 1 FROM outbox WHERE items LIKE ?", `%"id":"${itemId.replace(/[^A-Za-z0-9]/g, "")}"%`)
+        .toArray().length > 0
+    );
   }
 
   private waiting(moveId: string): boolean {

@@ -259,7 +259,6 @@ describe("moving an item to another space", () => {
 
 const roomOf = (spaceId: string) => env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(spaceId));
 const meId = async (who: Client) => ((await (await who.get("/me")).json()) as { id: string }).id;
-const plain = (e: SpaceEvent) => JSON.stringify(e);
 
 /** A world where every other space answers `receive` and `cancel` the way the test says. */
 const fakeSpaces = (
@@ -613,5 +612,197 @@ describe("moving an item: rare failures", () => {
     const body = JSON.stringify([await edit.json(), await tick.json()]);
     expect(body).not.toContain('"ok":true');
     expect(JSON.stringify(await log(maya, home))).not.toContain("Changed");
+  });
+
+  /** Maya's private item with a line Jordan reacted to, waiting to move while the other space is out of reach. */
+  async function waitingWithReaction() {
+    const { maya, jordan, home, work } = await setup();
+    const itemId = newId();
+    await run(
+      maya,
+      home,
+      command({ type: "item.create", payload: { itemId, kind: "todo", title: "Plan" } }),
+      command({ type: "item.update", payload: { itemId, body: "progress" } }),
+    );
+    const line = (await log(maya, home)).events.find((e) => e.type === "message.posted");
+    if (line?.type !== "message.posted") throw new Error("no line");
+    await run(
+      jordan,
+      home,
+      command({ type: "reaction.toggle", payload: { messageId: line.payload.message.id, emoji: "👍" } }),
+    );
+    await run(maya, home, command({ type: "item.visibility", payload: { itemId, visibility: "owner" } }));
+    return { maya, jordan, home, work, itemId, mayaId: await meId(maya), jordanId: await meId(jordan) };
+  }
+  const reactionsBy = async (who: Client, spaceId: string, userId: string) =>
+    (await log(who, spaceId)).events.filter(
+      (e) => e.type === "reaction.toggled" && e.payload.userId === userId,
+    );
+  const unreachable = () => fakeSpaces(() => Promise.reject(new Error("unreachable")));
+  const refusing = () => fakeSpaces(async () => ({ ok: false, reason: "no" }));
+  const useEnv = (room: SpaceRoom, value: unknown) =>
+    Object.defineProperty(room, "env", { value, configurable: true });
+
+  it("does not bring back a deleted person's reaction when a refused move returns the lines", async () => {
+    const { maya, home, work, itemId, mayaId, jordanId } = await waitingWithReaction();
+    await runInDurableObject(roomOf(home), async (room: SpaceRoom, state) => {
+      useEnv(room, unreachable());
+      await room.moveOut(newId(), itemId, work, mayaId);
+      await room.eraseMember(jordanId);
+      useEnv(room, refusing());
+      state.storage.sql.exec("UPDATE outbox SET retry_at = ?", Date.now());
+      await room.alarm();
+      const st = (room as unknown as { load(): { reactions: Record<string, unknown> } }).load();
+      expect(JSON.stringify(st.reactions)).not.toContain(jordanId);
+    });
+    expect(await reactionsBy(maya, home, jordanId)).toEqual([]);
+    expect(JSON.stringify(await log(maya, home))).toContain("progress");
+  });
+
+  it("does not replay a deleted person's reaction when they are erased while the answer is awaited", async () => {
+    const { maya, home, work, itemId, mayaId, jordanId } = await waitingWithReaction();
+    await runInDurableObject(roomOf(home), async (room: SpaceRoom) => {
+      let release!: () => void;
+      let started!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      const begun = new Promise<void>((r) => (started = r));
+      useEnv(
+        room,
+        fakeSpaces(async () => {
+          started();
+          await gate;
+          return { ok: false, reason: "no" };
+        }),
+      );
+      const moving = room.moveOut(newId(), itemId, work, mayaId);
+      await begun;
+      await room.eraseMember(jordanId);
+      release();
+      expect((await moving).ok).toBe(false);
+    });
+    expect(await reactionsBy(maya, home, jordanId)).toEqual([]);
+  });
+
+  it("forgets a deleted person's moves", async () => {
+    const { maya, jordan, home, work } = await setup();
+    await join(maya, jordan, work);
+    const itemId = newId();
+    await run(jordan, home, command({ type: "item.create", payload: { itemId, kind: "todo", title: "J" } }));
+    const jordanId = await meId(jordan);
+    await runInDurableObject(roomOf(home), async (room: SpaceRoom, state) => {
+      useEnv(room, unreachable());
+      await room.moveOut(newId(), itemId, work, jordanId);
+      await room.eraseMember(jordanId);
+      const count = (t: string) =>
+        state.storage.sql.exec(`SELECT 1 FROM ${t} WHERE actor_id = ?`, jordanId).toArray().length;
+      expect(count("moves")).toBe(0);
+      expect(count("outbox")).toBe(0);
+    });
+  });
+
+  it("answers every resend of a move that was refused meanwhile with the refusal", async () => {
+    const { maya, home, work, itemId, mayaId } = await waitingWithReaction();
+    await runInDurableObject(roomOf(home), async (room: SpaceRoom) => {
+      const moveId = newId();
+      useEnv(room, unreachable());
+      await room.moveOut(moveId, itemId, work, mayaId);
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      useEnv(
+        room,
+        fakeSpaces(async () => {
+          await gate;
+          return { ok: false, reason: "no" };
+        }),
+      );
+      const both = Promise.all([
+        room.moveOut(moveId, itemId, work, mayaId),
+        room.moveOut(moveId, itemId, work, mayaId),
+      ]);
+      await new Promise((r) => setTimeout(r, 20));
+      release();
+      const [a, b] = await both;
+      expect(a.ok).toBe(false);
+      expect(b.ok).toBe(false);
+    });
+    void maya;
+  });
+
+  it("refuses a new item with the ID of one that is on its way", async () => {
+    const { maya, jordan, home, work, itemId, mayaId } = await waitingWithReaction();
+    await runInDurableObject(roomOf(home), async (room: SpaceRoom) => {
+      useEnv(room, unreachable());
+      await room.moveOut(newId(), itemId, work, mayaId);
+    });
+    const res = await run(
+      jordan,
+      home,
+      command({ type: "item.create", payload: { itemId, kind: "todo", title: "Squatter" } }),
+    );
+    expect(JSON.stringify(await res.json())).not.toContain('"ok":true');
+    // The item still comes back whole when refused.
+    await runInDurableObject(roomOf(home), async (room: SpaceRoom, state) => {
+      useEnv(room, refusing());
+      state.storage.sql.exec("UPDATE outbox SET retry_at = ?", Date.now());
+      await room.alarm();
+    });
+    expect(JSON.stringify(await log(maya, home))).toContain("Plan");
+    expect(JSON.stringify(await log(maya, home))).not.toContain("Squatter");
+  });
+
+  it("never lets a very long private history stop the move, and keeps the newest lines", async () => {
+    const { maya, home, work } = await setup();
+    const mayaId = await meId(maya);
+    const itemId = newId();
+    await run(
+      maya,
+      home,
+      command({ type: "item.create", payload: { itemId, kind: "todo", title: "Long", visibility: "owner" } }),
+    );
+    const warnings: string[] = [];
+    const orig = console.warn;
+    console.warn = (...a: unknown[]) => void warnings.push(JSON.stringify(a));
+    try {
+      await runInDurableObject(roomOf(home), async (room: SpaceRoom, state) => {
+        const sql = state.storage.sql;
+        let seq = sql.exec<{ m: number }>("SELECT MAX(seq) AS m FROM events").one().m;
+        const body = "x".repeat(4000);
+        for (let i = 0; i < 700; i++) {
+          const message = {
+            id: newId(),
+            seq: 0,
+            authorId: mayaId,
+            kind: "update",
+            body: `${i}:${body}`,
+            itemId,
+            createdAt: new Date().toISOString(),
+          };
+          sql.exec(
+            "INSERT INTO events (seq, type, actor_id, command_id, at, payload) VALUES (?, 'message.posted', ?, NULL, ?, ?)",
+            ++seq,
+            mayaId,
+            message.createdAt,
+            JSON.stringify({ message }),
+          );
+        }
+        (room as unknown as { dropSnapshot(): void; state: unknown }).dropSnapshot();
+        (room as unknown as { state: unknown }).state = null;
+        useEnv(room, unreachable());
+        expect(await room.moveOut(newId(), itemId, work, mayaId)).toEqual({ ok: true, delivered: false });
+        const size = sql.exec<{ n: number }>("SELECT LENGTH(lines) AS n FROM outbox").one().n;
+        expect(size).toBeLessThan(1_000_000);
+        useEnv(room, refusing());
+        sql.exec("UPDATE outbox SET retry_at = ?", Date.now());
+        await room.alarm();
+      });
+    } finally {
+      console.warn = orig;
+    }
+    const lines = (await log(maya, home)).events.filter((e) => e.type === "message.posted");
+    expect(lines.length).toBeGreaterThan(100);
+    expect(lines.length).toBeLessThan(700);
+    expect(JSON.stringify(lines.at(-1))).toContain("699:");
+    expect(warnings.join("")).toMatch(/lines_left_behind/);
+    expect(warnings.join("")).not.toContain("xxxx");
   });
 });
