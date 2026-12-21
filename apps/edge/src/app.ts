@@ -1446,7 +1446,11 @@ app.get("/people/:userId", async (c) => {
   });
 });
 
-/** Give someone you share a space with a compliment, or take yours back. */
+/**
+ * Give someone you share a space with a compliment, or take yours back. Taking one back needs no shared space
+ * (you may have stopped sharing, or one of you blocked the other), and answers the same whether or not the
+ * person or the compliment exists, so it tells nobody whether an account exists.
+ */
 app.post("/people/:userId/compliments", async (c) => {
   const body = z
     .object({ tag: z.enum(COMPLIMENTS), on: z.boolean() })
@@ -1455,7 +1459,8 @@ app.post("/people/:userId/compliments", async (c) => {
   const me = c.get("userId");
   const them = c.req.param("userId");
   if (them === me) return c.json(err("invalid", "Compliments are for other people."), 400);
-  if (!(await shareASpace(c.env, me, them))) return c.json(err("not_found", "Profile not found."), 404);
+  if (body.data.on && !(await shareASpace(c.env, me, them)))
+    return c.json(err("not_found", "Profile not found."), 404);
   const db = drizzle(c.env.DB);
   const pair = and(
     eq(compliments.fromId, me),

@@ -1,6 +1,14 @@
+import { env, runInDurableObject } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
 import { describe, expect, it } from "vitest";
+import type { SpaceRoom } from "../src/space-room";
 import { type Client, command, join, signIn } from "./helpers";
+
+/** Wait for the room's goal counting (the work itself, not a timer). */
+const countsDone = (spaceId: string) =>
+  runInDurableObject(env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(spaceId)), (room: SpaceRoom) =>
+    (room as unknown as { countGoals(): Promise<void> }).countGoals(),
+  );
 
 type Profile = {
   name: string;
@@ -35,11 +43,8 @@ describe("profiles", () => {
         command({ type: "item.complete", payload: { itemId: goalId, on: "2026-10-16" } }),
       ],
     });
-    let seen = await profile(jordan, mayaId);
-    for (let i = 0; i < 20 && seen.stats.goalsFinished === 0; i++) {
-      await new Promise((r) => setTimeout(r, 50));
-      seen = await profile(jordan, mayaId);
-    }
+    await countsDone(spaceId);
+    const seen = await profile(jordan, mayaId);
     expect(seen.stats).toEqual({ supporting: 0, supportedBy: 1, goalsFinished: 1 });
     expect((await profile(maya, jordanId)).stats).toMatchObject({ supporting: 1, supportedBy: 0 });
     const stranger = await signIn(`sam-${newId()}@example.com`);
@@ -83,7 +88,7 @@ describe("profiles", () => {
         command({ type: "item.complete", payload: { itemId: privateGoal, on: "2026-10-16" } }),
       ],
     });
-    await new Promise((r) => setTimeout(r, 200));
+    await countsDone(spaceId);
     expect((await profile(jordan, mayaId)).stats.goalsFinished).toBe(0);
     await maya.post("/me/blocks", { userId: jordanId });
     expect((await jordan.get(`/people/${mayaId}`)).status).toBe(404);
@@ -92,5 +97,58 @@ describe("profiles", () => {
       404,
     );
     expect((await profile(maya, mayaId)).compliments).toEqual([]);
+  });
+
+  describe("taking a compliment back", () => {
+    const give = (from: Client, to: string) =>
+      from.post(`/people/${to}/compliments`, { tag: "honest", on: true });
+    const takeBack = (from: Client, to: string) =>
+      from.post(`/people/${to}/compliments`, { tag: "honest", on: false });
+    const stopSharing = (userId: string) =>
+      env.DB.prepare("DELETE FROM memberships WHERE user_id = ?").bind(userId).run();
+    const received = async (userId: string) =>
+      (await env.DB.prepare("SELECT COUNT(*) AS n FROM compliments WHERE to_id = ?").bind(userId).first<{
+        n: number;
+      }>())!.n;
+
+    it("works after you two stop sharing a space, but giving one still needs a space", async () => {
+      const { jordan, mayaId, jordanId } = await pair();
+      expect((await give(jordan, mayaId)).status).toBe(200);
+      await stopSharing(jordanId);
+      expect((await give(jordan, mayaId)).status).toBe(404);
+      expect((await jordan.post(`/people/${mayaId}/compliments`, { tag: "friendly", on: true })).status).toBe(
+        404,
+      );
+      expect((await takeBack(jordan, mayaId)).status).toBe(200);
+      expect(await received(mayaId)).toBe(0);
+    });
+
+    it("works while one has blocked the other and the compliment is still there", async () => {
+      const { maya, jordan, mayaId } = await pair();
+      await give(jordan, mayaId);
+      // A block clears compliments; put one back to cover a row that was left behind.
+      await maya.post("/me/blocks", { userId: await idOf(jordan) });
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO compliments (from_id, to_id, tag, created_at) VALUES (?, ?, 'honest', ?)",
+      )
+        .bind(await idOf(jordan), mayaId, Date.now())
+        .run();
+      expect(await received(mayaId)).toBe(1);
+      expect((await takeBack(jordan, mayaId)).status).toBe(200);
+      expect(await received(mayaId)).toBe(0);
+    });
+
+    it("answers the same for a stranger, an ID that doesn't exist and a compliment never given", async () => {
+      const { jordan, mayaId } = await pair();
+      const stranger = await signIn(`sam-${newId()}@example.com`);
+      const answers = await Promise.all([
+        takeBack(stranger, mayaId),
+        takeBack(jordan, newId()),
+        takeBack(jordan, mayaId),
+      ]);
+      const bodies = await Promise.all(answers.map((r) => r.text()));
+      expect(answers.map((r) => r.status)).toEqual([200, 200, 200]);
+      expect(new Set(bodies).size).toBe(1);
+    });
   });
 });
