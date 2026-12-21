@@ -21,6 +21,7 @@ export interface SupportedRow {
   spaceId: string;
   spaceName: string;
   symbol: SpaceSymbol | null;
+  ownerId: string;
   ownerName: string;
   othersCount: number;
   last: Message | undefined;
@@ -89,6 +90,7 @@ export function supportedRows(
         spaceId: s.id,
         spaceName: view?.name || s.name,
         symbol: shownSymbol(s.symbol, view),
+        ownerId: owner?.userId ?? "",
         ownerName: owner?.name ?? "",
         othersCount: Math.max(0, Object.keys(view?.members ?? {}).length - 2),
         last,
@@ -114,6 +116,8 @@ export type ActivityEntry =
       message: Message;
       /** emoji -> names of the people who reacted (not you). */
       byEmoji: [string, string[]][];
+      /** The same people, once each, with their IDs, for showing their squares. */
+      people: { id: string; name: string }[];
     };
 
 /**
@@ -142,14 +146,13 @@ export function activity(
     if (!view) continue;
     for (const m of view.messages) {
       if (m.authorId !== userId || now - Date.parse(m.createdAt) > 14 * DAY) continue;
+      const people = new Map<string, { id: string; name: string }>();
       const byEmoji = Object.entries(view.reactions[m.id] ?? {})
-        .map(
-          ([emoji, users]) =>
-            [emoji, users.filter((u) => u !== userId && !blocked.has(u)).map((u) => personName(view, u))] as [
-              string,
-              string[],
-            ],
-        )
+        .map(([emoji, users]) => {
+          const others = users.filter((u) => u !== userId && !blocked.has(u));
+          for (const u of others) people.set(u, { id: u, name: personName(view, u) });
+          return [emoji, others.map((u) => personName(view, u))] as [string, string[]];
+        })
         .filter(([, names]) => names.length > 0);
       if (byEmoji.length)
         reactions.push({
@@ -159,6 +162,7 @@ export function activity(
           symbol: shownSymbol(s.symbol, view),
           message: m,
           byEmoji,
+          people: [...people.values()],
         });
     }
   }

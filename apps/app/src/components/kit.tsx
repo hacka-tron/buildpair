@@ -597,6 +597,29 @@ export function Card({ children, style }: { children: ReactNode; style?: ViewSty
   );
 }
 
+/**
+ * A block on a page: Today's overdue block and the notes' cards in the same quiet tint, with no border.
+ * Forms, listings and account sections sit in it. (`Card`, with its border, is left for Today's first-run card.)
+ */
+export function Block({ children, style }: { children: ReactNode; style?: ViewStyle }) {
+  const colors = useColors();
+  return (
+    <View
+      style={[
+        {
+          backgroundColor: colors.block,
+          borderRadius: radius.block,
+          paddingHorizontal: 18,
+          paddingVertical: 16,
+        },
+        style,
+      ]}
+    >
+      {children}
+    </View>
+  );
+}
+
 /** A pull-up sheet on phones; a centered dialog on wide screens. */
 export function Sheet({
   visible,

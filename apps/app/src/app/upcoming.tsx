@@ -4,13 +4,13 @@ import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { BackLink, ItemRow } from "../components/kit";
-import { PageHeader, Shell, useWide } from "../components/shell";
+import { PageHeader, pageStyle, Shell, useWide } from "../components/shell";
 import { Text } from "../components/text";
 import { ErrorText } from "../components/ui";
 import { authClient } from "../lib/auth";
 import { localToday } from "../lib/format";
 import { applyChange, useSpaces, useSpaceViews } from "../lib/spaces";
-import { space, useColors } from "../lib/theme";
+import { radius, space, useColors } from "../lib/theme";
 import { deleteItem, toggle, useHidden } from "../lib/ticks";
 import { type DayEntry, upcoming } from "../lib/upcoming";
 
@@ -74,22 +74,27 @@ export default function Upcoming() {
 
   return (
     <Shell active="upcoming" tabs={!wide ? false : undefined}>
-      <ScrollView
-        contentContainerStyle={{
-          padding: wide ? space.xxl : space.lg,
-          paddingBottom: 80,
-          maxWidth: 760,
-          width: "100%",
-          alignSelf: wide ? "flex-start" : "center",
-        }}
-      >
+      <ScrollView contentContainerStyle={pageStyle(wide, 80)}>
         {!wide ? <BackLink /> : null}
         <PageHeader title="Upcoming" sub="The next seven days, across your spaces" />
         <ErrorText>{error || problem}</ErrorText>
 
         {late.length ? (
-          <View style={{ marginTop: space.lg }}>
-            <Text style={{ fontSize: 15, fontWeight: "700", color: colors.ink }}>Overdue</Text>
+          <View
+            style={{
+              marginTop: space.lg,
+              backgroundColor: colors.block,
+              borderRadius: radius.block,
+              paddingTop: 4,
+              paddingHorizontal: 18,
+              paddingBottom: 8,
+            }}
+          >
+            <View style={{ minHeight: 44, justifyContent: "center" }}>
+              <Text accessibilityRole="header" style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>
+                {late.length} overdue
+              </Text>
+            </View>
             {late.map((e) => row(e))}
           </View>
         ) : null}

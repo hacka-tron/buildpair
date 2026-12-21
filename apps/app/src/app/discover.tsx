@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, View } from "react-native";
-import { Card, SpaceTile, Tag } from "../components/kit";
-import { PageHeader, Shell, useWide } from "../components/shell";
+import { Block, SpaceTile, Tag } from "../components/kit";
+import { PageHeader, pageStyle, Shell, useWide } from "../components/shell";
 import { Text, TextInput } from "../components/text";
 import { Button, ErrorText } from "../components/ui";
 import { pressedState } from "../lib/accessibility";
@@ -44,14 +44,7 @@ export default function Discover() {
             }}
           />
         }
-        contentContainerStyle={{
-          padding: wide ? space.xxl : space.lg,
-          paddingBottom: 32,
-          maxWidth: 760,
-          width: "100%",
-          alignSelf: wide ? "flex-start" : "center",
-          gap: space.md,
-        }}
+        contentContainerStyle={{ ...pageStyle(wide), gap: space.md }}
       >
         <PageHeader title="Discover" sub="People building things who'd like support" />
         <TextInput
@@ -74,7 +67,7 @@ export default function Discover() {
         />
         <ErrorText>{error}</ErrorText>
         {listings && listings.length === 0 ? (
-          <Text style={{ fontSize: 14, color: colors.sub, lineHeight: 20 }}>
+          <Text style={{ fontSize: 15, color: colors.sub, lineHeight: 21 }}>
             {query.trim()
               ? "Nothing matches that yet."
               : "No spaces here yet. Owners can show theirs from the space's settings."}
@@ -119,19 +112,19 @@ function ListingCard({ listing: l, onOffered }: { listing: Listing; onOffered: (
     }
   };
   return (
-    <Card>
+    <Block>
       <View style={{ gap: space.sm }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
           <SpaceTile id={l.spaceId} symbol={l.symbol} size={40} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={{ fontSize: 16, fontWeight: "700", color: colors.ink }}>{l.name}</Text>
-            <Text style={{ fontSize: 13, color: colors.sub }}>
+            <Text style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>{l.name}</Text>
+            <Text style={{ fontSize: 14, color: colors.sub }}>
               {l.ownerName}
               {l.people > 1 ? ` + ${l.people - 1} ${l.people === 2 ? "supporter" : "supporters"}` : ""}
             </Text>
           </View>
         </View>
-        <Text style={{ fontSize: 14, color: colors.ink, lineHeight: 20 }}>{l.purpose}</Text>
+        <Text style={{ fontSize: 15, color: colors.ink, lineHeight: 21 }}>{l.purpose}</Text>
         {l.goals.length ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
             {l.goals
@@ -214,7 +207,7 @@ function ListingCard({ listing: l, onOffered }: { listing: Listing; onOffered: (
             <ErrorText>{error}</ErrorText>
             <View style={{ flexDirection: "row", gap: space.sm }}>
               <View style={{ flex: 1 }}>
-                <Button label="Cancel" kind="secondary" onPress={() => setWriting(false)} />
+                <Button label="Cancel" kind="secondary" onBlock onPress={() => setWriting(false)} />
               </View>
               <View style={{ flex: 1 }}>
                 <Button label="Send offer" busy={busy} onPress={send} />
@@ -222,9 +215,9 @@ function ListingCard({ listing: l, onOffered }: { listing: Listing; onOffered: (
             </View>
           </View>
         ) : (
-          <Button label="Offer support" kind="secondary" onPress={() => setWriting(true)} />
+          <Button label="Offer support" kind="secondary" onBlock onPress={() => setWriting(true)} />
         )}
       </View>
-    </Card>
+    </Block>
   );
 }

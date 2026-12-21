@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 import type { HoverState } from "../../components/kit";
 import { Avatar, Faces, Sheet, SpaceTile, Tag, UnreadDot } from "../../components/kit";
-import { PageHeader, Shell, useWide } from "../../components/shell";
+import { PageHeader, pageStyle, Shell, useWide } from "../../components/shell";
 import { Text } from "../../components/text";
 import { Button, ErrorText, Field } from "../../components/ui";
 import { authClient } from "../../lib/auth";
@@ -58,13 +58,7 @@ export default function Spaces() {
             }}
           />
         }
-        contentContainerStyle={{
-          padding: wide ? space.xxl : space.lg,
-          paddingBottom: 32,
-          maxWidth: 760,
-          width: "100%",
-          alignSelf: wide ? "flex-start" : "center",
-        }}
+        contentContainerStyle={pageStyle(wide, 32)}
       >
         <PageHeader
           title="Spaces"

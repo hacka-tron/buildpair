@@ -22,6 +22,7 @@ export function Button({
   busy = false,
   disabled = false,
   selected,
+  onBlock = false,
 }: {
   label: string;
   onPress: () => void;
@@ -29,6 +30,8 @@ export function Button({
   busy?: boolean;
   disabled?: boolean;
   selected?: boolean;
+  /** The quiet button sits in a `Block`, so it takes the hover shade to stay visible against it. */
+  onBlock?: boolean;
 }) {
   const colors = useColors();
   const styles = useStyles();
@@ -42,6 +45,7 @@ export function Button({
       style={({ pressed }) => [
         styles.button,
         primary ? styles.primary : styles.secondary,
+        !primary && onBlock && { backgroundColor: colors.hover },
         kind === "danger" && { backgroundColor: colors.danger },
         (disabled || busy) && { opacity: 0.5 },
         pressed && { opacity: 0.8 },
