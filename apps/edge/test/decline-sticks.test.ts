@@ -171,7 +171,35 @@ describe("declining a join request", () => {
       .bind(spaceId, jordanId, Date.now())
       .run();
     expect((await maya.post(`/spaces/${spaceId}/requests/${jordanId}/decline`)).status).toBe(409);
-    expect(await rows(spaceId, jordanId)).toBe(1);
+    // A row the room doesn't back goes with it, so trying again settles it.
+    expect(await rows(spaceId, jordanId)).toBe(0);
+    expect((await maya.post(`/spaces/${spaceId}/requests/${jordanId}/decline`)).status).toBe(200);
+  });
+
+  it("keeps a new request from someone who left while their approval was finishing", async () => {
+    const { maya, spaceId, token, jordan, jordanId } = await setup();
+    const rooms = env.SPACE_ROOM;
+    const joined = () => rooms.get(rooms.idFromName(spaceId)).isMember(jordanId);
+    let left = false;
+    await withRoom(
+      {
+        after: {
+          isMember: async () => {
+            if (left || !(await joined()) || !(await rows(spaceId, jordanId))) return;
+            left = true;
+            expect((await jordan.post(`/spaces/${spaceId}/members/${jordanId}/remove`)).status).toBe(200);
+            const again = await jordan.post(`/invites/${token}/accept`);
+            expect(((await again.json()) as { status: string }).status).toBe("requested");
+          },
+        },
+      },
+      async () => {
+        await maya.post(`/spaces/${spaceId}/requests/${jordanId}/approve`);
+      },
+    );
+    expect(left).toBe(true);
+    expect(await inRoom(spaceId, jordanId)).toBe(false);
+    expect(await waiting(maya, spaceId)).toContain(jordanId);
   });
 
   it("stops a link repair that was already on its way after a decline dropped only a list row", async () => {
@@ -248,6 +276,9 @@ describe("declining a join request", () => {
     const res = await sam.post(`/invites/${token}/accept`);
     expect(((await res.json()) as { status: string }).status).toBe("member");
     expect(await waiting(maya, spaceId)).not.toContain(samId);
+    // "member" is only said when the space really opens for them.
+    expect(await rows(spaceId, samId)).toBe(1);
+    expect(await status(sam, spaceId)).toBe(200);
     const offer = await sam.post(`/discover/${spaceId}/offer`, { note: "hi" });
     expect(((await offer.json()) as { status: string }).status).toBe("member");
     expect(await waiting(maya, spaceId)).not.toContain(samId);

@@ -10,7 +10,7 @@ const files = import.meta.glob("../src/**/*.ts", { query: "?raw", import: "defau
   string
 >;
 
-const IMPORT = /^\s*(?:import|export)\s+(type\s+)?([^;]*?)\s+from\s+"(\.[^"]+)"/gm;
+const IMPORT = /^\s*(?:import|export)\s+(type\s+)?(?:([^;"]*?)\s+from\s+)?"(\.[^"]+)"/gm;
 
 /** "db/../x" and "./y" worked out against a folder, both without the leading "src/". */
 function resolve(dir: string[], spec: string) {
@@ -32,7 +32,7 @@ function graph(sources: Record<string, string>) {
     const out: string[] = [];
     for (const [, typeOnly, what, spec] of text.matchAll(IMPORT)) {
       if (typeOnly || !spec) continue;
-      const names = what?.match(/\{([^}]*)\}/)?.[1];
+      const names = what?.match(/^\{([^}]*)\}$/)?.[1];
       if (names?.split(",").every((n) => !n.trim() || n.trim().startsWith("type "))) continue;
       const base = resolve(dir, spec);
       const target = [`${base}.ts`, `${base}/index.ts`].find((t) => known.has(t));
@@ -76,6 +76,20 @@ describe("import cycles in src", () => {
       ["b.ts", ["a.ts"]],
     ]);
     expect(findCycle(edges)).not.toBeNull();
+  });
+  it("reads every way of importing, and leaves out types", () => {
+    const from = (line: string) =>
+      graph({ "../src/a.ts": `${line}\n`, "../src/b.ts": "" }).get("a.ts")?.length;
+    for (const line of [
+      'import "./b";',
+      'import { x } from "./b";',
+      'import b, { type X } from "./b";',
+      'import * as b from "./b";',
+      'export * from "./b";',
+    ])
+      expect([line, from(line)]).toEqual([line, 1]);
+    for (const line of ['import type { X } from "./b";', 'import { type X, type Y } from "./b";'])
+      expect([line, from(line)]).toEqual([line, 0]);
   });
   it("has none", () => {
     expect(findCycle(graph(files))).toBeNull();

@@ -834,6 +834,8 @@ async function clearRequest(env: Env, spaceId: string, userId: string) {
 async function dropIfMember(env: Env, spaceId: string, userId: string): Promise<boolean> {
   try {
     if (!(await room(env, spaceId).isMember(userId))) return false;
+    // The list first: without its row the space wouldn't open for them, and the request would be gone.
+    await syncList(env, spaceId, userId);
     await clearRequest(env, spaceId, userId);
     return true;
   } catch {
@@ -1033,6 +1035,8 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
     if (!seen)
       return c.json(err("unavailable", "Couldn't check the space just now. Try again in a moment."), 503);
     if (!seen[0] && !seen[1]) return c.json({ ok: true });
+    // A row the room doesn't back goes, so trying again can settle it. An approval still running writes its own.
+    if (!seen[0]) await syncList(c.env, spaceId, target).catch(() => undefined);
     await tellOwner(c.env, spaceId).catch(() => undefined);
     return c.json(
       err(
@@ -1069,10 +1073,7 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
     if (await keepOut(c.env, spaceId, target, c.get("userId")).catch(() => false))
       return c.json({ ok: true });
     if (await putBack())
-      return c.json(
-        err("unavailable", "Couldn't save your answer just now. The request is still waiting. Try again."),
-        503,
-      );
+      return c.json(err("unavailable", "Couldn't save your answer just now. Try again in a moment."), 503);
     // Not back. If the account is known to be gone there is nothing to keep (the request needs it).
     if (!(await accountExists(c.env, request.userId).catch(() => true))) return c.json({ ok: true });
     return c.json(
@@ -1120,8 +1121,8 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
     if (await putBack()) return c.json(deleting, 409);
     return c.json(err("unavailable", "Couldn't keep this request just now. Ask them to ask again."), 503);
   }
-  // They're in. A request they made again while this ran has nothing left to ask for.
-  await clearRequest(c.env, spaceId, userId).catch(() => undefined);
+  // They're in. A request they made again while this ran has nothing left to ask for (unless they left since).
+  await dropIfMember(c.env, spaceId, userId);
   // "Support each other": they suggested one of their spaces, so the owner joins it as a supporter. Only
   // while they still own it, and not if either has blocked the other (sharing a space is a given here).
   // Not deliberate: if they removed the owner from it after offering, that removal stands. They are in
@@ -1137,7 +1138,7 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
     try {
       // If it worked, the owner's own request to join that space has nothing left to ask for.
       if (await joinAsSupporter(c.env, back, me, c.get("userName"), { ownerId: userId }))
-        await clearRequest(c.env, back, me).catch(() => undefined);
+        await dropIfMember(c.env, back, me);
     } catch {
       // The list follows the room. If the room can't be asked, the row goes, so the owner isn't left with a
       // space that may not open. The room may have taken them in and only its answer got lost, so a past
