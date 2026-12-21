@@ -21,8 +21,11 @@ try {
     if (shots) await page.screenshot({ path: `${shots}/landing-${label}.png`, fullPage: true });
 
     const email = `new-${label}-${Date.now()}@example.com`;
-    await page.getByLabel("Your name").fill(`Dana ${label}`);
+    // On a phone the form opens under the first "Start free" button. Then the email, then name and password.
+    if (label === "mobile") await page.getByRole("link", { name: "Start free" }).first().click();
     await page.getByLabel("Email").fill(email);
+    await page.getByRole("button", { name: "Start free" }).click();
+    await page.getByLabel("Your name").fill(`Dana ${label}`);
     await page.getByLabel("Password").fill("correct horse battery");
     await page.getByRole("button", { name: "Create account" }).click();
     await page.getByText("Check your email").waitFor();
@@ -42,12 +45,12 @@ try {
   // Mistakes get plain answers.
   const page = await (await browser.newContext()).newPage();
   await page.goto(SITE);
-  await page.getByLabel("Your name").fill("Sam");
   await page.getByLabel("Email").fill("not-an-email");
-  await page.getByLabel("Password").fill("correct horse battery");
-  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByRole("button", { name: "Start free" }).click();
   await page.getByText("That email doesn't look right").waitFor();
   await page.getByLabel("Email").fill(`sam-${Date.now()}@example.com`);
+  await page.getByRole("button", { name: "Start free" }).click();
+  await page.getByLabel("Your name").fill("Sam");
   await page.getByLabel("Password").fill("short");
   await page.getByRole("button", { name: "Create account" }).click();
   await page.getByText("Use at least 8 characters").waitFor();
