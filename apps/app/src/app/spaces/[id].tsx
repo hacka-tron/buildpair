@@ -43,13 +43,14 @@ import { effectFor } from "../../lib/celebrate";
 import { runs } from "../../lib/chat";
 import { ago, dueLabel, localToday, peopleLine } from "../../lib/format";
 import { nudgeLine } from "../../lib/nudge";
+import { onRequestsChanged } from "../../lib/request-notices";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
 import { sparkFor, sparkLabel } from "../../lib/spark";
 import { nudgeFor } from "../../lib/supporting";
 import { colors, radius, space } from "../../lib/theme";
 import { deleteItem, notify, toggle, useHeld, useHidden } from "../../lib/ticks";
 import { markRead, useReadPositions } from "../../lib/unread";
-import { onRequestsChanged, useSpace } from "../../lib/use-space";
+import { useSpace } from "../../lib/use-space";
 
 export default function SpaceScreen() {
   const {

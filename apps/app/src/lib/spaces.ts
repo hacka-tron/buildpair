@@ -3,7 +3,8 @@ import type { Change } from "@buildpair/sync";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { createSpace, listSpaces, type SpaceSummary } from "./api";
 import { authClient } from "./auth";
-import { getSync, onRequestsChanged, stopSpaceSyncs } from "./use-space";
+import { onRequestsChanged } from "./request-notices";
+import { getSync, stopSpaceSyncs } from "./use-space";
 
 /** The signed-in person's spaces, shared by the sidebar, the Spaces tab and Today. */
 let spaces: SpaceSummary[] | null = null;

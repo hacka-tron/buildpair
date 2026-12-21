@@ -2,20 +2,14 @@ import { expect, it, vi } from "vitest";
 
 const loads: Array<(v: { spaces: unknown[] }) => void> = [];
 const listSpaces = vi.fn(() => new Promise<{ spaces: unknown[] }>((resolve) => loads.push(resolve)));
-let notice: (spaceId?: string) => void = () => undefined;
 
 vi.mock("react", () => ({ useEffect: vi.fn(), useMemo: vi.fn(), useSyncExternalStore: vi.fn() }));
 vi.mock("./api", () => ({ createSpace: vi.fn(), listSpaces }));
 vi.mock("./auth", () => ({ authClient: { useSession: () => ({ data: null }) } }));
-vi.mock("./use-space", () => ({
-  getSync: vi.fn(),
-  stopSpaceSyncs: vi.fn(),
-  onRequestsChanged: (fn: (spaceId?: string) => void) => {
-    notice = fn;
-  },
-}));
+vi.mock("./use-space", () => ({ getSync: vi.fn(), stopSpaceSyncs: vi.fn() }));
 
 const { refreshSpaces } = await import("./spaces");
+const { requestsChanged: notice } = await import("./request-notices");
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 it("loads once more after a notice that arrived during a load, and never loops", async () => {
