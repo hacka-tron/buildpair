@@ -194,8 +194,8 @@ export function useUnread(
   return new Set(ids.filter((id) => isUnread(positions[id], views[id], userId, blocked)));
 }
 
-/** The read position a space had when it was opened, and whether it has been taken yet. */
-export type OpenedAt = { spaceId: string; settled: boolean; at: number | undefined };
+/** The read position a space had when it was opened, whether it has been taken yet, and when that was. */
+export type OpenedAt = { spaceId: string; settled: boolean; at: number | undefined; since: number };
 
 /**
  * Take the saved position once, the first moment the space has loaded and the saved positions have too.
@@ -207,10 +207,11 @@ export function captureOpenedAt(
   spaceId: string,
   ready: boolean,
   position: number | undefined,
+  now = Date.now(),
 ): OpenedAt {
-  const cur = prev?.spaceId === spaceId ? prev : { spaceId, settled: false, at: undefined };
+  const cur = prev?.spaceId === spaceId ? prev : { spaceId, settled: false, at: undefined, since: now };
   if (cur.settled || !ready) return cur;
-  return { spaceId, settled: true, at: position };
+  return { ...cur, settled: true, at: position };
 }
 
 /**

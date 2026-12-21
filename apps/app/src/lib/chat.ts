@@ -13,20 +13,23 @@ export function runs(a: Message | undefined, b: Message | undefined): boolean {
 
 /**
  * Where new messages start after time away: the position of the first line from someone else past what was
- * read, and how many there are. Your own lines and blocked people's don't count. Nothing when there is no
- * saved position (a space never read here starts as read) or nothing new.
+ * read, and how many there are. Your own lines and blocked people's don't count, nor do lines written after
+ * `openedAt` (you were here to see those). Nothing when there is no saved position (a space never read here
+ * starts as read) or nothing new.
  */
 export function newMessages(
   messages: readonly Message[],
   readUpTo: number | undefined,
   userId: string,
   blocked: ReadonlySet<string>,
+  openedAt: number,
 ): { seq: number; count: number } | null {
   if (readUpTo === undefined) return null;
   let seq = 0;
   let count = 0;
   for (const m of messages) {
     if (m.seq <= readUpTo || m.authorId === userId || blocked.has(m.authorId)) continue;
+    if (Date.parse(m.createdAt) > openedAt) continue;
     if (count === 0) seq = m.seq;
     count++;
   }
@@ -49,11 +52,13 @@ export function chatRows(
     blocked: ReadonlySet<string>;
     userId: string;
     readUpTo: number | undefined;
+    /** When the chat was opened (milliseconds). */
+    openedAt: number;
     dayLabel: (iso: string) => string;
   },
 ): Row[] {
   const out: Row[] = [];
-  const fresh = newMessages(messages, opts.readUpTo, opts.userId, opts.blocked);
+  const fresh = newMessages(messages, opts.readUpTo, opts.userId, opts.blocked, opts.openedAt);
   const shown = messages.filter((m) => !opts.blocked.has(m.authorId));
   let lastDay = "";
   shown.forEach((m, i) => {

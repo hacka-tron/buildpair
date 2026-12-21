@@ -100,6 +100,8 @@ export function Chat(props: {
   empty?: ReactNode;
   /** The last line read when the space was opened, for the "new messages" line (undefined: none). */
   readUpTo: number | undefined;
+  /** When the space was opened: lines written later are not "new", you were here. */
+  openedAt: number;
   /** People this person blocked: their messages and reactions don't show. */
   blocked: ReadonlySet<string>;
   /** Whether the space's socket is open (lines that come in just after it opens are catch-up, not news). */
@@ -131,9 +133,10 @@ export function Chat(props: {
         blocked: props.blocked,
         userId: props.userId,
         readUpTo: props.readUpTo,
+        openedAt: props.openedAt,
         dayLabel,
       }),
-    [props.view.messages, props.blocked, props.userId, props.readUpTo],
+    [props.view.messages, props.blocked, props.userId, props.readUpTo, props.openedAt],
   );
   // Messages already here when the chat opened stay still; ones that arrive or are sent pop in.
   const seen = useRef<Set<string> | null>(null);
@@ -436,6 +439,19 @@ export function Chat(props: {
       </View>
     </View>
   );
+}
+
+/** "Sending…" under a line that hasn't gone out after a second (at once would flicker on every send). */
+function StillSending() {
+  const colors = useColors();
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), 1000);
+    return () => clearTimeout(t);
+  }, []);
+  return slow ? (
+    <Text style={{ fontSize: 13, color: colors.sub, paddingHorizontal: 15 }}>Sending…</Text>
+  ) : null;
 }
 
 /** A face for the chat: yours is solid, everyone else's is outlined. */
@@ -872,6 +888,8 @@ function MessageRow(props: {
               ))}
             </View>
             {reactions}
+            {/* The first line of a run says it in its header; the ones after it say it here. */}
+            {props.pending && !props.first ? <StillSending /> : null}
           </View>
         </View>
       </Pressable>

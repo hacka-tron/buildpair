@@ -139,20 +139,21 @@ describe("unread", () => {
 
 describe("captureOpenedAt", () => {
   it("waits until everything has loaded, then keeps the first position", () => {
-    const early = captureOpenedAt(undefined, "a", false, 5);
-    expect(early).toEqual({ spaceId: "a", settled: false, at: undefined });
-    const taken = captureOpenedAt(early, "a", true, 5);
-    expect(taken).toEqual({ spaceId: "a", settled: true, at: 5 });
+    const early = captureOpenedAt(undefined, "a", false, 5, 100);
+    expect(early).toEqual({ spaceId: "a", settled: false, at: undefined, since: 100 });
+    const taken = captureOpenedAt(early, "a", true, 5, 200);
+    expect(taken).toEqual({ spaceId: "a", settled: true, at: 5, since: 100 });
     // The space is marked read afterwards: the held position doesn't move.
     expect(captureOpenedAt(taken, "a", true, 9)).toBe(taken);
   });
 
   it("starts again for another space, and keeps a space never read as unknown", () => {
-    const taken = captureOpenedAt(undefined, "a", true, 5);
-    expect(captureOpenedAt(taken, "b", true, undefined)).toEqual({
+    const taken = captureOpenedAt(undefined, "a", true, 5, 100);
+    expect(captureOpenedAt(taken, "b", true, undefined, 300)).toEqual({
       spaceId: "b",
       settled: true,
       at: undefined,
+      since: 300,
     });
   });
 });

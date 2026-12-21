@@ -224,6 +224,7 @@ export default function SpaceScreen() {
         ) : undefined
       }
       readUpTo={readAt.at}
+      openedAt={readAt.since}
       blocked={blocked}
       connected={connected}
       loaded={view.seq > 0}
