@@ -479,9 +479,17 @@ export class SpaceRoom extends DurableObject<Env> {
     return Boolean(this.load().members[userId]);
   }
 
+  /** A readable retry from a member can be acknowledged without counting another write. */
+  async hasAppliedCommand(raw: unknown, userId: string): Promise<boolean> {
+    if (!this.load().members[userId]) return false;
+    const parsed = Command.safeParse(raw);
+    return parsed.success && this.commandSeq(parsed.data.id) !== undefined;
+  }
+
   async runCommand(raw: unknown, actorId: string): Promise<CommandResult> {
     const parsed = Command.safeParse(raw);
     if (!parsed.success) return { ok: false, reason: "That change isn't valid." };
+    if (!this.load().members[actorId]) return { ok: false, reason: "You're not a member of this space." };
     // The limits and the undo window read times, and a device can claim any time it likes. So the room puts
     // its own time on nudges and undos. A device's copy is replaced by the room's line when it comes back.
     const command =
@@ -775,7 +783,7 @@ export class SpaceRoom extends DurableObject<Env> {
       }
       case "cmd": {
         // A resent change that already landed costs nothing; reconnecting resends the whole queue.
-        const fresh = this.commandSeq(msg.cmd.id) === undefined;
+        const fresh = !(await this.hasAppliedCommand(msg.cmd, userId));
         if (fresh && !(await withinLimit(this.env.WRITE_LIMIT, `write:${userId}`))) {
           this.send(ws, { t: "busy", id: msg.cmd.id, reason: SLOW_DOWN });
           return;

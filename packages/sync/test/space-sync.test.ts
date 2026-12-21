@@ -1,5 +1,6 @@
 import { newId } from "@buildpair/domain";
-import { describe, expect, it } from "vitest";
+import { PROTOCOL_VERSION } from "@buildpair/protocol";
+import { describe, expect, it, vi } from "vitest";
 import { MemoryStorage, SpaceSync } from "../src";
 import { FakeRoom, FakeTransport, settle } from "./fake-server";
 
@@ -93,6 +94,45 @@ describe("SpaceSync", () => {
     maya.sync.dispatch({ type: "message.send", payload: { messageId: newId(), body: "second" } });
     await settle();
     expect(texts(jordan.sync)).toEqual(["first", "second"]);
+  });
+
+  it("catches up on newer inbox pokes or reconnects, skipping old pokes and offline requests", async () => {
+    const room = new FakeRoom(["maya", "jordan"]);
+    const maya = device(room, "maya");
+    const jordan = device(room, "jordan");
+    await maya.sync.start();
+    await jordan.sync.start();
+    await settle();
+    const cursor = room.state.seq;
+    const send = vi.spyOn(jordan.transport.socket!, "send");
+    jordan.sync.catchUp(cursor - 1);
+    jordan.sync.catchUp(cursor);
+    expect(send).not.toHaveBeenCalled();
+    jordan.transport.socket!.dropNext = 1;
+    maya.sync.dispatch({ type: "message.send", payload: { messageId: newId(), body: "missed" } });
+    await settle();
+    expect(texts(jordan.sync)).toEqual([]);
+    jordan.sync.catchUp(room.state.seq);
+    expect(send).toHaveBeenLastCalledWith({ t: "hello", v: PROTOCOL_VERSION, afterSeq: cursor });
+    await settle();
+    expect(texts(jordan.sync)).toEqual(["missed"]);
+    jordan.sync.catchUp();
+    expect(send).toHaveBeenLastCalledWith({ t: "hello", v: PROTOCOL_VERSION, afterSeq: room.state.seq });
+    await settle();
+    jordan.transport.goOffline();
+    send.mockClear();
+    jordan.sync.catchUp(room.state.seq + 1);
+    jordan.sync.catchUp();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("doesn't connect if stopped while its saved space is loading", async () => {
+    const room = new FakeRoom(["maya"]);
+    const maya = device(room, "maya");
+    const start = maya.sync.start();
+    maya.sync.stop();
+    await start;
+    expect(maya.transport.socket).toBeNull();
   });
 
   it("refuses changes the rules forbid before they reach the server", async () => {
