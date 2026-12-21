@@ -727,6 +727,7 @@ function QuickAdd(props: {
       }}
       title="Add"
       wide={props.wide}
+      footer={props.spaces.length ? <Button label="Add" onPress={add} disabled={!title} /> : undefined}
     >
       {props.spaces.length === 0 ? (
         <Text style={{ fontSize: 14, color: colors.sub }}>Make a space first, then add things to it.</Text>
@@ -858,7 +859,6 @@ function QuickAdd(props: {
               {added}
             </Text>
           ) : null}
-          <Button label="Add" onPress={add} disabled={!title} />
         </>
       )}
     </Sheet>

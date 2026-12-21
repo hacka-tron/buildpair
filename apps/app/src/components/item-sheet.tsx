@@ -1,7 +1,7 @@
 import { newId, type SpaceState, weekProgress } from "@buildpair/domain";
 import type { Item, ReminderChoice } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { ApiError, moveItem } from "../lib/api";
 import { useBlocked } from "../lib/blocks";
@@ -234,21 +234,22 @@ export function ItemSheet(props: {
 
   if (mode === "edit")
     return (
-      <Sheet visible onClose={close} title="Edit" wide={props.wide}>
-        <EditItem
-          item={live}
-          userId={props.userId}
-          onCancel={() => setMode(null)}
-          apply={(change, remind) =>
-            run(change, () => {
-              if (remind !== undefined) setReminder(props.userId, props.spaceId, live.id, remind);
-              setMode(null);
-            })
-          }
-        />
+      <EditItem
+        wide={props.wide}
+        onClose={close}
+        item={live}
+        userId={props.userId}
+        onCancel={() => setMode(null)}
+        apply={(change, remind) =>
+          run(change, () => {
+            if (remind !== undefined) setReminder(props.userId, props.spaceId, live.id, remind);
+            setMode(null);
+          })
+        }
+      >
         {conflictBox}
         <ErrorText>{error}</ErrorText>
-      </Sheet>
+      </EditItem>
     );
 
   return (
@@ -556,9 +557,13 @@ function describe(item: Item, steps: Item[], today: string): string {
 function EditItem(props: {
   item: Item;
   userId: string;
+  wide: boolean;
+  onClose: () => void;
   onCancel: () => void;
   /** `remind` only when the reminder has to be set again. */
   apply: (change: Change, remind?: ReminderChoice | null) => void;
+  /** What went wrong, shown right above the buttons. */
+  children: ReactNode;
 }) {
   const colors = useColors();
   const { item } = props;
@@ -597,7 +602,25 @@ function EditItem(props: {
     props.apply(change, set);
   };
   return (
-    <View style={{ gap: space.lg }}>
+    <Sheet
+      visible
+      onClose={props.onClose}
+      title="Edit"
+      wide={props.wide}
+      footer={
+        <>
+          {props.children}
+          <View style={{ flexDirection: "row", gap: space.sm }}>
+            <View style={{ flex: 1 }}>
+              <Button label="Cancel" kind="secondary" onPress={props.onCancel} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button label="Save" onPress={save} disabled={!title.trim()} />
+            </View>
+          </View>
+        </>
+      }
+    >
       <TextInput
         value={title}
         onChangeText={setTitle}
@@ -622,14 +645,6 @@ function EditItem(props: {
         remind={remind}
         onRemind={setPicked}
       />
-      <View style={{ flexDirection: "row", gap: space.sm }}>
-        <View style={{ flex: 1 }}>
-          <Button label="Cancel" kind="secondary" onPress={props.onCancel} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Button label="Save" onPress={save} disabled={!title.trim()} />
-        </View>
-      </View>
-    </View>
+    </Sheet>
   );
 }

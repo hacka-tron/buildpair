@@ -9,6 +9,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   View,
   type ViewStyle,
@@ -621,18 +622,21 @@ export function Block({ children, style }: { children: ReactNode; style?: ViewSt
   );
 }
 
-/** A pull-up sheet on phones; a centered dialog on wide screens. */
+/** A pull-up sheet on phones; a centered dialog on wide screens. What doesn't fit the screen scrolls. */
 export function Sheet({
   visible,
   onClose,
   title,
   children,
+  footer,
   wide,
 }: {
   visible: boolean;
   onClose: () => void;
   title: string;
   children: ReactNode;
+  /** Stays in sight under what scrolls (the button that finishes a long form). */
+  footer?: ReactNode;
   wide: boolean;
 }) {
   const colors = useColors();
@@ -666,6 +670,7 @@ export function Sheet({
               paddingBottom: space.xl + (wide ? 0 : insets.bottom),
               gap: space.lg,
               width: wide ? 460 : "100%",
+              maxHeight: "94%",
             }}
           >
             {!wide ? (
@@ -682,7 +687,15 @@ export function Sheet({
             <Text style={{ fontSize: 20, fontWeight: "800", color: colors.ink, letterSpacing: -0.4 }}>
               {title}
             </Text>
-            {children}
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              // Out to the sheet's edges and back in, so nothing (a focus ring, say) is cut off at the sides.
+              style={{ flexGrow: 0, flexShrink: 1, marginHorizontal: -space.xl }}
+              contentContainerStyle={{ gap: space.lg, paddingHorizontal: space.xl, paddingVertical: 2 }}
+            >
+              {children}
+            </ScrollView>
+            {footer}
           </View>
         </View>
       </KeyboardAvoidingView>
