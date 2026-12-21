@@ -6,6 +6,7 @@ import { currentPageState } from "../lib/accessibility";
 import { authClient } from "../lib/auth";
 import { resetBlocks, useBlocked } from "../lib/blocks";
 import { resetSpaces, useSpaces, useSpaceViews } from "../lib/spaces";
+import { clearCopies } from "../lib/storage";
 import { colors, space, WIDE } from "../lib/theme";
 import { dismiss, flushDeletes, useNotice } from "../lib/ticks";
 import { useUnread } from "../lib/unread";
@@ -27,10 +28,12 @@ export function useWide() {
 
 export async function signOut() {
   flushDeletes();
-  stopAllSyncs();
+  const saved = stopAllSyncs();
   resetSpaces();
   resetBlocks();
   await authClient.signOut();
+  await saved;
+  await clearCopies();
 }
 
 /**

@@ -18,18 +18,23 @@ export function getSync(spaceId: string, userId: string) {
   return sync;
 }
 
-export function stopSpaceSyncs(userId?: string) {
+/** Resolves once what these spaces were still saving is on the device. */
+export async function stopSpaceSyncs(userId?: string): Promise<void> {
+  const saves: Promise<void>[] = [];
   for (const [key, s] of syncs) {
     if (userId !== undefined && !key.startsWith(`${userId}:`)) continue;
     s.stop();
+    saves.push(s.flush());
     syncs.delete(key);
   }
+  await Promise.all(saves);
 }
 
-export function stopAllSyncs() {
-  stopSpaceSyncs();
+export function stopAllSyncs(): Promise<void> {
+  const saved = stopSpaceSyncs();
   stopInbox?.();
   stopInbox = null;
+  return saved;
 }
 
 let stopInbox: (() => void) | null = null;

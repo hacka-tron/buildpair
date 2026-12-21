@@ -1,9 +1,18 @@
+import { emptySpace } from "@buildpair/domain";
 import type { PersistedSpace, SpaceStorage } from "@buildpair/sync";
 
-const DB = "buildpair";
-const STORE = "spaces";
+const DB = "buildpair-copies";
+const STORE = "copies";
+/** Copies from earlier versions, which don't say whose they are, so nobody gets them. */
+const OLD_DB = "buildpair";
+let oldRemoved = false;
 
 function open(): Promise<IDBDatabase> {
+  if (!oldRemoved) {
+    oldRemoved = true;
+    // Not waited for: a tab still running an earlier version holds this up until it closes.
+    indexedDB.deleteDatabase(OLD_DB);
+  }
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB, 1);
     req.onupgradeneeded = () => req.result.createObjectStore(STORE);
@@ -23,21 +32,53 @@ async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
 
 /** The device's copy of each space, in IndexedDB (web). Falls back to nothing in private windows. */
 export const spaceStorage: SpaceStorage = {
-  async load(spaceId) {
+  async load(userId, spaceId) {
     try {
-      return ((await run("readonly", (s) => s.get(spaceId))) as PersistedSpace | undefined) ?? null;
+      return ((await run("readonly", (s) => s.get([userId, spaceId]))) as PersistedSpace | undefined) ?? null;
     } catch {
       return null;
     }
   },
-  async save(spaceId, data) {
+  async save(userId, spaceId, data) {
     try {
-      await run("readwrite", (s) => s.put(data, spaceId));
+      await run("readwrite", (s) => s.put(data, [userId, spaceId]));
     } catch {
       // Storage unavailable (private browsing); the app still works online.
     }
   },
 };
+
+/** After sign-out: keep only changes still waiting to be sent, for when the person who made them is back. */
+export async function clearCopies(): Promise<void> {
+  try {
+    const db = await open();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      const req = tx.objectStore(STORE).openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        const { pending } = cursor.value as PersistedSpace;
+        if (pending.length > 0) cursor.update({ confirmed: emptySpace(), pending });
+        else cursor.delete();
+        cursor.continue();
+      };
+    });
+  } catch {
+    // Storage unavailable (private browsing): nothing was saved.
+  }
+}
+
+/** After someone deletes their account: remove their waiting changes too. */
+export async function forgetPerson(userId: string): Promise<void> {
+  try {
+    await run("readwrite", (s) => s.delete(IDBKeyRange.bound([userId], [userId, []])));
+  } catch {
+    // Storage unavailable (private browsing): nothing was saved.
+  }
+}
 
 /** Small values kept on the device (read positions). Missing in private windows, which is fine. */
 export const kvStorage = {

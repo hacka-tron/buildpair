@@ -7,6 +7,7 @@ import { PageHeader, Shell, signOut, useWide } from "../components/shell";
 import { Button, ErrorText, Field, LegalLinks } from "../components/ui";
 import { authClient } from "../lib/auth";
 import { useSpaces } from "../lib/spaces";
+import { forgetPerson } from "../lib/storage";
 import { colors, space } from "../lib/theme";
 
 const deviceZone = () => {
@@ -221,6 +222,8 @@ function ChangePassword() {
 
 /** Deleting your account, with what it removes spelled out and your password to confirm. */
 function DeleteAccount() {
+  const { data: session } = authClient.useSession();
+  const userId = session?.user.id;
   const { spaces } = useSpaces();
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState("");
@@ -242,6 +245,7 @@ function DeleteAccount() {
       );
     // The account is gone on the server. Clear this device the same way signing out does.
     await signOut();
+    if (userId) await forgetPerson(userId);
   };
   return (
     <Card style={{ gap: space.md }}>

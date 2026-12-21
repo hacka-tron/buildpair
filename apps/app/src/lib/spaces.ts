@@ -96,7 +96,7 @@ function ensureOwner(userId: string) {
   if (owner === userId) return;
   // Runs during render, so it clears quietly; every reader picks up the new snapshot as it renders.
   if (owner) {
-    stopSpaceSyncs(owner);
+    void stopSpaceSyncs(owner);
     clear();
   }
   owner = userId;
