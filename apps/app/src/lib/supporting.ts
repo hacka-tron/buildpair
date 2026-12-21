@@ -1,6 +1,7 @@
 import type { SpaceState } from "@buildpair/domain";
 import type { Message } from "@buildpair/protocol";
 import type { SpaceSummary } from "./api";
+import { personName } from "./format";
 
 const DAY = 86_400_000;
 /** A space goes quiet after this many days without a word from its owner. */
@@ -83,7 +84,9 @@ export function supportedRows(
           ? ""
           : last.authorId === userId
             ? "You"
-            : (view?.members[last.authorId]?.name ?? "Someone"),
+            : view
+              ? personName(view, last.authorId)
+              : "Someone",
       };
     })
     .sort((a, b) => (b.last?.createdAt ?? "").localeCompare(a.last?.createdAt ?? ""));
@@ -123,12 +126,10 @@ export function activity(
       const byEmoji = Object.entries(view.reactions[m.id] ?? {})
         .map(
           ([emoji, users]) =>
-            [
-              emoji,
-              users
-                .filter((u) => u !== userId && !blocked.has(u))
-                .map((u) => view.members[u]?.name ?? "Someone"),
-            ] as [string, string[]],
+            [emoji, users.filter((u) => u !== userId && !blocked.has(u)).map((u) => personName(view, u))] as [
+              string,
+              string[],
+            ],
         )
         .filter(([, names]) => names.length > 0);
       if (byEmoji.length)
