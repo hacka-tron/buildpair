@@ -1,3 +1,4 @@
+import { emptySpace } from "@buildpair/domain";
 import type { PersistedSpace, SpaceStorage } from "@buildpair/sync";
 import { openDatabaseSync, type SQLiteDatabase } from "expo-sqlite";
 
@@ -5,7 +6,11 @@ let db: SQLiteDatabase | null = null;
 function database() {
   if (!db) {
     db = openDatabaseSync("buildpair.db");
-    db.execSync("CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY NOT NULL, data TEXT NOT NULL)");
+    db.execSync(
+      "CREATE TABLE IF NOT EXISTS copies (user_id TEXT NOT NULL, space_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (user_id, space_id))",
+    );
+    // Copies from earlier versions don't say whose they are, so nobody gets them.
+    db.execSync("DROP TABLE IF EXISTS spaces");
     db.execSync("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)");
   }
   return db;
@@ -13,21 +18,37 @@ function database() {
 
 /** The device's copy of each space, in SQLite (phones). */
 export const spaceStorage: SpaceStorage = {
-  async load(spaceId) {
+  async load(userId, spaceId) {
     const row = await database().getFirstAsync<{ data: string }>(
-      "SELECT data FROM spaces WHERE id = ?",
+      "SELECT data FROM copies WHERE user_id = ? AND space_id = ?",
+      userId,
       spaceId,
     );
     return row ? (JSON.parse(row.data) as PersistedSpace) : null;
   },
-  async save(spaceId, data) {
+  async save(userId, spaceId, data) {
     await database().runAsync(
-      "INSERT OR REPLACE INTO spaces (id, data) VALUES (?, ?)",
+      "INSERT OR REPLACE INTO copies (user_id, space_id, data) VALUES (?, ?, ?)",
+      userId,
       spaceId,
       JSON.stringify(data),
     );
   },
 };
+
+/** After sign-out: keep only changes still waiting to be sent, for when the person who made them is back. */
+export async function clearCopies(): Promise<void> {
+  await database().runAsync("DELETE FROM copies WHERE json_array_length(data, '$.pending') = 0");
+  await database().runAsync(
+    "UPDATE copies SET data = json_set(data, '$.confirmed', json(?))",
+    JSON.stringify(emptySpace()),
+  );
+}
+
+/** After someone deletes their account: remove their waiting changes too. */
+export async function forgetPerson(userId: string): Promise<void> {
+  await database().runAsync("DELETE FROM copies WHERE user_id = ?", userId);
+}
 
 /** Small values kept on the device (read positions). */
 export const kvStorage = {

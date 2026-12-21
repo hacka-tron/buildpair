@@ -3,7 +3,7 @@ import type { Change } from "@buildpair/sync";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { createSpace, listSpaces, type SpaceSummary } from "./api";
 import { authClient } from "./auth";
-import { getSync, stopAllSyncs } from "./use-space";
+import { getSync, stopSpaceSyncs } from "./use-space";
 
 /** The signed-in person's spaces, shared by the sidebar, the Spaces tab and Today. */
 let spaces: SpaceSummary[] | null = null;
@@ -96,7 +96,7 @@ function ensureOwner(userId: string) {
   if (owner === userId) return;
   // Runs during render, so it clears quietly; every reader picks up the new snapshot as it renders.
   if (owner) {
-    stopAllSyncs();
+    void stopSpaceSyncs(owner);
     clear();
   }
   owner = userId;
