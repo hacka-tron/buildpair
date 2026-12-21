@@ -2,7 +2,7 @@
 
 Written 2026-12-18 after the owner asked for "a modern perspective", with a site that is "very functional and useful but exciting". The screens were looked at with made-up data at desktop and phone width, in light and dark.
 
-**The answer in short.** Redesign the landing page. Refresh the web app, and keep its structure. The proposal is a [canvas](https://claude.ai/artifact/2EsrP14BFW1uTC1mqKG31W) (private to the owner) with the landing page, Today and chat at both widths, redrawn on 2026-12-20 after the owner's feedback. Nothing on the live site changes until the owner approves it.
+**The answer in short.** Redesign the landing page. Refresh the web app, and keep its structure. The proposal is a [canvas](https://claude.ai/artifact/2EsrP14BFW1uTC1mqKG31W) (private to the owner) with the landing page, Today and chat at both widths, redrawn on 2026-12-20 after the owner's feedback, now in blue and white. Nothing on the live site changes until the owner approves it.
 
 ## What we compared with
 
@@ -54,7 +54,7 @@ Dark mode works on all of them.
 **Recommendation: refresh.** The structure is what people know from other to-do apps, and the Google research above is a warning against breaking that. So the same screens, menu and taps stay. What changes is this.
 
 - **The people show up.** On a wide screen, Today gets a side column with what your people said and who has gone quiet. On a phone it is one line at the top.
-- **A space has its own color.** Its header takes the color it already has, and its goal sits on top with its progress.
+- **A space has its own symbol or emoji,** and its goal sits on top with its progress. This replaced the idea of a color per space, see below.
 - **Nothing important is cut off.** Names and to-dos wrap. A run of messages shows its sender and time once.
 - **Bigger type, fewer lines.** The app takes the typeface the landing page already has, in place of the system one. Overdue items sit in their own block.
 - **The + button moves into the middle of the phone's tab bar,** so it covers nothing.
@@ -69,6 +69,21 @@ Dark mode works on all of them.
 
 These build on [the chat study](chat-study.md).
 
+## Blue and white, 2026-12-20
+
+The owner liked the refresh and the layouts, and found that "too many colors make this seem like a circus". So the design now has one color.
+
+- Blue and white, with grey for quiet text. Blue and black in dark mode. Emoji are the only other colors.
+- Overdue items stand in their own block with bold dates, not red. Someone going quiet is a blue block, not amber.
+- People are told apart by their initial and name. You are solid blue, everyone else pale blue.
+- Each space gets a symbol or an emoji, picked by its owner and the same for everyone in it.
+
+What this follows.
+
+- [Nielsen Norman Group on color](https://www.nngroup.com/articles/color-enhance-design/) suggests a palette of about three colors, so the important things stand out.
+- [Things](https://www.macstories.net/reviews/things-38-brings-dark-modes-to-the-ios-task-manager/) uses blue as its accent in its dark and its black look.
+- [Notion pages](https://www.notion.com/help/guides/page-icons-and-covers), [Apple Reminders lists](https://support.apple.com/guide/reminders/remn8f00ee72/mac) and [WhatsApp groups](https://maketecheasier.com/change-whatsapp-profile-picture/) let people pick an icon, a symbol or an emoji.
+
 ## What it must not cost
 
 - No common task takes more taps than today.
@@ -82,7 +97,7 @@ Each becomes its own card and pull request, in this order.
 
 1. Landing page.
 2. The app's typeface, sizes and shared rows, plus the small faults in the table above and a warmer first screen for new accounts.
-3. A space, with its color, goal and grouped messages.
+3. A space, with its symbol or emoji, goal and grouped messages.
 4. Today, with the people column and the phone's tab bar.
 5. Supporting, Activity, Discover and Profile in the same style.
 
