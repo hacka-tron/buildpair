@@ -124,15 +124,20 @@ export async function eraseAccount(env: Env, userId: string): Promise<void> {
 export async function eraseCodes(env: Env, userId: string, email: string) {
   const db = drizzle(env.DB);
   const address = email.trim().toLowerCase();
-  await db.delete(verification).where(
-    inArray(
-      sql`lower(${verification.identifier})`,
-      ["sign-in", "email-verification", "forget-password"].map((kind) => `${kind}-otp-${address}`),
-    ),
-  );
   // A code to change the address is keyed by the account's ID and the new address.
   const prefix = `change-email-otp-${userId}:`;
-  await db
-    .delete(verification)
-    .where(sql`substr(${verification.identifier}, 1, ${prefix.length}) = ${prefix}`);
+  try {
+    await db.delete(verification).where(
+      inArray(
+        sql`lower(${verification.identifier})`,
+        ["sign-in", "email-verification", "forget-password"].map((kind) => `${kind}-otp-${address}`),
+      ),
+    );
+    await db
+      .delete(verification)
+      .where(sql`substr(${verification.identifier}, 1, ${prefix.length}) = ${prefix}`);
+  } catch {
+    // The database error carries the query's values, so the address. Better Auth logs what is thrown here.
+    throw new Error("Couldn't delete the waiting email codes");
+  }
 }

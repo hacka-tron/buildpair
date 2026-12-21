@@ -256,6 +256,19 @@ describe("deleting your account: leftovers", () => {
     expect(left).toEqual([`forget-password-otp-x${email}`]);
   });
 
+  it("does not name the address when deleting the codes fails", async () => {
+    const broken = {
+      ...env,
+      DB: afterRead(env.DB, "verification", async () => {
+        throw new Error("Failed query: params: maya@example.com");
+      }),
+    } as typeof env;
+    const failure = await eraseCodes(broken, newId(), "maya@example.com").catch((e: Error) => e);
+    expect(failure).toBeInstanceOf(Error);
+    const { message, cause } = failure as Error;
+    expect(`${message} ${String(cause)}`).not.toContain("maya");
+  });
+
   it("sends the online list only to current members, and never lists a former member", async () => {
     const maya = await signIn(`maya-${newId()}@example.com`);
     const jordan = await signIn(`jordan-${newId()}@example.com`);

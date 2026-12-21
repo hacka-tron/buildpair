@@ -55,8 +55,11 @@ export function createAuth(env: Env) {
           await eraseAccount(env, user.id);
         },
         // A code asked for during the last part of the delete would otherwise outlive the account.
+        // The account is already gone here, so a failure must not report the deletion as failed.
         async afterDelete(user) {
-          await eraseCodes(env, user.id, user.email);
+          await eraseCodes(env, user.id, user.email).catch(() =>
+            console.error("late email codes not deleted"),
+          );
         },
       },
     },

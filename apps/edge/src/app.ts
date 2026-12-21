@@ -642,16 +642,14 @@ app.post("/spaces", async (c) => {
   await room(c.env, id).init({ spaceId: id, ...body.data, owner: { userId, name: c.get("userName") } });
   // The deletion may have swept the account just before the space existed, or just after the room filled.
   // The mark is set before the sweep reads the owned spaces, so if it is there now, undo this space. If it
-  // lands after this look, the sweep sees the space and removes it. A look that can't be made counts as a
-  // reason to undo, so nothing is left behind.
+  // lands after this look, the sweep sees the space and removes it. If the look can't be made in three tries,
+  // the space stays: undoing while the database fails could leave a listed space with no room behind it.
   let going: boolean | null = null;
   for (let i = 0; i < 3 && going === null; i++) going = await accountGoing(c.env, userId).catch(() => null);
-  if (going !== false) {
+  if (going) {
     await room(c.env, id).destroy();
     await db.delete(spaces).where(eq(spaces.id, id));
-    return going
-      ? c.json(deleting, 409)
-      : c.json(err("unavailable", "Couldn't make the space just now. Try again in a moment."), 503);
+    return c.json(deleting, 409);
   }
   return c.json({ id, ...body.data, role: "owner" }, 201);
 });
