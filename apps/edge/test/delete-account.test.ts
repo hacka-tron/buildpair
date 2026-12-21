@@ -163,3 +163,130 @@ describe("deleting your account", () => {
     expect(JSON.stringify(batch)).toContain("Ship it");
   });
 });
+
+describe("deleting your account: leftovers", () => {
+  const codeRow = (identifier: string) =>
+    env.DB.prepare(
+      "INSERT INTO verification (id, identifier, value, expires_at, created_at, updated_at) VALUES (?, ?, 'x', ?, ?, ?)",
+    ).bind(newId(), identifier, Date.now() + 600_000, Date.now(), Date.now());
+  const codesWith = async (like: string) =>
+    (
+      await env.DB.prepare("SELECT identifier FROM verification WHERE identifier LIKE ? ESCAPE '\\'")
+        .bind(like)
+        .all<{ identifier: string }>()
+    ).results.map((r) => r.identifier);
+
+  it("deletes the waiting email codes for the address, and only that address's", async () => {
+    const tag = newId().toLowerCase();
+    const email = `maya-${tag}@example.com`;
+    const maya = await signIn(email);
+    const { id: mayaId } = (await (await maya.get("/me")).json()) as { id: string };
+    const mine = ["sign-in", "email-verification", "forget-password"].flatMap((t) => [
+      `${t}-otp-${email}`,
+      `${t}-otp-${email.toUpperCase()}`,
+    ]);
+    mine.push(`change-email-otp-${mayaId}:new-${tag}@example.com`);
+    const others = [
+      `sign-in-otp-x${email}`,
+      `sign-in-otp-${email}.au`,
+      `forget-password-otp-maya-${tag}@example.co`,
+      `forget-password-otp-%${tag}@example.com`,
+      `forget-password-otp-_aya-${tag}@example.com`,
+      `forget-password-otp-%`,
+      `email-verification-otp-${email.replace("@", "+tag@")}`,
+      `change-email-otp-${mayaId}x:new@example.com`,
+      `change-email-otp-x${mayaId}:new@example.com`,
+      `reset-password:${tag}`,
+    ];
+    await env.DB.batch([...mine, ...others].map(codeRow));
+    // A code the address got after the sign-up one was used up.
+    expect((await maya.post("/api/auth/delete-user", { password: PASSWORD })).status).toBe(200);
+    const left = (await codesWith(`%${tag}%`)).concat(await codesWith("%-otp-%"));
+    for (const id of mine) expect(left).not.toContain(id);
+    for (const id of others) expect(left).toContain(id);
+  });
+
+  it("refuses to make a space while the account is going away, and leaves nothing", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const { id: mayaId } = (await (await maya.get("/me")).json()) as { id: string };
+    await env.DB.prepare("INSERT INTO account_erasures (user_id, started_at) VALUES (?, ?)")
+      .bind(mayaId, Date.now())
+      .run();
+    const made = await maya.post("/spaces", { name: "Late", purpose: "Too late" });
+    expect(made.status).toBeGreaterThanOrEqual(400);
+    const rows = await env.DB.prepare("SELECT id FROM spaces WHERE owner_id = ?").bind(mayaId).all();
+    expect(rows.results).toHaveLength(0);
+  });
+
+  it("leaves no space or room behind when making a space races the delete", async () => {
+    for (let i = 0; i < 8; i++) {
+      const maya = await signIn(`maya-${newId()}@example.com`);
+      const { id: mayaId } = (await (await maya.get("/me")).json()) as { id: string };
+      const [made] = await Promise.all([
+        maya.post("/spaces", { name: "Racing", purpose: "Race" }),
+        maya.post("/api/auth/delete-user", { password: PASSWORD }),
+      ]);
+      // However it ends, retrying the delete finishes the job.
+      await maya.post("/api/auth/delete-user", { password: PASSWORD });
+      const spaces = await env.DB.prepare("SELECT id FROM spaces WHERE owner_id = ?").bind(mayaId).all();
+      expect(spaces.results).toHaveLength(0);
+      if (made.status === 201) {
+        const { id } = (await made.json()) as { id: string };
+        const stub = env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(id));
+        expect(await stub.isMember(mayaId)).toBe(false);
+      }
+    }
+  });
+
+  it("leaves nothing behind when an approval races the person's delete", async () => {
+    const jordan = await signIn(`jordan-${newId()}@example.com`);
+    for (let i = 0; i < 6; i++) {
+      const maya = await signIn(`maya-${newId()}@example.com`);
+      const spaceId = await spaceOf(jordan, `Race ${i}`);
+      const { token } = (await (await jordan.post(`/spaces/${spaceId}/invites`)).json()) as { token: string };
+      await maya.post(`/invites/${token}/accept`);
+      const { id: mayaId } = (await (await maya.get("/me")).json()) as { id: string };
+      await Promise.all([
+        jordan.post(`/spaces/${spaceId}/requests/${mayaId}/approve`),
+        maya.post("/api/auth/delete-user", { password: PASSWORD }),
+      ]);
+      await maya.post("/api/auth/delete-user", { password: PASSWORD });
+      const stub = env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(spaceId));
+      expect(await stub.isMember(mayaId)).toBe(false);
+      for (const t of ["memberships", "join_requests"])
+        expect(
+          (await env.DB.prepare(`SELECT 1 FROM ${t} WHERE user_id = ?`).bind(mayaId).all()).results,
+        ).toHaveLength(0);
+    }
+  });
+
+  it("sends typing notices only to members, even right after someone is removed", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const jordan = await signIn(`jordan-${newId()}@example.com`);
+    const sam = await signIn(`sam-${newId()}@example.com`);
+    const spaceId = await spaceOf(maya, "Typing");
+    await join(maya, jordan, spaceId);
+    await join(maya, sam, spaceId);
+    const { id: jordanId } = (await (await jordan.get("/me")).json()) as { id: string };
+    const { id: samId } = (await (await sam.get("/me")).json()) as { id: string };
+    const owner = await openSocket(maya, spaceId);
+    const gone = await openSocket(jordan, spaceId);
+    const other = await openSocket(sam, spaceId);
+    try {
+      const stub = env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(spaceId));
+      // Removed with the connection still open on the server's side: nothing goes to or from it.
+      await stub.removeMember(jordanId, samId === "" ? "" : await meId(maya));
+      gone.send({ t: "typing" });
+      other.send({ t: "typing" });
+      await owner.waitFor((m) => m.t === "typing" && m.userId === samId);
+      expect(owner.received.some((m) => m.t === "typing" && m.userId === jordanId)).toBe(false);
+      expect(gone.received.some((m) => m.t === "typing")).toBe(false);
+    } finally {
+      for (const s of [owner, gone, other]) s.ws.close();
+    }
+  });
+});
+
+async function meId(c: Client) {
+  return ((await (await c.get("/me")).json()) as { id: string }).id;
+}

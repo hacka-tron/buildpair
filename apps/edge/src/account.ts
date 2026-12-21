@@ -1,4 +1,4 @@
-import { and, eq, gt, ne } from "drizzle-orm";
+import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import {
   accountErasures,
@@ -8,6 +8,7 @@ import {
   pastMemberships,
   spaces,
   user,
+  verification,
 } from "./db/schema";
 import type { Env } from "./env";
 
@@ -69,6 +70,7 @@ async function deletionMarked(env: Env, id: string) {
 export async function eraseAccount(env: Env, userId: string): Promise<void> {
   const db = drizzle(env.DB);
   const room = (id: string) => env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(id));
+  const who = await db.select({ email: user.email }).from(user).where(eq(user.id, userId)).get();
   // First, so a join approved at this moment can tell and undo itself. Starting again refreshes it, and it
   // is removed with the account row. If this run fails or is cut off, the mark just goes stale (see above).
   await db
@@ -103,6 +105,22 @@ export async function eraseAccount(env: Env, userId: string): Promise<void> {
     await room(id).destroy();
     // Its memberships and invites go with it.
     await db.delete(spaces).where(eq(spaces.id, id));
+  }
+  // Email codes still waiting for their address. Whole identifiers only (Better Auth writes
+  // "<kind>-otp-<address>"), compared in lower case, so another address is never matched by a pattern.
+  if (who) {
+    const address = who.email.trim().toLowerCase();
+    await db.delete(verification).where(
+      inArray(
+        sql`lower(${verification.identifier})`,
+        ["sign-in", "email-verification", "forget-password"].map((kind) => `${kind}-otp-${address}`),
+      ),
+    );
+    // A code to change the address is keyed by the account's ID and the new address.
+    const prefix = `change-email-otp-${userId}:`;
+    await db
+      .delete(verification)
+      .where(sql`substr(${verification.identifier}, 1, ${prefix.length}) = ${prefix}`);
   }
   // Invite links they made for other people's spaces stop working too.
   await db.delete(invites).where(eq(invites.createdBy, userId));
