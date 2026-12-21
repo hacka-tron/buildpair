@@ -46,10 +46,13 @@ export type ReadPositions = z.infer<typeof ReadPositions>;
 
 /**
  * Messages on a person's inbox socket (their UserHub): small notices that a space has news, and how far
- * they've read (all of it after they say hello, then whatever another device reads).
+ * they've read (all of it after they say hello, then whatever another device reads), and when the people
+ * waiting to join one of their spaces change. Older apps skip a message they don't know.
  */
 export const InboxMessage = z.discriminatedUnion("t", [
   z.object({ t: z.literal("poke"), spaceId: z.string(), seq: z.number().int().nonnegative() }),
+  /** The owner's waiting list for this space changed: look at the Spaces list again. */
+  z.object({ t: z.literal("requests"), spaceId: z.string() }),
   /** `all` marks the answer to a hello: every saved position. */
   z.object({ t: z.literal("reads"), reads: ReadPositions, all: z.boolean().optional() }),
   z.object({ t: z.literal("error"), reason: z.string() }),

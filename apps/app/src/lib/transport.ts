@@ -230,6 +230,7 @@ export function connectInbox(
   handlers: {
     onPoke: (spaceId: string, seq: number) => void;
     onReads: (reads: ReadPositions, all: boolean) => void;
+    onRequests: () => void;
     onOpen: (send: (msg: InboxClientMessage) => boolean) => void;
   },
 ) {
@@ -252,6 +253,7 @@ export function connectInbox(
     const parsed = InboxMessage.safeParse(JSON.parse(String(e.data)));
     if (!parsed.success) return;
     if (parsed.data.t === "poke") handlers.onPoke(parsed.data.spaceId, parsed.data.seq);
+    if (parsed.data.t === "requests") handlers.onRequests();
     if (parsed.data.t === "reads") handlers.onReads(parsed.data.reads, parsed.data.all === true);
   });
   return () => ws.close();

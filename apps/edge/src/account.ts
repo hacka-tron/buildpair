@@ -10,6 +10,20 @@ import type { Env } from "./env";
  * fails the account stays and deleting again finishes the job.
  */
 export async function eraseAccount(env: Env, userId: string): Promise<void> {
+  try {
+    await erase(env, userId);
+  } catch (e) {
+    // The account stays, so the mark that it was going away must not: it would turn away every approval for
+    // them. Deleting again puts it back.
+    await drizzle(env.DB)
+      .delete(accountErasures)
+      .where(eq(accountErasures.userId, userId))
+      .catch(() => undefined);
+    throw e;
+  }
+}
+
+async function erase(env: Env, userId: string): Promise<void> {
   const db = drizzle(env.DB);
   const room = (id: string) => env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(id));
   // First, so a join approved at this moment can tell and undo itself. Removed with the account row.

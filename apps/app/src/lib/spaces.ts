@@ -3,7 +3,7 @@ import type { Change } from "@buildpair/sync";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { createSpace, listSpaces, type SpaceSummary } from "./api";
 import { authClient } from "./auth";
-import { getSync, stopSpaceSyncs } from "./use-space";
+import { getSync, onRequestsChanged, stopSpaceSyncs } from "./use-space";
 
 /** The signed-in person's spaces, shared by the sidebar, the Spaces tab and Today. */
 let spaces: SpaceSummary[] | null = null;
@@ -42,6 +42,11 @@ export function refreshSpaces(): Promise<void> {
   loading = request;
   return request;
 }
+
+// The owner's waiting counts live in this list, so a notice from the inbox reloads it.
+onRequestsChanged(() => {
+  if (spaces !== null) void refreshSpaces();
+});
 
 export async function addSpace(name: string, purpose: string): Promise<SpaceSummary> {
   const created = await createSpace(name, purpose);

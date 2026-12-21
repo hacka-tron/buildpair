@@ -228,6 +228,7 @@ export default function SpaceScreen() {
       spaceId={id}
       spaceName={name}
       isOwner={isOwner}
+      waiting={waiting}
       visible={inviting}
       wide={wide}
       onClose={() => setInviting(false)}
@@ -1618,6 +1619,8 @@ function InviteSheet(props: {
   spaceId: string;
   spaceName: string;
   isOwner: boolean;
+  /** How many are waiting, from the Spaces list. When it changes the list below is read again. */
+  waiting: number;
   visible: boolean;
   wide: boolean;
   onClose: () => void;
@@ -1628,13 +1631,15 @@ function InviteSheet(props: {
   const [copied, setCopied] = useState(false);
   const [requests, setRequests] = useState<JoinRequest[]>([]);
   const [answering, setAnswering] = useState("");
-  const { spaceId, isOwner, visible } = props;
+  const { spaceId, isOwner, visible, waiting } = props;
+  // `waiting` is a trigger only: a new request or an answer on another device moves it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   useEffect(() => {
     if (!visible || !isOwner) return;
     listRequests(spaceId)
       .then((r) => setRequests(r.requests))
       .catch((e: Error) => setError(e.message));
-  }, [spaceId, isOwner, visible]);
+  }, [spaceId, isOwner, visible, waiting]);
   const make = async () => {
     setBusy(true);
     setError("");

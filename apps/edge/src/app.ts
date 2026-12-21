@@ -554,6 +554,26 @@ async function isMember(env: Env, spaceId: string, userId: string) {
   return (await roleIn(env, spaceId, userId)) !== null;
 }
 
+/**
+ * Whether this person is really in the space. The list says so for a supporter too, but a removal whose list
+ * update failed leaves a row behind, so the room is asked and the row is dropped if it disagrees. A person
+ * the room says isn't in is not a member here, even if the row couldn't be dropped. Letting them ask again
+ * lets in nobody: the owner still has to approve. A room that can't be reached counts as "in".
+ */
+async function inSpace(env: Env, spaceId: string, userId: string) {
+  const role = await roleIn(env, spaceId, userId);
+  if (!role) return false;
+  if (
+    role === "owner" ||
+    (await room(env, spaceId)
+      .isMember(userId)
+      .catch(() => true))
+  )
+    return true;
+  await syncList(env, spaceId, userId).catch(() => undefined);
+  return false;
+}
+
 app.get("/me", (c) => c.json({ id: c.get("userId"), name: c.get("userName") }));
 
 app.post("/me/ticket", async (c) =>
@@ -726,7 +746,7 @@ app.post("/invites/:token/accept", async (c) => {
     .innerJoin(spaces, eq(spaces.ownerId, blocks.blockerId))
     .where(and(eq(spaces.id, invite.spaceId), eq(blocks.blockedId, userId)))
     .get();
-  if (!blocked)
+  if (!blocked) {
     await db
       .insert(joinRequests)
       .values({ spaceId: invite.spaceId, userId, name: c.get("userName"), createdAt: new Date() })
@@ -735,6 +755,8 @@ app.post("/invites/:token/accept", async (c) => {
         target: [joinRequests.spaceId, joinRequests.userId],
         set: { createdAt: new Date(), name: c.get("userName") },
       });
+    await tellOwner(c.env, invite.spaceId);
+  }
   return c.json({ spaceId: invite.spaceId, spaceName: invite.name, status: "requested" });
 });
 
@@ -750,7 +772,8 @@ app.get("/spaces/:id/requests", async (c) => {
   const requests = await drizzle(c.env.DB)
     .select({
       userId: joinRequests.userId,
-      name: joinRequests.name,
+      // What they're called now, not when they asked. A person whose account is gone has no request.
+      name: user.name,
       note: joinRequests.note,
       createdAt: joinRequests.createdAt,
       mutualSpaceId: joinRequests.mutualSpaceId,
@@ -758,6 +781,7 @@ app.get("/spaces/:id/requests", async (c) => {
       mutualPurpose: spaces.purpose,
     })
     .from(joinRequests)
+    .innerJoin(user, eq(user.id, joinRequests.userId))
     .leftJoin(spaces, eq(spaces.id, joinRequests.mutualSpaceId))
     .where(and(eq(joinRequests.spaceId, spaceId), gt(joinRequests.createdAt, weekAgo())))
     .orderBy(joinRequests.createdAt)
@@ -772,6 +796,23 @@ app.get("/spaces/:id/requests", async (c) => {
     })),
   });
 });
+
+/**
+ * Tells the owner's devices that this space's waiting list changed, so the count moves at once. Best-effort:
+ * a missed notice only means the count is right at the next reload.
+ */
+async function tellOwner(env: Env, spaceId: string) {
+  try {
+    const owner = await drizzle(env.DB)
+      .select({ id: spaces.ownerId })
+      .from(spaces)
+      .where(eq(spaces.id, spaceId))
+      .get();
+    if (owner) await env.USER_HUB.get(env.USER_HUB.idFromName(owner.id)).requestsChanged(spaceId);
+  } catch {
+    // Nothing to do: see above.
+  }
+}
 
 /** Whether this account is going away (or gone), so nothing of it should be added anywhere. */
 async function accountGoing(env: Env, id: string) {
@@ -852,9 +893,12 @@ async function joinSteps(
       .insert(memberships)
       .values({ spaceId, userId, role: "supporter", joinedAt: new Date() })
       .onConflictDoNothing();
-  } catch {
-    // Their account, or the space, is already gone.
-    return false;
+  } catch (e) {
+    // Only when their account or the space is really gone. Any other database error is let through, so
+    // an approval that hit one is put back for another try instead of being lost.
+    const spaceGone = !(await db.select({ id: spaces.id }).from(spaces).where(eq(spaces.id, spaceId)).get());
+    if (spaceGone || (await accountGoing(env, userId))) return false;
+    throw e;
   }
   if (!(await room(env, spaceId).addMember({ userId, role: "supporter", name }))) {
     // Removed by the owner: the list must agree with the room. The room still holds what they made, so
@@ -889,17 +933,21 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
   const who = and(eq(joinRequests.spaceId, spaceId), eq(joinRequests.userId, c.req.param("userId")));
   // Taking the request is the claim: of two answers at once, only the one that gets it acts.
   const [request] = await db.delete(joinRequests).where(who).returning();
+  if (request) await tellOwner(c.env, spaceId);
   if (!request || c.req.param("answer") === "decline" || request.createdAt < weekAgo())
     return c.json({ ok: true });
   const userId = request.userId;
+  // Let in under the name they have now, which is what the owner was shown.
+  const current = await db.select({ name: user.name }).from(user).where(eq(user.id, userId)).get();
   try {
-    if (!(await joinAsSupporter(c.env, spaceId, userId, request.name, { deliberate: true })))
+    if (!(await joinAsSupporter(c.env, spaceId, userId, current?.name || request.name, { deliberate: true })))
       return c.json({ ok: true });
   } catch {
     // The space couldn't be reached. Put the request back (unless the account is going away) so the
     // owner can approve again. Every step above is safe to repeat.
     if (!(await accountGoing(c.env, userId)))
       await db.insert(joinRequests).values(request).onConflictDoNothing();
+    await tellOwner(c.env, spaceId);
     return c.json(err("unavailable", "Couldn't reach the space just now. Try approving again."), 503);
   }
   // "Support each other": they suggested one of their spaces, so the owner joins it as a supporter. Only
@@ -942,7 +990,12 @@ app.post("/spaces/:id/invites/reset", async (c) => {
   const spaceId = c.req.param("id");
   if ((await roleIn(c.env, spaceId, c.get("userId"))) !== "owner")
     return c.json(err("not_found", "Space not found."), 404);
-  await drizzle(c.env.DB).delete(invites).where(eq(invites.spaceId, spaceId));
+  // Expired, not deleted: a member who opens an old link still finds their space, and a stranger gets the
+  // same answer as for any dead link.
+  await drizzle(c.env.DB)
+    .update(invites)
+    .set({ expiresAt: new Date() })
+    .where(and(eq(invites.spaceId, spaceId), gt(invites.expiresAt, new Date())));
   return c.json({ ok: true });
 });
 
@@ -977,6 +1030,9 @@ app.post("/spaces/:id/members/:userId/remove", async (c) => {
     );
   // An approval may have finished while this ran, or another removal: the list follows the room.
   await syncList(c.env, spaceId, target);
+  // Their account may have been erased from this room already, so the removal just noted them again. Wipe
+  // it, so nothing of a person who is going away stays in the space.
+  if (await accountGoing(c.env, target)) await room(c.env, spaceId).eraseMember(target);
   return c.json({ ok: true });
 });
 
@@ -1007,12 +1063,26 @@ app.get("/discover", async (c) => {
   const me = c.get("userId");
   const db = drizzle(c.env.DB);
   const mine = db.select({ id: memberships.spaceId }).from(memberships).where(eq(memberships.userId, me));
+  // A list row can outlive a removal (the update after it failed). Where the space says they're not in it,
+  // the row is stale: it is dropped and they may ask again here. Only listed spaces they hold a row for are
+  // asked. If a space can't be reached the row is believed, so nobody is shown a space they may be in.
+  const held = await db
+    .select({ spaceId: listings.spaceId })
+    .from(listings)
+    .innerJoin(memberships, and(eq(memberships.spaceId, listings.spaceId), eq(memberships.userId, me)))
+    .where(eq(memberships.role, "supporter"))
+    .limit(50)
+    .all();
+  const stale: string[] = [];
+  for (const { spaceId } of held) if (!(await inSpace(c.env, spaceId, me))) stale.push(spaceId);
   const blockedByMe = db.select({ id: blocks.blockedId }).from(blocks).where(eq(blocks.blockerId, me));
   const blockingMe = db.select({ id: blocks.blockerId }).from(blocks).where(eq(blocks.blockedId, me));
   // Wildcards are dropped rather than escaped (SQLite's LIKE has no default escape character).
   const q = (c.req.query("q") ?? "").replace(/[%_]/g, "").trim().slice(0, 60);
   const filters = [
-    notInArray(listings.spaceId, mine),
+    stale.length
+      ? or(notInArray(listings.spaceId, mine), inArray(listings.spaceId, stale))!
+      : notInArray(listings.spaceId, mine),
     notInArray(listings.ownerId, blockedByMe),
     notInArray(listings.ownerId, blockingMe),
   ];
@@ -1060,7 +1130,7 @@ app.post("/discover/:spaceId/offer", async (c) => {
     .where(and(eq(blocks.blockerId, me), eq(blocks.blockedId, listing.ownerId)))
     .get();
   if (iBlocked) return c.json(err("not_found", "That space isn't on Discover any more."), 404);
-  if (await isMember(c.env, spaceId, me)) return c.json({ status: "member" });
+  if (await inSpace(c.env, spaceId, me)) return c.json({ status: "member" });
   const mutualSpaceId = body.data.mutualSpaceId ?? null;
   if (mutualSpaceId && (await roleIn(c.env, mutualSpaceId, me)) !== "owner")
     return c.json(err("invalid", "You can only suggest a space you own."), 400);
@@ -1105,6 +1175,7 @@ app.post("/discover/:spaceId/offer", async (c) => {
         target: [joinRequests.spaceId, joinRequests.userId],
         set: { note: row.note, mutualSpaceId: row.mutualSpaceId, createdAt: row.createdAt },
       });
+    await tellOwner(c.env, spaceId);
   }
   return c.json({ status: "requested" });
 });

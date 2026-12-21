@@ -6,6 +6,16 @@ import { connectReads, mergeReads } from "./unread";
 
 const syncs = new Map<string, SpaceSync>();
 
+const requestListeners = new Set<() => void>();
+/** Runs `fn` when the inbox says someone's waiting to join changed, and after every (re)connect. */
+export function onRequestsChanged(fn: () => void) {
+  requestListeners.add(fn);
+  return () => requestListeners.delete(fn);
+}
+const requestsChanged = () => {
+  for (const fn of requestListeners) fn();
+};
+
 /** One SpaceSync per space per signed-in person, kept for the app's lifetime so reopening is instant. */
 export function getSync(spaceId: string, userId: string) {
   const key = `${userId}:${spaceId}`;
@@ -53,8 +63,11 @@ export function useInbox(userId: string) {
     const stop = connectInbox(userId, {
       onPoke: (spaceId, seq) => forSpace(spaceId)?.catchUp(seq),
       onReads: (reads, all) => mergeReads(userId, reads, all),
+      onRequests: requestsChanged,
       onOpen: (send) => {
         connectReads(userId, send);
+        // Notices may have been missed while away.
+        requestsChanged();
         for (const [key, s] of syncs) if (key.startsWith(`${userId}:`)) s.catchUp();
       },
     });

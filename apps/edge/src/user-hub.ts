@@ -87,6 +87,11 @@ export class UserHub extends DurableObject<Env> {
     this.sendAll({ t: "poke", spaceId, seq });
   }
 
+  /** Someone asked to join this person's space, or the owner answered: the waiting count changed. */
+  async requestsChanged(spaceId: string): Promise<void> {
+    this.sendAll({ t: "requests", spaceId });
+  }
+
   /** The account is being deleted: forget everything here and close its devices' sockets. */
   async erase(): Promise<void> {
     this.tables();
