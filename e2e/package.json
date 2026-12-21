@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "smoke": "node two-people-chat.mjs",
+    "smoke": "node two-people-chat.mjs && node phone-scroll.mjs",
     "signup": "node landing-signup.mjs"
   },
   "devDependencies": {

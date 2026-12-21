@@ -7,7 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import Swipeable, {
   type SwipeableMethods,
   SwipeDirection,
@@ -27,6 +27,16 @@ import { colors, radius, space } from "../lib/theme";
 // Starting a drag in the outer few points would fight the phone's own back swipe from either edge. One
 // object for every render, because a new one makes the library rebuild the gesture.
 const EDGES = { left: -EDGE_GUARD, right: -EDGE_GUARD };
+
+// On the web a row must always let the browser scroll the list. The library asks for that (touch-action
+// pan-y) but sets "none" each time `enabled` comes back on, and then the list stops scrolling. Its styles
+// are inline, so only !important wins.
+const SCROLLS = { dataSet: { swipeRow: "true" } } as object;
+if (Platform.OS === "web" && typeof document !== "undefined") {
+  const style = document.createElement("style");
+  style.textContent = "[data-swipe-row] * { touch-action: pan-y !important; }";
+  document.head.appendChild(style);
+}
 
 /**
  * A row you can swipe on a touch screen: right far enough finishes it (`onFinish`, the same thing the
@@ -88,7 +98,7 @@ export function SwipeRow(props: {
   });
 
   return (
-    <View ref={box}>
+    <View ref={box} {...SCROLLS}>
       <Swipeable
         ref={swipe}
         enabled={allowed}

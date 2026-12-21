@@ -20,7 +20,7 @@ Read this before exploring, and update it in the same commit when a top-level pa
 | `apps/app/src/app` | Expo Router screens: Today (`index`), Spaces (`spaces/index`), a space (`spaces/[id]`), Supporting, Activity, profile, sign-in, invite join. |
 | `apps/app/src/components` | `shell.tsx` (sidebar on wide screens, tab bar on phones), `kit.tsx` (avatars, tiles, item rows, sheets, chips), `item-sheet.tsx` (an item's details, goal steps, done / skip / won't do / update), `swipe-row.tsx` (swiping a to-do row on touch screens), `ui.tsx` (buttons, fields). |
 | `apps/app/src/lib` | API client, auth, socket transport, local storage, `spaces.ts` (your spaces list and live views of several spaces), `supporting.ts` (check-ins, the Supporting list and Activity), `blocks.ts`, `swipe.ts` (which rows swipe, the open row, scroll or swipe, mouse or touch), `format.ts` (dates and names). |
-| `e2e` | Browser tests against running servers: landing sign-up, two people chatting. |
+| `e2e` | Browser tests against running servers: landing sign-up, two people chatting, scrolling and swiping on a phone. |
 | `.github/workflows` | `ci.yml` checks, `preview.yml` an environment per PR, `deploy.yml` staging on merge and production on a published release. |
 
 Data flow: a tap makes a command → `decide` applies it on the device → `SpaceSync` sends it → the space's room runs the same `decide`, numbers the events and stores them → every member's device applies them.
