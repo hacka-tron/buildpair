@@ -56,6 +56,7 @@ const say = (id: string, authorId: string, createdAt: string): Message => ({
 function room(extra: Partial<SpaceState> = {}): SpaceState {
   return {
     ...emptySpace(),
+    seq: 5,
     name: "Running",
     members: {
       alex: { userId: "alex", role: "owner", name: "Alex" },
@@ -240,5 +241,11 @@ describe("Supporting row with no lines", () => {
     const [row] = supportedRows(summaries, views(onlyBlocked), "me", blocking("sam"));
     expect(row?.last).toBeUndefined();
     expect(row?.empty).toBe(false);
+  });
+
+  it("is not empty while the space has not loaded", () => {
+    const notLoaded = room({ messages: [], seq: 0 });
+    expect(supportedRows(summaries, views(notLoaded), "me", none)[0]?.empty).toBe(false);
+    expect(supportedRows(summaries, {}, "me", none)[0]?.empty).toBe(false);
   });
 });
