@@ -75,7 +75,7 @@ The owner liked the refresh and the layouts, and found that "too many colors mak
 
 - Blue and white, with grey for quiet text. Blue and black in dark mode. Emoji are the only other colors.
 - Overdue items stand in their own block with bold dates, not red. Someone going quiet is a blue block, not amber.
-- People are told apart by their initial and name. You are solid blue, everyone else pale blue.
+- People are told apart by their initial and name. You are solid blue, everyone else is outlined, see below.
 - Each space gets a symbol or an emoji, picked by its owner and the same for everyone in it.
 
 What this follows.
@@ -83,6 +83,28 @@ What this follows.
 - [Nielsen Norman Group on color](https://www.nngroup.com/articles/color-enhance-design/) suggests a palette of about three colors, so the important things stand out.
 - [Things](https://www.macstories.net/reviews/things-38-brings-dark-modes-to-the-ios-task-manager/) uses blue as its accent in its dark and its black look.
 - [Notion pages](https://www.notion.com/help/guides/page-icons-and-covers), [Apple Reminders lists](https://support.apple.com/guide/reminders/remn8f00ee72/mac) and [WhatsApp groups](https://maketecheasier.com/change-whatsapp-profile-picture/) let people pick an icon, a symbol or an emoji.
+
+## Something of its own, 2026-12-20
+
+The owner liked the blue and white version and found it "a bit similar to facebook". What made it look that way was a mid blue banner across the top, round pale faces, and grey rounded chat bubbles beside blue ones. All three are gone.
+
+The new idea comes from our own mark, a solid shape and an outlined shape side by side, "you and the person in your corner". **Solid is you, outline is the people in your corner.**
+
+- **People.** You are a solid square with soft corners. Everyone else is an outlined one. A group overlaps like the mark does.
+- **Chat.** Your messages are solid, theirs are outlined. No grey bubbles.
+- **Ticks.** A finished to-do is a solid square. When someone cheers it, their outlined square joins it, and the two together are the mark.
+- **Progress** is a solid bar inside an outline.
+- **Landing page.** White at the top. A big solid block holds your goal, and your people's outlined notes overlap it. Ticking the to-do brings Sam's square in beside your tick.
+- **Blue.** A deeper ink blue (`#1C34B8`, and `#3346DA` on black).
+- Notes from your people keep the slanted book type, on the landing page and in the people column.
+
+What this follows.
+
+- [Dropbox](https://brand.dropbox.com/logo) builds its look from the shape of its logo, and says these planes are "at the heart of our visual identity". It also has a blue and a typeface of its own.
+- [Meta on Facebook's look](https://www.meta.com/design-at-meta/blog/redefining-facebooks-brand-identity/) names the core blue, the "f" and its own typeface as what makes it Facebook, so our blue has to be a different one and can't do the job alone.
+- [Bluesky's butterfly](https://en.wikipedia.org/wiki/Bluesky) came from something its own users already did.
+
+The evidence is thin on whether shape beats color for being recognised. A study said to show it was only seen second hand, and none of these pages compares the two.
 
 ## What it must not cost
 
