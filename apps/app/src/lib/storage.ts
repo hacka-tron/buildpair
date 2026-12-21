@@ -36,12 +36,17 @@ export const spaceStorage: SpaceStorage = {
   },
 };
 
-/** After sign-out: keep only changes still waiting to be sent, for when the person who made them is back. */
-export async function clearCopies(): Promise<void> {
-  await database().runAsync("DELETE FROM copies WHERE json_array_length(data, '$.pending') = 0");
+/** After sign-out: keep only changes still waiting to be sent, for when the person who made them is back.
+ * The person named in `keep` (signed in by now) loses nothing. */
+export async function clearCopies(keep = ""): Promise<void> {
   await database().runAsync(
-    "UPDATE copies SET data = json_set(data, '$.confirmed', json(?))",
+    "DELETE FROM copies WHERE user_id <> ? AND json_array_length(data, '$.pending') = 0",
+    keep,
+  );
+  await database().runAsync(
+    "UPDATE copies SET data = json_set(data, '$.confirmed', json(?)) WHERE user_id <> ?",
     JSON.stringify(emptySpace()),
+    keep,
   );
 }
 

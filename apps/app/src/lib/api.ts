@@ -12,18 +12,29 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Who the screen on show was drawn for: "" when nobody was signed in, undefined before the first draw. Requests
+ * that don't say whose they are name this person, so a tab left open for someone who signed out is refused
+ * once another person is signed in, instead of acting as them.
+ */
+let drawnForPerson: string | undefined;
+export function drawnFor(userId: string | undefined) {
+  drawnForPerson = userId;
+}
+
 /** The one way feature code talks to the API: JSON in, JSON out, errors with a readable message. */
 export async function api<T>(
   path: string,
   init: {
     method?: "GET" | "POST";
     body?: unknown;
-    /** Whose request this is. The server refuses it when someone else is signed in by now. */
+    /** Whose request this is (default: the person the screen was drawn for). The server refuses it when someone else is signed in by now. */
     as?: string;
   } = {},
 ): Promise<T> {
   let res: Response;
-  const as = init.as ? `${path.includes("?") ? "&" : "?"}as=${encodeURIComponent(init.as)}` : "";
+  const who = init.as ?? drawnForPerson;
+  const as = who === undefined ? "" : `${path.includes("?") ? "&" : "?"}as=${encodeURIComponent(who)}`;
   try {
     res = await fetch(`${API_URL}${path}${as}`, {
       method: init.method ?? "GET",
