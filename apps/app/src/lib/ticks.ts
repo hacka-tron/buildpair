@@ -1,6 +1,6 @@
 import type { Item } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 /**
  * Ticking, untick and delete, the way good to-do apps do it (see docs/design/todo-study.md): a tick can
@@ -14,7 +14,16 @@ export const SETTLE_MS = 1200;
 /** How long the Undo notice stays. */
 export const UNDO_MS = 5000;
 
-type Notice = { id: number; text: string; undo: (() => void) | null };
+/** How long a reminder stays. Longer than Undo, because nobody was waiting for it. */
+export const REMINDER_MS = 10_000;
+
+/** `open`: a reminder, and the item it is about. Pressing it goes there. */
+type Notice = {
+  id: number;
+  text: string;
+  undo: (() => void) | null;
+  open?: { spaceId: string; itemId: string };
+};
 
 let notice: Notice | null = null;
 let held = new Set<string>();
@@ -31,20 +40,78 @@ const subscribe = (l: () => void) => {
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let nextId = 1;
 
-/** Show a short notice, with Undo when there's something to take back. Replaces any notice showing. */
-export function notify(text: string, undo: (() => void) | null = null) {
+function show(next: Omit<Notice, "id">, ms: number) {
   if (noticeTimer) clearTimeout(noticeTimer);
   const id = nextId++;
-  notice = { id, text, undo };
-  noticeTimer = setTimeout(() => dismiss(id), UNDO_MS);
+  notice = { id, ...next };
+  noticeTimer = setTimeout(() => dismiss(id), ms);
   emit();
+}
+
+/**
+ * Show a short notice, with Undo when there's something to take back. Replaces any notice showing, except that a
+ * reminder comes back after it.
+ */
+export function notify(text: string, undo: (() => void) | null = null) {
+  putBack();
+  show({ text, undo }, UNDO_MS);
 }
 
 export function dismiss(id?: number) {
   if (!notice || (id !== undefined && notice.id !== id)) return;
   notice = null;
   emit();
+  nextReminder();
 }
+
+type Reminder = { text: string; open: { spaceId: string; itemId: string } };
+/** Reminders not shown yet, shown one after another. */
+let waiting: Reminder[] = [];
+/** Sheets open right now. They cover the notice, so reminders wait until they close. */
+let sheets = 0;
+
+/** Show a reminder in the same place: now, or once nothing covers it and the page is looked at. */
+export function remind(text: string, open: Reminder["open"]) {
+  waiting.push({ text, open });
+  nextReminder();
+}
+
+function nextReminder() {
+  if (notice || sheets > 0 || (typeof document !== "undefined" && document.hidden)) return;
+  const next = waiting.shift();
+  if (next) show({ ...next, undo: null }, REMINDER_MS);
+}
+
+/** Take a reminder off the screen for now. It shows again later. */
+function putBack() {
+  if (!notice?.open) return;
+  waiting.unshift({ text: notice.text, open: notice.open });
+  notice = null;
+  emit();
+}
+
+/** Forget every reminder waiting or showing (someone signed out). */
+export function dropReminders() {
+  waiting = [];
+  if (notice?.open) dismiss(notice.id);
+}
+
+/** Reminders wait while a sheet covers the screen. */
+export function useHoldReminders(covered: boolean) {
+  useEffect(() => (covered ? holdReminders() : undefined), [covered]);
+}
+
+export function holdReminders() {
+  sheets++;
+  putBack();
+  return () => {
+    sheets--;
+    nextReminder();
+  };
+}
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function")
+  document.addEventListener("visibilitychange", () => (document.hidden ? putBack() : nextReminder()));
 
 /** The notice showing now, for tests. */
 export const currentNotice = () => notice;

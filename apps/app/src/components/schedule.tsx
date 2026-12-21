@@ -1,9 +1,10 @@
-import { firstRepeat, parseTime } from "@buildpair/domain";
-import type { Repeat } from "@buildpair/protocol";
+import { firstRepeat, parseTime, REMINDER_MORNING, reminderAt } from "@buildpair/domain";
+import type { ReminderChoice, Repeat } from "@buildpair/protocol";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { pressedState } from "../lib/accessibility";
 import { daysBetween, dueLabel, localToday, repeatLabel, timeLabel } from "../lib/format";
+import { deviceZone } from "../lib/reminders";
 import { radius, space, useColors } from "../lib/theme";
 import { Chip, ChipRow, Icon } from "./kit";
 import { Text, TextInput } from "./text";
@@ -63,6 +64,9 @@ export function SchedulePanel(props: {
   deadlineOnly?: boolean;
   /** Leave out "Repeats" (moving several things to a new day). */
   noRepeat?: boolean;
+  /** The reminder on it. Leave out `onRemind` where there is none to set (moving several things). */
+  remind?: ReminderChoice | null;
+  onRemind?: (next: ReminderChoice | null) => void;
 }) {
   const colors = useColors();
   const today = localToday();
@@ -204,6 +208,14 @@ export function SchedulePanel(props: {
               ) : null}
             </>
           ) : null}
+          {props.onRemind && value.dueOn && !value.timesPerWeek ? (
+            <RemindRow
+              dueOn={value.dueOn}
+              dueTime={showTime ? value.dueTime : null}
+              value={props.remind ?? null}
+              onChange={props.onRemind}
+            />
+          ) : null}
           {mode === "any" ? (
             <Pressable
               onPress={() => set({ deadline: !value.deadline, dueTime: null, repeat: null })}
@@ -251,6 +263,50 @@ export function SchedulePanel(props: {
           ))}
         </ChipRow>
       )}
+    </View>
+  );
+}
+
+const WITH_TIME: [ReminderChoice, string][] = [
+  ["at", "At the time"],
+  ["5m", "5 minutes before"],
+  ["30m", "30 minutes before"],
+  ["1h", "1 hour before"],
+  ["1d", "1 day before"],
+];
+const DAY_ONLY: [ReminderChoice, string][] = [
+  ["at", `${timeLabel(REMINDER_MORNING)} that day`],
+  ["1d", `${timeLabel(REMINDER_MORNING)} the day before`],
+];
+
+/** When to be reminded, counted from the item's own date. */
+function RemindRow(props: {
+  dueOn: string;
+  dueTime: string | null;
+  value: ReminderChoice | null;
+  onChange: (next: ReminderChoice | null) => void;
+}) {
+  const colors = useColors();
+  const { dueOn, dueTime, value } = props;
+  const choices = dueTime ? WITH_TIME : DAY_ONLY;
+  // "30 minutes before" means 9:00 that day once the time is gone (see reminderAt).
+  const shown = value && !choices.some(([c]) => c === value) ? "at" : value;
+  const passed = value !== null && reminderAt(dueOn, dueTime, value, deviceZone()) <= Date.now();
+  return (
+    <View style={{ gap: space.sm }}>
+      <ChipRow label="Remind me">
+        <Chip on={!shown} onPress={() => props.onChange(null)}>
+          No reminder
+        </Chip>
+        {choices.map(([choice, label]) => (
+          <Chip key={choice} on={shown === choice} onPress={() => props.onChange(choice)}>
+            {label}
+          </Chip>
+        ))}
+      </ChipRow>
+      <Text style={{ fontSize: 12, color: colors.sub }}>
+        {passed ? "That time has already passed." : "Reminders show while Buildpair is open."}
+      </Text>
     </View>
   );
 }

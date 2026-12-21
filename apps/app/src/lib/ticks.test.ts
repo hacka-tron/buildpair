@@ -1,9 +1,23 @@
 import type { Item } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { currentNotice, deleteLater, isTicked, skipItem, toggle, flushDeletes, SETTLE_MS, UNDO_MS } =
-  await import("./ticks");
+const {
+  currentNotice,
+  deleteLater,
+  dismiss,
+  dropReminders,
+  holdReminders,
+  isTicked,
+  notify,
+  remind,
+  skipItem,
+  toggle,
+  flushDeletes,
+  REMINDER_MS,
+  SETTLE_MS,
+  UNDO_MS,
+} = await import("./ticks");
 
 const item = (over: Partial<Item> = {}): Item => ({
   id: "01JZ8Q2V9W3X4Y5Z6A7B8C9D00",
@@ -112,5 +126,49 @@ describe("skipping", () => {
     );
     currentNotice()?.undo?.();
     expect(currentNotice()?.text).toBe("Changed since");
+  });
+});
+
+describe("reminders in the notice", () => {
+  const open = { spaceId: "life", itemId: "a" };
+  beforeEach(() => {
+    dropReminders();
+    dismiss();
+  });
+
+  it("shows them one after another, each for its own time", () => {
+    vi.useFakeTimers();
+    remind("First", open);
+    remind("Second", { ...open, itemId: "b" });
+    expect(currentNotice()).toMatchObject({ text: "First", open });
+    vi.advanceTimersByTime(REMINDER_MS);
+    expect(currentNotice()).toMatchObject({ text: "Second", open: { itemId: "b" } });
+    vi.advanceTimersByTime(REMINDER_MS);
+    expect(currentNotice()).toBeNull();
+  });
+
+  it("lets an Undo notice go first and comes back after it", () => {
+    vi.useFakeTimers();
+    remind("Call the bank", open);
+    notify("Done", () => undefined);
+    expect(currentNotice()?.text).toBe("Done");
+    vi.advanceTimersByTime(UNDO_MS);
+    expect(currentNotice()?.text).toBe("Call the bank");
+    // And doesn't push away one that is showing.
+    dismiss();
+    notify("Done", () => undefined);
+    remind("Later", open);
+    expect(currentNotice()?.text).toBe("Done");
+  });
+
+  it("waits while a sheet covers it", () => {
+    remind("Call the bank", open);
+    const close = holdReminders();
+    const closeSecond = holdReminders();
+    expect(currentNotice()).toBeNull();
+    close();
+    expect(currentNotice()).toBeNull();
+    closeSecond();
+    expect(currentNotice()?.text).toBe("Call the bank");
   });
 });

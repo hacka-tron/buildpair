@@ -1,0 +1,205 @@
+import { emptySpace, type SpaceState } from "@buildpair/domain";
+import type { InboxClientMessage, Item } from "@buildpair/protocol";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const stored = new Map<string, string>();
+vi.mock("./storage", () => ({
+  kvStorage: {
+    get: async (k: string) => stored.get(k) ?? null,
+    set: async (k: string, v: string) => void stored.set(k, v),
+  },
+}));
+// The hook, called outside a component, reads the present value.
+vi.mock("react", () => ({
+  useEffect: vi.fn(),
+  useSyncExternalStore: (_: unknown, get: () => unknown) => get(),
+}));
+
+const lib = await import("./reminders");
+const { connectReminders, mergeReminders, reminderText, resetReminders, setReminder, showDue } = lib;
+const reminder = lib.useReminder;
+const { currentNotice, dismiss } = await import("./ticks");
+
+const A = "01JZ8Q2V9W3X4Y5Z6A7B8C9D0A";
+const B = "01JZ8Q2V9W3X4Y5Z6A7B8C9D0B";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+/** An inbox that takes messages while `open`. */
+function inbox(open = true) {
+  const sent: Extract<InboxClientMessage, { t: "remind" }>[] = [];
+  const box = {
+    open,
+    sent,
+    send: (msg: InboxClientMessage) => {
+      if (box.open && msg.t === "remind") sent.push(msg);
+      return box.open;
+    },
+  };
+  return box;
+}
+const unsent = (who: string) => Object.keys(JSON.parse(stored.get(`reminders-unsent:${who}`) ?? "{}"));
+
+beforeEach(() => {
+  resetReminders();
+  stored.clear();
+  dismiss();
+});
+
+describe("reminders on this device", () => {
+  it("keeps a choice made offline, also over a restart, and sends it with the time zone and when it was made", async () => {
+    setReminder("maya", "life", A, "30m");
+    await settle();
+    expect(reminder("maya", A)).toBe("30m");
+    // The app starts again.
+    resetReminders();
+    const box = inbox();
+    connectReminders("maya", box.send);
+    await settle();
+    expect(box.sent[0]).toEqual({ t: "remind", zone: expect.any(String), set: {}, all: true });
+    expect(box.sent[1]?.set).toEqual({
+      [A]: { spaceId: "life", remind: "30m", at: expect.stringMatching(/^\d{4}-.*Z$/) },
+    });
+    expect(reminder("maya", A)).toBe("30m");
+    // Sent is not enough. It counts once the hub says so.
+    expect(unsent("maya")).toEqual([A]);
+    mergeReminders("maya", { t: "reminders", reminders: { [A]: "30m" } });
+    expect(unsent("maya")).toEqual([]);
+    expect(reminder("maya", A)).toBe("30m");
+  });
+
+  it("sends again on every connect while an older server says nothing", async () => {
+    const box = inbox();
+    connectReminders("maya", box.send);
+    await settle();
+    setReminder("maya", "life", A, "at");
+    connectReminders("maya", box.send);
+    expect(box.sent.at(-1)).toMatchObject({ set: { [A]: { remind: "at" } }, all: true });
+  });
+
+  it("takes the hub's word, except over a newer choice made here", async () => {
+    connectReminders("maya", inbox().send);
+    await settle();
+    mergeReminders("maya", { t: "reminders", reminders: { [A]: "at", [B]: "1h" }, all: true });
+    setReminder("maya", "life", A, "5m");
+    setReminder("maya", "life", B, null);
+    mergeReminders("maya", { t: "reminders", reminders: { [A]: "at", [B]: "1h" }, all: true });
+    expect([reminder("maya", A), reminder("maya", B)]).toEqual(["5m", null]);
+    mergeReminders("maya", { t: "reminders", reminders: { [A]: "5m", [B]: null } });
+    expect(unsent("maya")).toEqual([]);
+    // Changed and taken off on another device.
+    mergeReminders("maya", { t: "reminders", reminders: { [A]: "1d" } });
+    expect(reminder("maya", A)).toBe("1d");
+    mergeReminders("maya", { t: "reminders", reminders: {}, all: true });
+    expect(reminder("maya", A)).toBeNull();
+  });
+
+  it("says so when there is no room for another", async () => {
+    setReminder("maya", "life", A, "at");
+    await settle();
+    mergeReminders("maya", { t: "reminders", reminders: {}, full: [A] });
+    expect(currentNotice()?.text).toMatch(/more reminders than/);
+    expect(reminder("maya", A)).toBeNull();
+    expect(unsent("maya")).toEqual([]);
+  });
+
+  it("sends a long list in pieces the server takes", async () => {
+    const many = Object.fromEntries(
+      Array.from({ length: 230 }, (_, i) => [
+        `01JZ8Q2V9W3X4Y5Z6A7B8C${String(i).padStart(4, "0")}`,
+        { spaceId: "x".repeat(64), remind: "30m", at: "2026-12-21T09:00:00.000Z" },
+      ]),
+    );
+    stored.set("reminders-unsent:maya", JSON.stringify({ ...many, broken: { remind: "soon" } }));
+    const box = inbox();
+    connectReminders("maya", box.send);
+    await settle();
+    expect(box.sent.map((m) => Object.keys(m.set).length)).toEqual([0, 100, 100, 30]);
+    // The hub ignores a message longer than this.
+    for (const m of box.sent) expect(JSON.stringify(m).length).toBeLessThan(20_000);
+  });
+
+  it("never gives one person's reminders to the next", async () => {
+    setReminder("maya", "life", A, "at");
+    await settle();
+    resetReminders();
+    const box = inbox();
+    connectReminders("jordan", box.send);
+    await settle();
+    expect(reminder("jordan", A)).toBeNull();
+    expect(box.sent.every((m) => Object.keys(m.set).length === 0)).toBe(true);
+    // Maya's is still hers when she is back.
+    resetReminders();
+    connectReminders("maya", box.send);
+    await settle();
+    expect(box.sent.at(-1)?.set).toHaveProperty(A);
+  });
+});
+
+describe("a due reminder on screen", () => {
+  const item = (over: Partial<Item> = {}) =>
+    ({ id: A, title: "Call the bank", status: "open", dueOn: null, dueTime: null, ...over }) as Item;
+  const space = (...items: Item[]) => {
+    const listeners = new Set<() => void>();
+    let view: SpaceState = { ...emptySpace(), items: Object.fromEntries(items.map((i) => [i.id, i])) };
+    return {
+      getSnapshot: () => ({ view }),
+      subscribe: (l: () => void) => {
+        listeners.add(l);
+        return () => listeners.delete(l);
+      },
+      add(i: Item) {
+        view = { ...view, items: { ...view.items, [i.id]: i } };
+        for (const l of listeners) l();
+      },
+    };
+  };
+  beforeEach(async () => {
+    connectReminders("maya", inbox().send);
+    await settle();
+  });
+
+  it("names the item from the device's own copy and knows where it is", () => {
+    showDue("maya", "life", A, space(item()));
+    expect(currentNotice()).toMatchObject({
+      text: "Reminder for Call the bank",
+      open: { spaceId: "life", itemId: A },
+    });
+  });
+
+  it("says when it is due in plain words, and cuts a very long title", () => {
+    const at = (dueOn: string, dueTime: string | null, title = "Call the bank") =>
+      reminderText({ title, dueOn, dueTime }, "2026-12-21");
+    expect(at("2026-12-21", "15:00")).toBe("Call the bank is due today 3:00 PM");
+    expect(at("2026-12-22", null)).toBe("Call the bank is due tomorrow");
+    expect(at("2026-12-21", null, "x".repeat(500))).toBe(`${"x".repeat(79)}… is due today`);
+  });
+
+  it("shows nothing for an item finished here a moment ago, or after signing out", () => {
+    showDue("maya", "life", A, space(item({ status: "done" })));
+    expect(currentNotice()).toBeNull();
+    resetReminders();
+    showDue("maya", "life", A, space(item()));
+    expect(currentNotice()).toBeNull();
+  });
+
+  it("waits a little for an item this device doesn't have yet", () => {
+    vi.useFakeTimers();
+    const copy = space();
+    showDue("maya", "life", A, copy);
+    expect(currentNotice()).toBeNull();
+    copy.add(item());
+    expect(currentNotice()?.text).toBe("Reminder for Call the bank");
+    dismiss();
+    showDue("maya", "life", B, copy);
+    vi.advanceTimersByTime(10_000);
+    expect(currentNotice()?.text).toBe("You have a reminder");
+    vi.useRealTimers();
+  });
+
+  it("goes from the screen when the person signs out", () => {
+    showDue("maya", "life", A, space(item()));
+    showDue("maya", "life", A, space(item({ title: "Second" })));
+    resetReminders();
+    expect(currentNotice()).toBeNull();
+  });
+});

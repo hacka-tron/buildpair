@@ -2,6 +2,7 @@ import { emptySpace } from "@buildpair/domain";
 import type { PersistedSpace, SpaceStorage } from "@buildpair/sync";
 import { openDatabaseSync, type SQLiteDatabase } from "expo-sqlite";
 import { BLOCKS_PREFIX, blocksKey } from "./blocks-key";
+import { REMINDERS_PREFIX, remindersKey, remindersUnsentKey } from "./reminders-key";
 
 let db: SQLiteDatabase | null = null;
 function database() {
@@ -49,21 +50,23 @@ export async function clearCopies(keep = ""): Promise<void> {
     JSON.stringify(emptySpace()),
     keep,
   );
-  // The saved list of blocked people goes with it, whoever's it was, unless it belongs to the person here now.
-  await database().runAsync(
-    "DELETE FROM kv WHERE key LIKE ? AND key <> ?",
-    `${BLOCKS_PREFIX}%`,
-    blocksKey(keep),
-  );
+  // The saved list of blocked people and the reminders go with it, whoever's they were, unless they belong to the
+  // person here now. Reminders not sent yet stay, like the changes above.
+  for (const [prefix, theirs] of [
+    [BLOCKS_PREFIX, blocksKey(keep)],
+    [REMINDERS_PREFIX, remindersKey(keep)],
+  ] as const)
+    await database().runAsync("DELETE FROM kv WHERE key LIKE ? AND key <> ?", `${prefix}%`, theirs);
 }
 
 /** After someone deletes their account: remove their waiting changes too. */
 export async function forgetPerson(userId: string): Promise<void> {
   await database().runAsync("DELETE FROM copies WHERE user_id = ?", userId);
-  await database().runAsync("DELETE FROM kv WHERE key = ?", blocksKey(userId));
+  for (const key of [blocksKey(userId), remindersKey(userId), remindersUnsentKey(userId)])
+    await database().runAsync("DELETE FROM kv WHERE key = ?", key);
 }
 
-/** Small values kept on the device (read positions). */
+/** Small values kept on the device (read positions, reminders). */
 export const kvStorage = {
   async get(key: string): Promise<string | null> {
     const row = await database().getFirstAsync<{ value: string }>("SELECT value FROM kv WHERE key = ?", key);

@@ -1,7 +1,7 @@
 import type { Item, SpaceSymbol } from "@buildpair/protocol";
 import Feather from "@expo/vector-icons/Feather";
 import { Image as ExpoImage } from "expo-image";
-import { router } from "expo-router";
+import { router, useIsFocused } from "expo-router";
 import { type ReactNode, useRef } from "react";
 import {
   Animated,
@@ -20,6 +20,7 @@ import { dueLabel, repeatLabel, timeLabel } from "../lib/format";
 import { fingerMoved, swipeActions } from "../lib/swipe";
 import { iconUri, symbolFor } from "../lib/symbols";
 import { radius, space, useColors } from "../lib/theme";
+import { useHoldReminders } from "../lib/ticks";
 import { SwipeRow } from "./swipe-row";
 import { Text } from "./text";
 
@@ -636,6 +637,8 @@ export function Sheet({
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  // Earlier screens stay mounted under this one, and a sheet left open there covers nothing here.
+  useHoldReminders(useIsFocused() && visible);
   return (
     <Modal visible={visible} transparent animationType={wide ? "fade" : "slide"} onRequestClose={onClose}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>

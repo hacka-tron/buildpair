@@ -1,5 +1,6 @@
 import { SpaceSync } from "@buildpair/sync";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { connectReminders, mergeReminders, showDue } from "./reminders";
 import { requestsChanged } from "./request-notices";
 import { clearCopies, spaceStorage } from "./storage";
 import { connectInbox, setLive, spaceTransport } from "./transport";
@@ -99,8 +100,11 @@ export function useInbox(userId: string) {
       onPoke: (spaceId, seq) => forSpace(spaceId)?.catchUp(seq),
       onReads: (reads, all) => mergeReads(userId, reads, all),
       onRequests: requestsChanged,
+      onReminders: (msg) => mergeReminders(userId, msg),
+      onDue: (spaceId, itemId) => showDue(userId, spaceId, itemId, getSync(spaceId, userId)),
       onOpen: (send) => {
         connectReads(userId, send);
+        connectReminders(userId, send);
         // Notices may have been missed while away.
         requestsChanged();
         for (const [key, s] of syncs) if (key.startsWith(`${userId}:`)) s.catchUp();

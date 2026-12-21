@@ -1,5 +1,6 @@
 import { authClient } from "./auth";
 import { resetBlocks } from "./blocks";
+import { resetReminders } from "./reminders";
 import { resetSpaces } from "./spaces";
 import { clearCopies, forgetPerson } from "./storage";
 import { flushDeletes } from "./ticks";
@@ -12,6 +13,7 @@ export async function signOut() {
   const saved = stopAllSyncs();
   resetSpaces();
   resetBlocks();
+  resetReminders();
   try {
     await authClient.signOut();
   } finally {

@@ -1,5 +1,5 @@
 import { newId, type SpaceState, weekProgress } from "@buildpair/domain";
-import type { Item } from "@buildpair/protocol";
+import type { Item, ReminderChoice } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -8,6 +8,7 @@ import { useBlocked } from "../lib/blocks";
 import { dueLabel, personName } from "../lib/format";
 import { addedByLine } from "../lib/hold-back";
 import { leaveStep, NOTES_MAX, type NotesState, settleNotes, startNotes, startSave } from "../lib/notes";
+import { setReminder, useReminder } from "../lib/reminders";
 import { dispatchChange, useSpaces } from "../lib/spaces";
 import { radius, space, useColors } from "../lib/theme";
 import { deleteItem, skipItem, toggle } from "../lib/ticks";
@@ -236,8 +237,14 @@ export function ItemSheet(props: {
       <Sheet visible onClose={close} title="Edit" wide={props.wide}>
         <EditItem
           item={live}
+          userId={props.userId}
           onCancel={() => setMode(null)}
-          apply={(change) => run(change, () => setMode(null))}
+          apply={(change, remind) =>
+            run(change, () => {
+              if (remind !== undefined) setReminder(props.userId, props.spaceId, live.id, remind);
+              setMode(null);
+            })
+          }
         />
         {conflictBox}
         <ErrorText>{error}</ErrorText>
@@ -546,7 +553,13 @@ function describe(item: Item, steps: Item[], today: string): string {
 }
 
 /** Change the title and schedule. Habits change how often; to-dos and goals change their day. */
-function EditItem(props: { item: Item; onCancel: () => void; apply: (change: Change) => void }) {
+function EditItem(props: {
+  item: Item;
+  userId: string;
+  onCancel: () => void;
+  /** `remind` only when the reminder has to be set again. */
+  apply: (change: Change, remind?: ReminderChoice | null) => void;
+}) {
   const colors = useColors();
   const { item } = props;
   const [title, setTitle] = useState(item.title);
@@ -557,10 +570,18 @@ function EditItem(props: { item: Item; onCancel: () => void; apply: (change: Cha
     deadline: item.kind === "goal",
     repeat: item.repeat,
   });
+  const saved = useReminder(props.userId, item.id);
+  // Undefined until it is touched, so a reminder that loads (or changes elsewhere) meanwhile still shows.
+  const [picked, setPicked] = useState<ReminderChoice | null>();
+  const remind = picked === undefined ? saved : picked;
   const save = () => {
     const trimmed = title.trim();
     if (!trimmed) return;
-    props.apply({
+    const next = schedule.dueOn ? remind : null;
+    // Sent again with a new date too, so the reminder counts from this moment even when it is sent much later.
+    const moved = schedule.dueOn !== item.dueOn || schedule.dueTime !== item.dueTime;
+    const set = next !== saved || (next && moved) ? next : undefined;
+    const change: Change = {
       type: "item.edit",
       payload:
         item.kind === "habit"
@@ -572,7 +593,8 @@ function EditItem(props: { item: Item; onCancel: () => void; apply: (change: Cha
               dueTime: item.kind === "goal" || !schedule.dueOn ? null : schedule.dueTime,
               ...(item.kind === "todo" ? { repeat: schedule.dueOn ? schedule.repeat : null } : {}),
             },
-    });
+    };
+    props.apply(change, set);
   };
   return (
     <View style={{ gap: space.lg }}>
@@ -597,6 +619,8 @@ function EditItem(props: { item: Item; onCancel: () => void; apply: (change: Cha
         deadlineOnly={item.kind === "goal"}
         value={schedule}
         onChange={setSchedule}
+        remind={remind}
+        onRemind={setPicked}
       />
       <View style={{ flexDirection: "row", gap: space.sm }}>
         <View style={{ flex: 1 }}>

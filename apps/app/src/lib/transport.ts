@@ -234,6 +234,8 @@ export function connectInbox(
     onPoke: (spaceId: string, seq: number) => void;
     onReads: (reads: ReadPositions, all: boolean) => void;
     onRequests: (spaceId: string) => void;
+    onReminders: (msg: Extract<InboxMessage, { t: "reminders" }>) => void;
+    onDue: (spaceId: string, itemId: string) => void;
     onOpen: (send: (msg: InboxClientMessage) => boolean) => void;
   },
 ) {
@@ -258,6 +260,8 @@ export function connectInbox(
     if (parsed.data.t === "poke") handlers.onPoke(parsed.data.spaceId, parsed.data.seq);
     if (parsed.data.t === "requests") handlers.onRequests(parsed.data.spaceId);
     if (parsed.data.t === "reads") handlers.onReads(parsed.data.reads, parsed.data.all === true);
+    if (parsed.data.t === "reminders") handlers.onReminders(parsed.data);
+    if (parsed.data.t === "due") handlers.onDue(parsed.data.spaceId, parsed.data.itemId);
   });
   return () => ws.close();
 }
