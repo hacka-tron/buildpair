@@ -6,7 +6,9 @@ import { chromium } from "playwright";
 const WEB = process.argv[2] ?? "http://localhost:8081";
 const ROWS = 20;
 
-const browser = await chromium.launch();
+// Google Chrome itself, which GitHub's runners have: Playwright's small headless browser ignored the touch
+// gestures there.
+const browser = await chromium.launch({ channel: "chrome" });
 try {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
@@ -57,17 +59,14 @@ try {
     });
     await page.waitForTimeout(500);
   };
-  const list = (what) =>
-    page.evaluate(
-      (what) =>
-        Math.max(
-          ...[...document.querySelectorAll("*")].map((e) =>
-            what === "top" ? e.scrollTop : e.scrollTop && e.scrollHeight - e.clientHeight,
-          ),
-        ),
-      what,
-    );
-  const top = () => list("top");
+  /** The list that scrolls: how far it is, and how far it can go. */
+  const list = () =>
+    page.evaluate(() => {
+      const el = [...document.querySelectorAll("*")].find(
+        (e) => e.scrollHeight > e.clientHeight + 20 && /auto|scroll/.test(getComputedStyle(e).overflowY),
+      );
+      return el ? { top: el.scrollTop, end: el.scrollHeight - el.clientHeight } : { top: 0, end: 0 };
+    });
   const buttons = () => page.getByRole("button", { name: /^(Reschedule|Delete) Row/ }).count();
   /** A row in the middle of the screen. */
   const middleRow = async () => {
@@ -78,11 +77,13 @@ try {
     throw new Error("no row in the middle of the screen");
   };
   const scrolls = async (what, dx, dy, y = 600) => {
-    const before = await top();
+    const before = await list();
     await drag(200, y, dx, dy);
-    const moved = (await top()) - before;
+    const moved = (await list()).top - before.top;
     if (Math.sign(moved) !== -Math.sign(dy) || Math.abs(moved) < 60)
-      throw new Error(`${what}: the list moved ${moved} from ${before} of ${await list("end")}`);
+      throw new Error(
+        `${what}: the list moved ${moved} from ${before.top} of ${before.end}, ${browser.version()}`,
+      );
     // An open row takes about a second to settle shut.
     for (let i = 0; i < 20 && (await buttons()); i++) await page.waitForTimeout(100);
     if (await buttons()) throw new Error(`${what}: a row is open`);
