@@ -26,7 +26,7 @@ export interface SupportedRow {
   othersCount: number;
   last: Message | undefined;
   lastBy: string;
-  /** The space has no lines at all. Lines only from people you blocked are there, just not shown. */
+  /** The space has loaded and has no lines at all (before that it has none yet, so it is not "empty"). Lines only from people you blocked are there, just not shown. */
   empty: boolean;
 }
 
@@ -104,7 +104,7 @@ export function supportedRows(
           (id) => id !== userId && id !== found?.userId && !blocked.has(id),
         ).length,
         last,
-        empty: view?.messages.length === 0,
+        empty: !!view && view.seq > 0 && view.messages.length === 0,
         lastBy: !last
           ? ""
           : last.authorId === userId
