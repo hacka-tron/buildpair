@@ -51,8 +51,9 @@ function retryLater() {
 /** Keeps the list for this person. Called only with an answer that is theirs. */
 function keep(who: string, list: ReadonlySet<string>) {
   if (!who) return;
-  // If it can't be saved, the older one goes, so it is never trusted later.
-  kvStorage.set(blocksKey(who), JSON.stringify([...list])).catch(() => forget(who));
+  // The older one goes first: if this one can't be saved (the web doesn't say so), nothing out of date stays.
+  forget(who);
+  kvStorage.set(blocksKey(who), JSON.stringify([...list])).catch(() => undefined);
 }
 
 /** Removes the kept list, when it is no longer true or can't be brought up to date. */

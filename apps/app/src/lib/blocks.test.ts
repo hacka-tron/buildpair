@@ -11,7 +11,10 @@ const api = vi.hoisted(() => ({
 vi.mock("./api", () => api);
 /** The device's small saved values, by key. */
 const saved = vi.hoisted(() => new Map<string, string>());
-const slowRead = vi.hoisted(() => ({ wait: null as Promise<void> | null, failWrites: false }));
+const slowRead = vi.hoisted(() => ({
+  wait: null as Promise<void> | null,
+  failWrites: "" as "" | "throws" | "silent",
+}));
 vi.mock("./storage", () => ({
   kvStorage: {
     get: async (k: string) => {
@@ -20,7 +23,8 @@ vi.mock("./storage", () => ({
       return value;
     },
     set: async (k: string, v: string) => {
-      if (slowRead.failWrites) throw new Error("disk full");
+      if (slowRead.failWrites === "throws") throw new Error("disk full");
+      if (slowRead.failWrites === "silent") return; // The web's storage doesn't say when it is full.
       saved.set(k, v);
     },
     remove: async (k: string) => void saved.delete(k),
@@ -173,7 +177,7 @@ describe("the blocked list kept on the device", () => {
     api.drawnPerson.mockReturnValue("maya");
     saved.clear();
     slowRead.wait = null;
-    slowRead.failWrites = false;
+    slowRead.failWrites = "";
     resetBlocks();
   });
   afterEach(() => {
@@ -228,10 +232,10 @@ describe("the blocked list kept on the device", () => {
     expect(saved.has("blocks:maya")).toBe(false);
   });
 
-  it("is removed when saving the new list fails, so the old one is never trusted later", async () => {
+  it.each(["throws", "silent"] as const)("leaves no old list behind when saving fails (%s)", async (how) => {
     saved.set("blocks:maya", JSON.stringify(["jordan"]));
     api.listBlocks.mockResolvedValueOnce(list("kim"));
-    slowRead.failWrites = true;
+    slowRead.failWrites = how;
     await refreshBlocks();
     await vi.advanceTimersByTimeAsync(0);
     expect(saved.has("blocks:maya")).toBe(false);

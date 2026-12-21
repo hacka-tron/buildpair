@@ -97,22 +97,6 @@ describe.each([
   ["web", () => import("./storage.web")],
 ])("the saved blocked list on the %s", (_name, load) => {
   const key = (id: string) => `blocks:${id}`;
-  it("is removed when it can't be saved again, instead of leaving the old one", async () => {
-    const { kvStorage } = await load();
-    await kvStorage.set(key("lee"), '["a"]');
-    vi.stubGlobal("localStorage", {
-      ...pages,
-      getItem: pages.getItem,
-      removeItem: pages.removeItem,
-      setItem: () => {
-        throw new Error("full");
-      },
-    });
-    await kvStorage.set(key("lee"), '["a","b"]').catch(() => undefined);
-    vi.stubGlobal("localStorage", pages);
-    expect(await kvStorage.get(key("lee"))).not.toBe('["a"]');
-  });
-
   it("goes at sign-out, except for the person signed in by then, and at account deletion", async () => {
     const { kvStorage, clearCopies, forgetPerson } = await load();
     await kvStorage.set(key("maya"), '["a"]');

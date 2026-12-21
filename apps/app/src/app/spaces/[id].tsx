@@ -557,10 +557,11 @@ export default function SpaceScreen() {
               {name || "Loading…"}
             </Text>
             <Text numberOfLines={1} style={{ fontSize: 14, color: colors.sub }}>
-              {namesLine(others.map((m) => m.name))}
+              {/* With other people held back this would say "Only you", which may be untrue. */}
+              {blocksKnown ? peopleDescription : ""}
               {flame ? (
                 <Text>
-                  {others.length ? ", " : ""}
+                  {blocksKnown && others.length ? ", " : ""}
                   {flame}
                 </Text>
               ) : null}
