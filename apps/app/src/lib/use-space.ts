@@ -1,6 +1,6 @@
 import { SpaceSync } from "@buildpair/sync";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { spaceStorage } from "./storage";
+import { clearCopies, spaceStorage } from "./storage";
 import { connectInbox, setLive, spaceTransport } from "./transport";
 import { connectReads, mergeReads } from "./unread";
 
@@ -18,29 +18,39 @@ export function getSync(spaceId: string, userId: string) {
   return sync;
 }
 
-export function stopSpaceSyncs(userId?: string) {
+/** Resolves once what these spaces were still saving is on the device. */
+export async function stopSpaceSyncs(userId?: string): Promise<void> {
+  const saves: Promise<void>[] = [];
   for (const [key, s] of syncs) {
     if (userId !== undefined && !key.startsWith(`${userId}:`)) continue;
     s.stop();
+    saves.push(s.flush());
     syncs.delete(key);
   }
+  await Promise.all(saves);
 }
 
-export function stopAllSyncs() {
-  stopSpaceSyncs();
+export function stopAllSyncs(): Promise<void> {
+  const saved = stopSpaceSyncs();
   stopInbox?.();
   stopInbox = null;
+  return saved;
 }
 
 let stopInbox: (() => void) | null = null;
+/** Who was signed in when `useInbox` last ran. */
+let signedIn = "";
 
 /** Listen for news from every space through the person's inbox, while they're signed in. */
 export function useInbox(userId: string) {
   useEffect(() => {
+    // The session can end without the Sign out button: it expired, or another tab signed out.
+    if (signedIn && signedIn !== userId) void stopSpaceSyncs(signedIn).then(clearCopies);
+    signedIn = userId;
     if (!userId) return;
     const forSpace = (spaceId: string) => syncs.get(`${userId}:${spaceId}`);
     stopInbox?.();
-    const stop = connectInbox({
+    const stop = connectInbox(userId, {
       onPoke: (spaceId, seq) => forSpace(spaceId)?.catchUp(seq),
       onReads: (reads, all) => mergeReads(userId, reads, all),
       onOpen: (send) => {

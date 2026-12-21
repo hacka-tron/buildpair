@@ -15,11 +15,17 @@ export class ApiError extends Error {
 /** The one way feature code talks to the API: JSON in, JSON out, errors with a readable message. */
 export async function api<T>(
   path: string,
-  init: { method?: "GET" | "POST"; body?: unknown } = {},
+  init: {
+    method?: "GET" | "POST";
+    body?: unknown;
+    /** Whose request this is. The server refuses it when someone else is signed in by now. */
+    as?: string;
+  } = {},
 ): Promise<T> {
   let res: Response;
+  const as = init.as ? `${path.includes("?") ? "&" : "?"}as=${encodeURIComponent(init.as)}` : "";
   try {
-    res = await fetch(`${API_URL}${path}`, {
+    res = await fetch(`${API_URL}${path}${as}`, {
       method: init.method ?? "GET",
       credentials: "include",
       headers: { "content-type": "application/json", ...(await authHeaders()) },

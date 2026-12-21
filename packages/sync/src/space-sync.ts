@@ -66,27 +66,31 @@ export class SpaceSync {
   /** Load the local copy (instant screens), then connect. */
   async start(): Promise<void> {
     const generation = ++this.generation;
-    const saved = await this.storage.load(this.spaceId);
+    const saved = await this.storage.load(this.userId, this.spaceId);
     if (generation !== this.generation) return;
     if (saved) {
       this.confirmed = normalizeSpace(saved.confirmed);
       this.pending = saved.pending;
       this.recompute();
     }
-    this.connection = this.transport.connect(this.spaceId, {
-      onOpen: () => {
-        if (generation === this.generation) this.onOpen();
+    this.connection = this.transport.connect(
+      this.spaceId,
+      {
+        onOpen: () => {
+          if (generation === this.generation) this.onOpen();
+        },
+        onMessage: (m) => {
+          if (generation === this.generation) this.onMessage(m);
+        },
+        onClose: () => {
+          if (generation !== this.generation) return;
+          this.connected = false;
+          this.online = [];
+          this.emit();
+        },
       },
-      onMessage: (m) => {
-        if (generation === this.generation) this.onMessage(m);
-      },
-      onClose: () => {
-        if (generation !== this.generation) return;
-        this.connected = false;
-        this.online = [];
-        this.emit();
-      },
-    });
+      this.userId,
+    );
   }
 
   private stopTyping(userId: string, notify = true) {
@@ -250,7 +254,9 @@ export class SpaceSync {
 
   private persist() {
     const data: PersistedSpace = { confirmed: this.confirmed, pending: [...this.pending] };
-    this.saving = this.saving.then(() => this.storage.save(this.spaceId, data)).catch(() => undefined);
+    this.saving = this.saving
+      .then(() => this.storage.save(this.userId, this.spaceId, data))
+      .catch(() => undefined);
   }
 
   private makeSnapshot(): SyncSnapshot {

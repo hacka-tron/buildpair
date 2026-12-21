@@ -522,6 +522,10 @@ app.get("/me/ws", async (c) => {
 app.use("*", async (c, next) => {
   const session = await createAuth(c.env).api.getSession({ headers: c.req.raw.headers });
   if (!session) return c.json(err("unauthenticated", "Please sign in."), 401);
+  // Syncing says whose changes it carries. A browser tab can still be open for someone who signed out.
+  const as = c.req.query("as");
+  if (as !== undefined && as !== session.user.id)
+    return c.json(err("other_person", "Someone else is signed in here now. Reload the page."), 401);
   c.set("userId", session.user.id);
   c.set("userName", session.user.name || session.user.email.split("@")[0] || "Someone");
   // Tickets only open a connection. The commands route counts each change once it knows whether it's new.

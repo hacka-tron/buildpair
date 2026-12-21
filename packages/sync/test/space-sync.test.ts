@@ -79,6 +79,37 @@ describe("SpaceSync", () => {
     expect(room.state.messages.map((m) => m.body)).toEqual(["written on the subway"]);
   });
 
+  it("keeps saved copies and waiting changes per person on a shared device", async () => {
+    const room = new FakeRoom(["maya", "jordan"]);
+    const storage = new MemoryStorage();
+    const maya = device(room, "maya", storage);
+    await maya.sync.start();
+    await settle();
+    maya.sync.dispatch({ type: "message.send", payload: { messageId: newId(), body: "sent" } });
+    await settle();
+    maya.transport.goOffline();
+    maya.sync.dispatch({ type: "message.send", payload: { messageId: newId(), body: "still waiting" } });
+    await maya.sync.flush();
+    maya.sync.stop();
+
+    const jordan = device(room, "jordan", storage);
+    await jordan.sync.start();
+    expect(texts(jordan.sync)).toEqual([]);
+    expect(jordan.sync.getSnapshot().pendingIds.size).toBe(0);
+    await settle();
+    expect(texts(jordan.sync)).toEqual(["sent"]);
+    await jordan.sync.flush();
+    jordan.sync.stop();
+
+    const again = device(room, "maya", storage);
+    await again.sync.start();
+    await settle();
+    expect(room.state.messages.map((m) => [m.authorId, m.body])).toEqual([
+      ["maya", "sent"],
+      ["maya", "still waiting"],
+    ]);
+  });
+
   it("catches up after a dropped batch instead of showing a gap", async () => {
     const room = new FakeRoom(["maya", "jordan"]);
     const maya = device(room, "maya");
@@ -222,7 +253,7 @@ describe("SpaceSync", () => {
     await jordan.sync.flush();
     expect(maya.sync.getSnapshot().view.items[itemId]?.visibility).toBe("owner");
     expect(jordan.sync.getSnapshot().view.items[itemId]).toBeUndefined();
-    expect(JSON.stringify(await jordan.storage.load("space-1"))).not.toContain("Therapy");
+    expect(JSON.stringify(await jordan.storage.load("jordan", "space-1"))).not.toContain("Therapy");
 
     maya.sync.dispatch({ type: "item.visibility", payload: { itemId, visibility: "space" } });
     await settle();

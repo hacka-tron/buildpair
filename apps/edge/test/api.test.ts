@@ -198,6 +198,26 @@ describe("API", () => {
     b.ws.close();
   });
 
+  it("refuses to sync for one person while another is signed in", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const jordan = await signIn(`jordan-${newId()}@example.com`);
+    const { id } = (await (await maya.post("/spaces", { name: "Life", purpose: "Family" })).json()) as {
+      id: string;
+    };
+    await join(maya, jordan, id);
+    const me = ((await (await maya.get("/me")).json()) as { id: string }).id;
+    const cmd = command({ type: "message.send", payload: { messageId: newId(), body: "Maya's words" } });
+    for (const res of [
+      await jordan.post(`/spaces/${id}/commands?as=${me}`, { commands: [cmd] }),
+      await jordan.post(`/spaces/${id}/ticket?as=${me}`),
+      await jordan.get(`/spaces/${id}/events?after=0&as=${me}`),
+      await jordan.post(`/me/ticket?as=${me}`),
+    ])
+      expect(res.status).toBe(401);
+    expect(await (await maya.get(`/spaces/${id}/events?after=0`)).text()).not.toContain("Maya's words");
+    expect((await maya.post(`/spaces/${id}/commands?as=${me}`, { commands: [cmd] })).status).toBe(200);
+  });
+
   it("rejects a socket with a tampered ticket", async () => {
     const { maya, spaceId } = await makeSpace();
     const { ticket } = (await (await maya.post(`/spaces/${spaceId}/ticket`)).json()) as { ticket: string };
