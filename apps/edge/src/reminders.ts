@@ -15,8 +15,11 @@ export const REMINDER_CHECK_MS = 86_400_000;
 export const REMINDER_WAIT_MS = 86_400_000;
 /** News from a space is gathered this long, so several changes ask the room once. */
 const SOON_MS = 1000;
-/** The wait after failed try number `tries`: 15 seconds, doubling, at most ten minutes. */
-export const reminderRetryDelay = (tries: number) => Math.min(15_000 * 2 ** (tries - 1), 600_000);
+/** After this many failed tries, about a day of them, a reminder is only checked once a day. */
+const MAX_TRIES = 150;
+/** The wait after failed try number `tries`: 15 seconds, doubling, at most ten minutes, and later a day. */
+export const reminderRetryDelay = (tries: number) =>
+  tries > MAX_TRIES ? REMINDER_CHECK_MS : Math.min(15_000 * 2 ** (tries - 1), 600_000);
 
 /** What a room says about one item, to the person who has a reminder on it (see `reminderFacts` in the room). */
 export type ReminderFact =
@@ -191,15 +194,14 @@ export class ReminderAgenda {
     if (this.look(now + SOON_MS, now, spaceId)) await this.schedule();
   }
 
-  /** They left the space or were removed. If this gets lost, the next check finds out. */
+  /**
+   * They left the space or were removed. The room is asked, because an item may have moved away just before, and
+   * then its reminder goes along. The others end. If this gets lost, the next check finds out.
+   */
   async left(spaceId: string): Promise<void> {
     if (!this.ready()) return;
-    const rows = this.ctx.storage.sql
-      .exec<{ item_id: string }>("DELETE FROM reminders WHERE space_id = ? RETURNING item_id", spaceId)
-      .toArray();
-    if (rows.length === 0) return;
-    this.tell({ t: "reminders", reminders: Object.fromEntries(rows.map((r) => [r.item_id, null])) });
-    await this.schedule();
+    const now = Date.now();
+    if (this.look(now, now, spaceId)) await this.schedule();
   }
 
   /** The account is being deleted. */

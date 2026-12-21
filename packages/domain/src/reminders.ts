@@ -1,4 +1,4 @@
-import type { ReminderChoice } from "@buildpair/protocol";
+import type { Item, ReminderChoice } from "@buildpair/protocol";
 
 /** The time used for an item that has a day and no time. */
 export const REMINDER_MORNING = "09:00";
@@ -42,6 +42,16 @@ export function zonedTime(day: string, time: string, zone: string): number {
   const after = wall - offset(wall + DAY_MS);
   const right = [before, after].filter((ms) => ms + offset(ms) === wall);
   return right.length ? Math.min(...right) : before;
+}
+
+/**
+ * Whether there is still something to remind of. A one-off to-do skipped on its day is done with for that day, and
+ * steps are closed with their goal. The room and the device ask the same question here.
+ */
+export function stillToDo(item: Item, items: Record<string, Item>): boolean {
+  const goal = item.parentId ? items[item.parentId] : undefined;
+  const skipped = item.dueOn !== null && item.skippedOn.includes(item.dueOn);
+  return item.status === "open" && !skipped && (!goal || goal.status === "open");
 }
 
 /** When a reminder is due (ms), for an item's day and time in the person's time zone. */

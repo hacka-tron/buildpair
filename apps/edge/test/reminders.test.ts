@@ -471,6 +471,33 @@ describe("a reminder when things go wrong", () => {
     expect(await rows(maya)).toMatchObject([{ next_at: null, tries: 0 }]);
   });
 
+  it("asks a room that never answers once a day, after a day of trying more often", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { maya } = await setup("at", { dueOn: "2027-03-01" });
+    await cutOff(maya, true);
+    const start = Date.now();
+    const alarm = () => runInDurableObject(maya.hub, (_h, s) => s.storage.getAlarm()) as Promise<number>;
+    const days = [0, 0, 0, 0, 0];
+    for (
+      let at = await alarm();
+      at < start + 5 * 86_400_000 && log.mock.calls.length < 400;
+      at = await alarm()
+    ) {
+      vi.setSystemTime(at);
+      const before = log.mock.calls.length;
+      await runDurableObjectAlarm(maya.hub);
+      days[Math.floor((at - start) / 86_400_000)]! += log.mock.calls.length - before;
+    }
+    expect(days[1]).toBeGreaterThan(100);
+    expect(days.slice(3)).toEqual([1, 1]);
+    // It is still there, and back to normal once the room answers.
+    await cutOff(maya, false);
+    vi.setSystemTime(await alarm());
+    await work(maya);
+    expect(await rows(maya)).toMatchObject([{ tries: 0, seen: 1 }]);
+    expect(await nextAt(maya)).toBe("2027-03-01T20:00");
+  });
+
   it("uses no answer that is older than a choice made while the room was asked", async () => {
     const { maya, home, phone, itemId } = await setup();
     await runInDurableObject(maya.hub, (h) => {
@@ -620,6 +647,7 @@ describe("a reminder is only its owner's", () => {
       const kept = await rows(sam);
       const room = env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(home));
       await room.removeMember(sam.id, how === "leave" ? sam.id : maya.id);
+      await pokes(sam);
       await phone.waitFor((m) => m.t === "reminders" && !m.all && m.reminders[itemId] === null);
       expect(await rows(sam)).toEqual([]);
       if (how.includes("lost"))
@@ -637,6 +665,42 @@ describe("a reminder is only its owner's", () => {
       expect(phone.due()).toBe(0);
       expect(await rows(sam)).toEqual([]);
     }
+  });
+
+  it("stays when the item moved away just before the person left", async () => {
+    const [maya, sam] = [await person("maya"), await person("sam")];
+    const home = await spaceOf(maya);
+    await join(maya.client, sam.client, home);
+    const office = await spaceOf(sam, "Office");
+    const phone = await device(sam);
+    await phone.hello();
+    const [moved, stayed] = [newId(), newId()];
+    await run(sam, home, todo(moved), todo(stayed));
+    await phone.set(home, moved, "at");
+    await phone.set(home, stayed, "at");
+    await pokes(sam);
+    const move = { moveId: newId(), toSpaceId: office };
+    expect((await sam.client.post(`/spaces/${home}/items/${moved}/move`, move)).status).toBe(200);
+    await env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(home)).removeMember(sam.id, sam.id);
+    await phone.waitFor((m) => m.t === "poke" || (m.t === "reminders" && m.reminders[stayed] === null));
+    await pokes(sam);
+    expect(await rows(sam)).toMatchObject([
+      { item_id: moved, space_id: office, seen: 1, next_at: Date.parse("2027-01-04T20:00:00Z") },
+    ]);
+    await phone.waitFor((m) => m.t === "reminders" && !m.all && m.reminders[stayed] === null);
+  });
+
+  it("can't be used to find out whether someone else's private item exists", async () => {
+    const [maya, sam] = [await person("maya"), await person("sam")];
+    const home = await spaceOf(maya);
+    await join(maya.client, sam.client, home);
+    const [hidden, made] = [newId(), newId()];
+    await run(maya, home, todo(hidden, { visibility: "owner" }));
+    const room = env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(home));
+    const facts = await room.reminderFacts(sam.id, [hidden, made]);
+    expect(facts[hidden]).toEqual(facts[made]);
+    expect(facts[made]).toEqual({ at: "unknown" });
+    expect((await room.reminderFacts(maya.id, [hidden]))[hidden]).toMatchObject({ at: "here" });
   });
 
   it("is erased with the account", async () => {

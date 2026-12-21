@@ -12,6 +12,7 @@ import {
   privateLines,
   type SpaceState,
   sequence,
+  stillToDo,
   viewFor,
   withoutPersonLines,
 } from "@buildpair/domain";
@@ -636,7 +637,8 @@ export class SpaceRoom extends DurableObject<Env> {
 
   /**
    * What a person's hub needs to know about the items they have reminders on: whether each is open and when it is
-   * due, or where it went. Only their own items are described, and never a title.
+   * due, or where it went. Only their own items are described, and never a title. Someone else's private item gets
+   * the same answer as one that was never here.
    */
   async reminderFacts(userId: string, itemIds: string[]): Promise<Record<string, ReminderFact>> {
     const state = this.load();
@@ -645,15 +647,11 @@ export class SpaceRoom extends DurableObject<Env> {
     const absent = new Set<string>();
     for (const id of itemIds) {
       const item = state.items[id];
-      if (!item) absent.add(id);
+      if (!item || (item.ownerId !== userId && item.visibility === "owner")) absent.add(id);
       else if (!member || item.ownerId !== userId || item.kind === "habit") facts[id] = { at: "ended" };
       else {
-        const goal = item.parentId ? state.items[item.parentId] : undefined;
         const { dueOn, dueTime } = item;
-        // A one-off to-do skipped on its day is done with for that day. Steps are closed with their goal.
-        const skipped = dueOn !== null && item.skippedOn.includes(dueOn);
-        const open = item.status === "open" && !skipped && (!goal || goal.status === "open");
-        facts[id] = { at: "here", open, dueOn, dueTime };
+        facts[id] = { at: "here", open: stillToDo(item, state.items), dueOn, dueTime };
       }
     }
     if (absent.size === 0) return facts;
