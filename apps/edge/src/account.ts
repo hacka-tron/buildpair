@@ -11,6 +11,7 @@ import {
   verification,
 } from "./db/schema";
 import type { Env } from "./env";
+import { keyed } from "./keyed";
 
 /** How long the mark "this account is being deleted" counts. A deletion that was cut off stops mattering after this. */
 export const ERASURE_FRESH_MS = 15 * 60_000;
@@ -136,11 +137,13 @@ export async function eraseCodes(env: Env, userId: string, email: string) {
     await db
       .delete(verification)
       .where(sql`substr(${verification.identifier}, 1, ${prefix.length}) = ${prefix}`);
-    // Password reset requests (reset-codes.ts) are held under the account's id.
-    const resets = `reset-code-${userId}:`;
-    await db
-      .delete(verification)
-      .where(sql`substr(${verification.identifier}, 1, ${resets.length}) = ${resets}`);
+    // Password reset requests (reset-codes.ts) are held under the account's id, confirmation requests under a keyed
+    // hash of the address.
+    const ghost = await keyed(env, "ghost", address);
+    for (const held of [`reset-code-${userId}:`, `confirm-code-x${ghost}:`])
+      await db
+        .delete(verification)
+        .where(sql`substr(${verification.identifier}, 1, ${held.length}) = ${held}`);
   } catch {
     // The database error carries the query's values, so the address. Better Auth logs what is thrown here.
     throw new Error("Couldn't delete the waiting email codes");

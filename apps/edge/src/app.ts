@@ -10,6 +10,7 @@ import { routePath } from "hono/route";
 import { z } from "zod";
 import { accountExists, accountGoing, deletingNow, tellOwner } from "./account";
 import { createAuth, NOT_INVITED, USE_PASSWORD } from "./auth";
+import { afterSignUp, confirmWithCode, requestConfirm } from "./confirm-codes";
 import {
   blocks,
   COMPLIMENTS,
@@ -26,7 +27,8 @@ import {
 } from "./db/schema";
 import { sendEmail } from "./email";
 import { assertConfig, type Env, isEmailAllowed, SLOW_DOWN, testLogin, withinLimit } from "./env";
-import { type ResetDeps, requestReset, resetWithCode } from "./reset-codes";
+import { keyed } from "./keyed";
+import { address, type CodeDeps, requestReset, resetWithCode } from "./reset-codes";
 import { USER_HEADER } from "./space-room";
 import { signTicket, verifyTicket } from "./tickets";
 
@@ -121,23 +123,6 @@ const REMEMBERS = new Set([
   "/api/auth/email-otp/reset-password",
   "/api/auth/email-otp/verify-email",
 ]);
-
-/** A keyed hash (HMAC-SHA256 with a secret the Worker already has), so a key never holds or reveals an email. */
-async function keyed(env: Env, label: string, value: string): Promise<string> {
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    "raw",
-    enc.encode(env.BETTER_AUTH_SECRET),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const mac = await crypto.subtle.sign("HMAC", key, enc.encode(`password-limit:${label}:${value}`));
-  return [...new Uint8Array(mac)]
-    .slice(0, 16)
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
 
 /**
  * The email in the body, written the way sign-in reads it (trimmed, lower case). Null when there is none, and for
@@ -297,7 +282,7 @@ const jsonBody = (c: { req: { raw: Request } }): Promise<Record<string, unknown>
 
 // A password reset code belongs to the device that asked for it (see reset-codes.ts). These are the only handlers
 // of the routes that ask for one (two) and use one, and the plugin's own versions are switched off in auth.ts.
-const resetDeps: ResetDeps = {
+const resetDeps: CodeDeps = {
   keyed,
   cookie: (env) => ({
     path: "/",
@@ -315,16 +300,32 @@ app.post("/api/auth/email-otp/send-verification-otp", async (c, next) => {
   const body = await jsonBody(c);
   return body?.type === "forget-password" ? requestReset(c, resetDeps, body) : next();
 });
+// A confirmation code belongs to the device that asked for it too (confirm-codes.ts, same mechanism as reset codes).
+app.post("/api/auth/email-otp/verify-email", async (c) => confirmWithCode(c, resetDeps, await jsonBody(c)));
 
 // Says plainly why no code is coming. Better Auth hides errors from sendVerificationOTP (so no one can probe
 // which emails have accounts), and the checks in auth.ts are what actually stop the codes.
 // Sign-up gets the same plain answer: Better Auth reports success for a refused account.
 app.post("/api/auth/email-otp/send-verification-otp", (c, next) => explainRefusal(c, next));
+app.post("/api/auth/email-otp/send-verification-otp", async (c, next) => {
+  const body = await jsonBody(c);
+  return body?.type === "email-verification" ? requestConfirm(c, resetDeps, body) : next();
+});
 app.post(
   "/api/auth/sign-up/email",
   (c, next) => explainRefusal(c, next),
   (c, next) => checkProfile(c, next),
+  (c, next) => signUpCode(c, next),
 );
+
+/** Making an account leaves this device with its own request for a confirmation code, and mails the code. */
+async function signUpCode(c: Context<App>, next: Next) {
+  const email = address(await jsonBody(c));
+  await next();
+  if (!email || !c.res.ok) return;
+  const refused = await afterSignUp(c, resetDeps, email);
+  if (refused) c.res = refused;
+}
 
 async function explainRefusal(c: Context<App>, next: Next) {
   const body = await jsonBody(c);
@@ -365,90 +366,6 @@ async function ensureTestAccount(ctx: AuthContext, login: { name: string; email:
     await ctx.internalAdapter.updatePassword(user.id, await ctx.password.hash(login.password));
   }
 }
-
-// Confirming an email takes the password too, and that password becomes the account's. Otherwise someone
-// could sign up first with another person's email and their own password, wait for the real owner to
-// confirm it, and keep a way in. The order is what keeps that true when something fails: check the password's
-// length and the code (without using it up), save the password, and only then let Better Auth use the code,
-// confirm the email and sign the person in. If saving the password fails the account is still unconfirmed
-// (so nobody can sign in) and the code is unused, so trying again works. If checking the code fails, nothing
-// was saved, but the code may have been lost, so the person may need a new one.
-// The answers written here carry `message` as well as `code`, because the sign-in screen shows `message`.
-app.post("/api/auth/email-otp/verify-email", async (c) => {
-  const body = await jsonBody(c);
-  const password = body?.password;
-  const otp = body?.otp;
-  const fail = (code: string, message: string, status: 400 | 500) =>
-    c.json({ ...err(code, message), message }, status);
-  if (typeof body?.email !== "string" || typeof otp !== "string" || typeof password !== "string" || !password)
-    return fail("PASSWORD_REQUIRED", "Enter your password with the code.", 400);
-  const auth = createAuth(c.env);
-  const ctx = await auth.$context;
-  const { minPasswordLength, maxPasswordLength } = ctx.password.config;
-  if (password.length < minPasswordLength)
-    return fail("PASSWORD_TOO_SHORT", `Use at least ${minPasswordLength} characters for your password.`, 400);
-  if (password.length > maxPasswordLength)
-    return fail("PASSWORD_TOO_LONG", `Use at most ${maxPasswordLength} characters for your password.`, 400);
-  const email = body.email.trim().toLowerCase();
-  let checked: Response;
-  try {
-    checked = await auth.api.checkVerificationOTP({
-      body: { email, type: "email-verification", otp },
-      asResponse: true,
-    });
-  } catch {
-    // The database error would carry the email, so say only that it happened.
-    console.error("Checking a confirmation code failed");
-    return fail(
-      "OTP_CHECK_FAILED",
-      "We couldn't check your code. Try again in a moment, or ask for a new code.",
-      500,
-    );
-  }
-  if (!checked.ok) return checked;
-  // Hash before reading the account, so what we read is as fresh as the write that follows.
-  const hash = await ctx.password.hash(password);
-  let found: Awaited<ReturnType<typeof ctx.internalAdapter.findUserByEmail>>;
-  try {
-    found = await ctx.internalAdapter.findUserByEmail(email, { includeAccounts: true });
-  } catch {
-    // The database error would carry the email, so say only that it happened. The code isn't used up yet.
-    console.error("Looking up an account while confirming an email failed");
-    return fail(
-      "PASSWORD_NOT_SAVED",
-      "We couldn't save your password, and your code is still good. Try again in a moment.",
-      500,
-    );
-  }
-  if (found) {
-    // Someone else with the same code confirmed it while we were hashing. That password is theirs now, and a
-    // confirmed account is never changed from here. Answer as for a code that's no longer good.
-    if (found.user.emailVerified)
-      return fail("INVALID_OTP", "That code isn't right. Check the email, or ask for a new code.", 400);
-    try {
-      // Sessions made with the old password end here, whatever state the account was in.
-      await ctx.internalAdapter.deleteUserSessions(found.user.id);
-      if (found.accounts.some((a) => a.providerId === "credential"))
-        await ctx.internalAdapter.updatePassword(found.user.id, hash);
-      else
-        await ctx.internalAdapter.linkAccount({
-          userId: found.user.id,
-          providerId: "credential",
-          accountId: found.user.id,
-          password: hash,
-        });
-    } catch {
-      // The database error would carry the saved password hash, so say only that it happened.
-      console.error("Saving a password while confirming an email failed");
-      return fail(
-        "PASSWORD_NOT_SAVED",
-        "We couldn't save your password, and your code is still good. Try again in a moment.",
-        500,
-      );
-    }
-  }
-  return auth.handler(c.req.raw);
-});
 
 export const PROFILE_LIMITS = { name: 80, building: 140, image: 500 } as const;
 

@@ -1,9 +1,12 @@
 import { expo } from "@better-auth/expo";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError } from "better-auth/api";
+import { APIError, createAuthEndpoint } from "better-auth/api";
+import { setSessionCookie } from "better-auth/cookies";
+import { parseUserOutput } from "better-auth/db";
 import { emailOTP } from "better-auth/plugins";
 import { drizzle } from "drizzle-orm/d1";
+import { z } from "zod";
 import { eraseAccount, eraseCodes } from "./account";
 import * as schema from "./db/schema";
 import { sendEmail } from "./email";
@@ -23,6 +26,30 @@ export const NOT_INVITED = {
   code: "NOT_INVITED",
   message:
     "This is a test version of Buildpair, open to invited people only. Ask the person who invited you to add your email.",
+};
+
+/**
+ * Signs in a person whose address has just been confirmed. Has no path, so no request can reach it: confirm-codes.ts calls it
+ * once the code has been used up and the address confirmed. It confirms nothing itself, and makes the session the way Better Auth's own verify-email did.
+ */
+const confirmSession = {
+  id: "confirm-session",
+  endpoints: {
+    confirmEmailSession: createAuthEndpoint(
+      { method: "POST", body: z.object({ userId: z.string() }) },
+      async (ctx) => {
+        const user = await ctx.context.internalAdapter.findUserById(ctx.body.userId);
+        if (!user?.emailVerified) throw new APIError("FORBIDDEN");
+        const session = await ctx.context.internalAdapter.createSession(user.id);
+        await setSessionCookie(ctx, { session, user });
+        return ctx.json({
+          status: true,
+          token: session.token,
+          user: parseUserOutput(ctx.context.options, user),
+        });
+      },
+    ),
+  },
 };
 
 export function createAuth(env: Env) {
@@ -46,6 +73,10 @@ export function createAuth(env: Env) {
       "/email-otp/reset-password",
       "/email-otp/check-verification-otp",
       "/forget-password/email-otp",
+      // Confirming an address by code is handled in confirm-codes.ts, and a code belongs to the device that asked.
+      "/email-otp/send-verification-otp",
+      "/email-otp/verify-email",
+      "/send-verification-email",
     ],
     trustedOrigins: [...origins, "buildpair://"],
     socialProviders: google,
@@ -101,6 +132,7 @@ export function createAuth(env: Env) {
     advanced: sharedCookieDomain ? { crossSubDomainCookies: { enabled: true, domain: "buildpair.app" } } : {},
     plugins: [
       expo(),
+      confirmSession,
       emailOTP({
         otpLength: 6,
         expiresIn: 600,
@@ -108,23 +140,15 @@ export function createAuth(env: Env) {
         storeOTP: "hashed",
         // Codes confirm the email at sign-up and reset passwords. They never sign in or make accounts.
         disableSignUp: true,
-        overrideDefaultEmailVerification: true,
         // A fixed code only in automated tests; assertConfig forbids this provider in production.
         ...(env.EMAIL_PROVIDER === "test" ? { generateOTP: () => TEST_OTP } : {}),
         async sendVerificationOTP({ email, otp, type }, ctx) {
           if (type === "sign-in") throw new APIError("BAD_REQUEST", USE_PASSWORD);
           if (type === "forget-password") throw new APIError("BAD_REQUEST", USE_PASSWORD);
-          // A confirmation code also signs you in, so only accounts still waiting to be confirmed get one.
-          if (type === "email-verification") {
-            const adapter = ctx?.context.internalAdapter;
-            const found = await adapter?.findUserByEmail(email);
-            if (!found || found.user.emailVerified) {
-              // Better Auth stored a code before asking us to send it. Drop it so nobody can guess it.
-              await adapter?.deleteVerificationByIdentifier(`email-verification-otp-${email}`);
-              return;
-            }
-          }
-          // Every kind of code goes through here, so strangers can't use staging to send email.
+          // Confirmation codes are asked for in confirm-codes.ts, never here.
+          if (type === "email-verification") throw new APIError("BAD_REQUEST", USE_PASSWORD);
+          // Codes of the kinds still sent by Better Auth (not confirmation or reset codes, which are ours) go through
+          // here, so strangers can't use staging to send email.
           if (!isEmailAllowed(env, email)) throw new APIError("FORBIDDEN", NOT_INVITED);
           // The shared test account has no inbox.
           if (email === testLogin(env)?.email) return;

@@ -10,10 +10,10 @@ import { PASSWORD, signIn } from "./helpers";
 const ORIGIN = "http://localhost:8081";
 
 /** Call the app with ALLOWED_EMAILS set, as staging and previews run. */
-function post(path: string, body: unknown, allowed?: string) {
+function post(path: string, body: unknown, allowed?: string, cookie?: string) {
   const req = new Request(`http://localhost:8787${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", origin: ORIGIN },
+    headers: { "content-type": "application/json", origin: ORIGIN, ...(cookie ? { cookie } : {}) },
     body: JSON.stringify(body),
   });
   return app.fetch(req, { ...env, ALLOWED_EMAILS: allowed });
@@ -91,10 +91,16 @@ describe("email allowlist", () => {
       address,
     );
     expect(made.status).toBe(200);
+    // The code works on the device that made the account, which sends the cookie it was given back.
+    const device = made.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
     const verified = await post(
       "/api/auth/email-otp/verify-email",
       { email: address, otp: TEST_OTP, password: PASSWORD },
       address,
+      device,
     );
     expect(verified.status).toBe(200);
     const res = await post("/api/auth/sign-in/email", { email: address, password: PASSWORD }, address);
