@@ -902,7 +902,11 @@ export class SpaceRoom extends DurableObject<Env> {
     return at < Infinity ? this.ctx.storage.setAlarm(at) : this.ctx.storage.deleteAlarm();
   }
 
-  /** Everything after `afterSeq` that this person may see. */
+  /**
+   * Everything after `afterSeq` that this person may see. A "went private" notice names item IDs, so it goes
+   * only to someone who was in the space when it happened (after their first join), whatever cursor they
+   * send. Without a join in the log, they get it: a stale item is worse than an ID.
+   */
   async eventsAfter(
     afterSeq: number,
     userId: string,
@@ -911,12 +915,28 @@ export class SpaceRoom extends DurableObject<Env> {
     if (!state.members[userId]) return null;
     const events = this.readLog(afterSeq, MAX_EVENTS_PER_BATCH);
     const upTo = events.length === MAX_EVENTS_PER_BATCH ? events.at(-1)!.seq : state.seq;
+    const wentPrivate = (e: SpaceEvent) =>
+      e.type === "item.visibility" && e.payload.visibility === "owner" && e.actorId !== userId;
+    // Looked up only when there is such a notice, because it can read much of a long log.
+    const joined = events.some(wentPrivate) ? this.firstJoin(userId) : null;
     return {
       after: afterSeq,
       upTo,
       more: upTo < state.seq,
-      events: events.filter((e) => canSee(state, userId, e)),
+      events: events.filter(
+        (e) => canSee(state, userId, e) && !(joined !== null && e.seq < joined && wentPrivate(e)),
+      ),
     };
+  }
+
+  /** The number of this person's first join, or null if the log has none. */
+  private firstJoin(userId: string): number | null {
+    return this.ctx.storage.sql
+      .exec<{ seq: number | null }>(
+        "SELECT MIN(seq) AS seq FROM events WHERE type = 'member.joined' AND json_extract(payload, '$.member.userId') = ?",
+        userId,
+      )
+      .one().seq;
   }
 
   // --- Live connections ---
