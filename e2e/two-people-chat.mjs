@@ -54,6 +54,10 @@ try {
   await maya.getByText(/\(you\)/).waitFor(); // the space has loaded
   await maya.getByPlaceholder("+ Add to Life").fill("Pick up kids");
   await maya.getByPlaceholder("+ Add to Life").press("Enter");
+  // The box reads a repeat from the words, and the new to-do keeps it.
+  await maya.getByPlaceholder("+ Add to Life").fill("Water plants every 3 days");
+  await maya.getByPlaceholder("+ Add to Life").press("Enter");
+  await maya.getByLabel("Every 3 days").waitFor();
   await maya.getByText("Invite", { exact: true }).click();
   await maya.getByText("Make an invite link").click();
   const link = await maya.getByText(/buildpair\.app\/join\//).textContent();
