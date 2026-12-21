@@ -130,3 +130,34 @@ export function forgetPlan(
   }
   return { drop, rewrite };
 }
+
+/**
+ * The chat lines (and reactions on them) that leave with a private item, in log order. A move that is
+ * refused hands them back so nothing is lost. Lines a reopen had already taken back are not among them.
+ */
+export function privateLines(log: readonly SpaceEvent[], ids: ReadonlySet<string>): SpaceEvent[] {
+  const kept = new Set(forgetPlan(log, ids, true).drop);
+  const all = new Set(forgetPlan(log, ids, false).drop);
+  return log.filter(
+    (e) =>
+      all.has(e.seq) && !kept.has(e.seq) && (e.type === "message.posted" || e.type === "reaction.toggled"),
+  );
+}
+
+/**
+ * Saved chat lines and reactions with everything of one person taken out, for when they delete their
+ * account while the lines wait: what they did, what they wrote, nudges to them, and reactions on their lines.
+ */
+export function withoutPersonLines(events: readonly SpaceEvent[], userId: string): SpaceEvent[] {
+  const theirs = new Set<string>();
+  for (const e of events)
+    if (e.type === "message.posted" && (e.actorId === userId || e.payload.message.authorId === userId))
+      theirs.add(e.payload.message.id);
+  return events.filter((e) => {
+    if (e.actorId === userId) return false;
+    if (e.type === "message.posted")
+      return !theirs.has(e.payload.message.id) && e.payload.message.targetId !== userId;
+    if (e.type === "reaction.toggled") return e.payload.userId !== userId && !theirs.has(e.payload.messageId);
+    return true;
+  });
+}
