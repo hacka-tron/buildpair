@@ -965,6 +965,19 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
   const target = c.req.param("userId");
   // Read before taking the request, so a failed read can't cost the owner the request.
   const current = await db.select({ name: user.name }).from(user).where(eq(user.id, target)).get();
+  // Approving: the person is noted as a past member first, so that in the moment between taking the request
+  // and writing their supporter row an owner's removal still finds them (and wins). Only when a request is
+  // really waiting, so the owner, who already may block them, is the only one this ties to. A row for an
+  // account that is gone is just skipped.
+  if (
+    c.req.param("answer") === "approve" &&
+    (await db.select({ id: joinRequests.userId }).from(joinRequests).where(who).get())
+  )
+    await db
+      .insert(pastMemberships)
+      .values({ spaceId, userId: target, leftAt: new Date() })
+      .onConflictDoNothing()
+      .catch(() => undefined);
   // Taking the request is the claim: of two answers at once, only the one that gets it acts.
   const [request] = await db.delete(joinRequests).where(who).returning();
   if (request) await tellOwner(c.env, spaceId);
@@ -1103,14 +1116,16 @@ app.post("/spaces/:id/members/:userId/remove", async (c) => {
   if (!(await isMember(c.env, spaceId, c.get("userId"))))
     return c.json(err("not_found", "Space not found."), 404);
   const db = drizzle(c.env.DB);
-  // Someone with no tie to this space (not in it, never was, not waiting to join) is never written down. The
-  // owner is told "not found". Anyone else gets the usual "ok", the same for an ID with no account.
-  if (!(await knownToSpace(c.env, spaceId, target))) {
-    if ((await roleIn(c.env, spaceId, c.get("userId"))) === "owner")
-      return c.json(err("not_found", "That person isn't in this space."), 404);
-    // Not the owner's call, so the answer is today's whatever the ID is, and nothing is written.
-    return c.json({ ok: true });
+  // A supporter naming someone else gets the room's own answer (409 for a member, "ok" otherwise, the same
+  // for an ID with no account) and nothing is written, so it can't leave a tie behind.
+  if (target !== c.get("userId") && (await roleIn(c.env, spaceId, c.get("userId"))) !== "owner") {
+    const refused = await room(c.env, spaceId).removeMember(target, c.get("userId"));
+    return refused.ok ? c.json({ ok: true }) : c.json(err("rejected", refused.reason), 409);
   }
+  // Someone with no tie to this space (not in it, never was, not waiting to join) is never written down,
+  // and the owner is told "not found".
+  if (!(await knownToSpace(c.env, spaceId, target)))
+    return c.json(err("not_found", "That person isn't in this space."), 404);
   // Recorded first, so deleting their account later still reaches this room. It is never undone: a spare
   // row only sends account deletion to a room that has nothing of theirs, which does nothing.
   await db
@@ -1324,20 +1339,21 @@ app.post("/me/blocks", async (c) => {
 });
 
 /**
- * Whether `me` may block `them`: they share or once shared a space, they asked to join a space `me` owns, `me`
- * asked to join a space they own, or they own a space listed in Discover. Their ID is already visible to `me`
- * in each case, so saying yes tells nothing new.
+ * Whether `me` may block `them`: they share or once shared a space, they asked to join a space `me` owns, they own
+ * a space listed in Discover (a listing is public, so this tells nobody anything new), or `me` already blocked
+ * them (so blocking again, a retry after a lost reply, works).
  */
 async function mayBlock(env: Env, me: string, them: string): Promise<boolean> {
   const row = await env.DB.prepare(
     `WITH ties AS (
-       SELECT space_id, user_id FROM memberships UNION SELECT space_id, user_id FROM past_memberships
+       SELECT space_id, user_id FROM memberships WHERE user_id IN (?1, ?2)
+       UNION SELECT space_id, user_id FROM past_memberships WHERE user_id IN (?1, ?2)
      )
      SELECT 1 AS ok WHERE
        EXISTS (SELECT 1 FROM ties a JOIN ties b ON b.space_id = a.space_id WHERE a.user_id = ?1 AND b.user_id = ?2)
-       OR EXISTS (SELECT 1 FROM join_requests r JOIN spaces s ON s.id = r.space_id WHERE r.user_id = ?2 AND s.owner_id = ?1)
-       OR EXISTS (SELECT 1 FROM join_requests r JOIN spaces s ON s.id = r.space_id WHERE r.user_id = ?1 AND s.owner_id = ?2)
-       OR EXISTS (SELECT 1 FROM listings WHERE owner_id = ?2)`,
+       OR EXISTS (SELECT 1 FROM memberships o JOIN join_requests r ON r.space_id = o.space_id AND r.user_id = ?2 WHERE o.user_id = ?1 AND o.role = 'owner')
+       OR EXISTS (SELECT 1 FROM listings WHERE owner_id = ?2)
+       OR EXISTS (SELECT 1 FROM blocks WHERE blocker_id = ?1 AND blocked_id = ?2)`,
   )
     .bind(me, them)
     .first();

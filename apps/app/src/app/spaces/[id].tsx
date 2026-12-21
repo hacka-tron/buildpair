@@ -42,7 +42,7 @@ import { block, unblock, useBlocked } from "../../lib/blocks";
 import { effectFor } from "../../lib/celebrate";
 import { runs } from "../../lib/chat";
 import { chatBox } from "../../lib/chat-box";
-import { ago, dueLabel, localToday, peopleLine } from "../../lib/format";
+import { ago, dueLabel, localToday, peopleLine, personName } from "../../lib/format";
 import { nudgeLine } from "../../lib/nudge";
 import { onRequestsChanged } from "../../lib/request-notices";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
@@ -115,8 +115,7 @@ export default function SpaceScreen() {
   const [person, setPerson] = useState<{ userId: string; messageId?: string } | null>(null);
   const [peopleOpen, setPeopleOpen] = useState(false);
 
-  const nameOf = (uid: string) =>
-    uid === userId ? "You" : (view.members[uid]?.name ?? view.former[uid] ?? "Someone");
+  const nameOf = (uid: string) => (uid === userId ? "You" : personName(view, uid));
   const members = Object.values(view.members);
   const others = members.filter((m) => m.userId !== userId);
   const items = useMemo(() => Object.values(view.items).filter((i) => !i.parentId), [view.items]);
@@ -263,7 +262,7 @@ export default function SpaceScreen() {
           spaceId={id}
           userId={person.userId}
           messageId={person.messageId}
-          name={view.members[person.userId]?.name ?? "Someone"}
+          name={personName(view, person.userId)}
           member={Boolean(view.members[person.userId])}
           isOwner={isOwner}
           blocked={blocked.has(person.userId)}
@@ -1083,20 +1082,13 @@ function Chat(props: {
               itemTitle={r.message.itemId ? props.view.items[r.message.itemId]?.title : undefined}
               author={props.nameOf(r.message.authorId)}
               nameOf={props.nameOf}
-              authorName={
-                props.view.members[r.message.authorId]?.name ??
-                props.view.former[r.message.authorId] ??
-                "Someone"
-              }
+              authorName={personName(props.view, r.message.authorId)}
               pending={props.pendingIds.has(r.message.id)}
               nudge={
                 r.message.kind === "nudge" && r.message.targetId
                   ? nudgeLine({
                       // Real names on every screen, so the ending ("and owes them a coffee") reads right.
-                      author:
-                        props.view.members[r.message.authorId]?.name ??
-                        props.view.former[r.message.authorId] ??
-                        "Someone",
+                      author: personName(props.view, r.message.authorId),
                       target: props.view.members[r.message.targetId]?.name ?? "someone",
                       ending: props.view.endings[r.message.targetId],
                       targetBlocked: props.blocked.has(r.message.targetId),

@@ -4,7 +4,7 @@ import type { Change } from "@buildpair/sync";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { ApiError, moveItem } from "../lib/api";
-import { dueLabel } from "../lib/format";
+import { dueLabel, personName } from "../lib/format";
 import { leaveStep, NOTES_MAX, type NotesState, settleNotes, startNotes, startSave } from "../lib/notes";
 import { dispatchChange, useSpaces } from "../lib/spaces";
 import { colors, radius, space } from "../lib/theme";
@@ -83,7 +83,7 @@ export function ItemSheet(props: {
   const doneToday = (live.kind === "habit" || Boolean(live.repeat)) && live.doneOn.includes(props.today);
   const skippedToday = live.skippedOn.includes(props.today);
   const steps = Object.values(view?.items ?? {}).filter((i) => i.parentId === live.id);
-  const owner = view?.members[live.ownerId]?.name ?? view?.former[live.ownerId] ?? "Someone";
+  const owner = view ? personName(view, live.ownerId) : "Someone";
 
   const run = (change: Change, after?: () => void) => {
     const problem = props.apply(change);

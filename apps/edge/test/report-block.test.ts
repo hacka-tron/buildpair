@@ -193,8 +193,8 @@ describe("card 154: removing someone unknown", () => {
       expect(await res.json()).toEqual({ ok: true });
     }
     expect(await eventCount()).toBe(before);
-    const rows = await env.DB.prepare("SELECT user_id FROM past_memberships WHERE space_id = ?")
-      .bind(spaceId)
+    const rows = await env.DB.prepare("SELECT user_id FROM past_memberships WHERE user_id IN (?, ?)")
+      .bind(ghost, strangerId)
       .all();
     expect(rows.results).toEqual([]);
     // Nothing was remembered against them: they can ask, and be let in.
@@ -288,3 +288,66 @@ describe("card 154: a kept name goes with the account", () => {
 async function signInName(c: Client) {
   return ((await (await c.get("/me")).json()) as { name: string }).name;
 }
+
+describe("card 154 review: a supporter naming someone else", () => {
+  it("gets today's answers, writes nothing, and learns nothing about who is waiting", async () => {
+    const { maya, jordan, spaceId } = await setup();
+    const sam = await signIn(`sam-${newId()}@example.com`);
+    await join(maya, sam, spaceId);
+    const waiting = await signIn(`waiting-${newId()}@example.com`);
+    const stranger = await signIn(`stranger-${newId()}@example.com`);
+    const { token } = (await (await maya.post(`/spaces/${spaceId}/invites`)).json()) as { token: string };
+    await waiting.post(`/invites/${token}/accept`);
+    const waitingId = await idOf(waiting);
+    const answers = [];
+    for (const who of [await idOf(sam), waitingId, await idOf(stranger), newId()])
+      answers.push((await jordan.post(`/spaces/${spaceId}/members/${who}/remove`)).status);
+    expect(answers).toEqual([409, 200, 200, 200]);
+    // (Sam was let in by an approval, which notes him; the others must have no row.)
+    const rows = await env.DB.prepare("SELECT user_id FROM past_memberships WHERE user_id IN (?, ?)")
+      .bind(waitingId, await idOf(stranger))
+      .all();
+    expect(rows.results).toEqual([]);
+    expect((await jordan.post("/me/blocks", { userId: waitingId })).status).toBe(404);
+    // And the request is still there for the owner.
+    const asking = ((await (await maya.get(`/spaces/${spaceId}/requests`)).json()) as { requests: unknown[] })
+      .requests;
+    expect(asking).toHaveLength(1);
+  });
+});
+
+describe("card 154 review: blocking again, and who can be blocked", () => {
+  it("blocking again works when the block exists, even when the tie is gone", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const pest = await signIn(`pest-${newId()}@example.com`);
+    const pestId = await idOf(pest);
+    const { id: spaceId } = (await (
+      await maya.post("/spaces", { name: "Life", purpose: "Family" })
+    ).json()) as {
+      id: string;
+    };
+    const { token } = (await (await maya.post(`/spaces/${spaceId}/invites`)).json()) as { token: string };
+    await pest.post(`/invites/${token}/accept`);
+    expect((await maya.post("/me/blocks", { userId: pestId })).status).toBe(200);
+    // The block removed the only tie (the request). Blocking again, as a retry, still works.
+    expect((await maya.post("/me/blocks", { userId: pestId })).status).toBe(200);
+    // Block, unblock, block again: nothing ties them now.
+    expect((await maya.post(`/me/blocks/${pestId}/remove`)).status).toBe(200);
+    expect((await maya.post("/me/blocks", { userId: pestId })).status).toBe(404);
+  });
+
+  it("doesn't let you find out an owner blocked you by having asked to join", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const sam = await signIn(`sam-${newId()}@example.com`);
+    const mayaId = await idOf(maya);
+    const { id: spaceId } = (await (
+      await maya.post("/spaces", { name: "Life", purpose: "Family" })
+    ).json()) as {
+      id: string;
+    };
+    const { token } = (await (await maya.post(`/spaces/${spaceId}/invites`)).json()) as { token: string };
+    await sam.post(`/invites/${token}/accept`);
+    // An unlisted space: asking to join is no reason for Sam to be able to block Maya.
+    expect((await sam.post("/me/blocks", { userId: mayaId })).status).toBe(404);
+  });
+});
