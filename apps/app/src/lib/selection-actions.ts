@@ -29,6 +29,21 @@ export function updateBlock(picked: Picked[]): string | null {
   return only.item.visibility === "space" ? null : "Updates on private items aren't shared";
 }
 
+/** What the selection allows, the same for the bar's buttons, their keys and the right-click menu. */
+export function allowed(picked: Picked[]) {
+  const any = picked.length > 0;
+  return {
+    done: any,
+    skip: picked.some((p) => p.item.kind !== "goal"),
+    wont: any,
+    update: !updateBlock(picked),
+    move: any,
+    reschedule: picked.some((p) => p.item.kind !== "habit"),
+    duplicate: any,
+    delete: any,
+  };
+}
+
 export interface Outcome {
   /** IDs of the selected items that went through (steps their goal carried included). */
   done: string[];

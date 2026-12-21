@@ -1,7 +1,7 @@
 import { newId, parseQuickAdd, type SpaceState, sameSymbol, weekProgress } from "@buildpair/domain";
 import type { Item } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, View } from "react-native";
 import { Chat } from "../../components/chat";
@@ -41,6 +41,7 @@ import {
   spacePeople,
 } from "../../lib/hold-back";
 import { onRequestsChanged } from "../../lib/request-notices";
+import { useShortcuts } from "../../lib/shortcuts";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
 import { sparkFor, sparkLabel } from "../../lib/spark";
 import { shownSymbol } from "../../lib/symbols";
@@ -199,6 +200,9 @@ export default function SpaceScreen() {
     });
   };
   const selection = useSelection();
+  // X starts selecting, when there is something of yours to select. The bar stops it.
+  const selectable = open.some((i) => i.ownerId === userId && i.status === "open");
+  useShortcuts({ x: !selection.active && selectable ? selection.start : undefined }, useIsFocused());
   const peopleDescription = peopleSummary(
     others.map((m) => m.name),
     blockedOthers,
@@ -402,6 +406,8 @@ export default function SpaceScreen() {
           userId={userId}
           itemsOf={() => view.items}
           onDrop={selection.drop}
+          menu={selection.menu}
+          onCloseMenu={selection.closeMenu}
         />
       ) : null}
     </>
@@ -687,7 +693,7 @@ function ItemsPanel(props: {
   /** Returns false when the change didn't go through, so the text stays for another try. */
   onAdd: (title: string) => boolean;
   wide: boolean;
-  selectionFor: (item: Item) => { active: boolean; selected: boolean; onSelect?: () => void };
+  selectionFor: (item: Item) => ReturnType<ReturnType<typeof useSelection>["rowProps"]>;
 }) {
   const colors = useColors();
   const [open, setOpen] = useState(true);
