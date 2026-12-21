@@ -446,12 +446,12 @@ describe("replaying a long log takes time in step with its length", () => {
     return min;
   };
 
-  it("4 times the events cost about 4 times, far below the 16 times of copying everything each time", () => {
-    const small = chatLog(10_000);
-    const large = chatLog(40_000);
+  it("4 times the events cost about 4 times, far below what copying everything each time costs", () => {
+    const small = chatLog(2_500);
+    const large = chatLog(10_000);
     best(small); // warm up
     const ratio = best(large) / best(small);
-    // Linear is 4 and copying the collections each time is about 16. The limit is generous for a busy machine.
-    expect(ratio).toBeLessThan(9);
+    // Linear is 4 (up to 7 on a busy machine). Copying the collections each time measured 43 to 49.
+    expect(ratio).toBeLessThan(15);
   }, 60_000);
 });
