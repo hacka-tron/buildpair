@@ -1,4 +1,5 @@
 import { weekProgress } from "@buildpair/domain";
+import type { Item } from "@buildpair/protocol";
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
@@ -9,7 +10,7 @@ import { authClient } from "../lib/auth";
 import { localToday } from "../lib/format";
 import { applyChange, useSpaces, useSpaceViews } from "../lib/spaces";
 import { colors, space } from "../lib/theme";
-import { toggle, useHidden } from "../lib/ticks";
+import { deleteItem, toggle, useHidden } from "../lib/ticks";
 import { type DayEntry, upcoming } from "../lib/upcoming";
 
 /** "Today", "Tomorrow", then "Monday, Oct 19". */
@@ -43,6 +44,14 @@ export default function Upcoming() {
   const shown = (entries: DayEntry[]) => entries.filter((e) => !hidden.has(e.item.id));
   const late = shown(days[0]?.entries.filter((e) => e.late) ?? []);
 
+  // A swipe's Reschedule opens the item in its space, straight on the Edit form.
+  const swipeFor = (item: Item, spaceId: string) => ({
+    userId,
+    onReschedule: () =>
+      router.push({ pathname: "/spaces/[id]", params: { id: spaceId, item: item.id, edit: "1" } }),
+    onDelete: () => deleteItem(item, views[spaceId]?.items, userId, (c) => applyChange(spaceId, userId, c)),
+  });
+
   const row = (e: DayEntry, last: boolean) => (
     <ItemRow
       key={e.item.id}
@@ -51,6 +60,7 @@ export default function Upcoming() {
       last={last}
       quietToday
       meta={e.spaceName}
+      swipe={swipeFor(e.item, e.spaceId)}
       onOpen={() =>
         router.push({
           pathname: "/spaces/[id]",
@@ -136,6 +146,7 @@ export default function Upcoming() {
                   today={today}
                   last={i === habits.length - 1}
                   meta={`${h.spaceName} · ${p.done} of ${p.target} this week`}
+                  swipe={swipeFor(h.item, h.spaceId)}
                   onOpen={() =>
                     router.push({ pathname: "/spaces/[id]", params: { id: h.spaceId, item: h.item.id } })
                   }
