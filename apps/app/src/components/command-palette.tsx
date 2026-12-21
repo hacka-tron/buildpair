@@ -8,6 +8,7 @@ import { noMatches } from "../lib/hold-back";
 import { useSpaces } from "../lib/spaces";
 import { shownSymbol } from "../lib/symbols";
 import { space, useColors } from "../lib/theme";
+import { useHoldReminders } from "../lib/ticks";
 import { useVisibleViews } from "../lib/visible-spaces";
 import { Icon, type IconName, SpaceTile } from "./kit";
 import { Text, TextInput } from "./text";
@@ -43,6 +44,7 @@ export function CommandPalette() {
   // Where the focus was when ⌘K came. The Modal can't give it back: the search box takes the focus before it looks.
   const returnTo = useRef<Element | null>(null);
 
+  useHoldReminders(open && focused);
   useEffect(() => {
     if (typeof document === "undefined" || !focused) return;
     const onKey = (e: KeyboardEvent) => {

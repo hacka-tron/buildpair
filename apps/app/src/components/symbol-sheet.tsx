@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { pressedState } from "../lib/accessibility";
 import { ICON_LABELS, iconUri, symbolFor } from "../lib/symbols";
 import { radius, space, useColors } from "../lib/theme";
+import { useHoldReminders } from "../lib/ticks";
 import { Icon, SpaceTile } from "./kit";
 import { Text, TextInput } from "./text";
 import { ErrorText } from "./ui";
@@ -76,6 +77,7 @@ export function SymbolSheet(props: {
     backgroundColor: on ? colors.card : "transparent",
   });
 
+  useHoldReminders(true);
   return (
     <Modal visible transparent animationType={props.wide ? "fade" : "slide"} onRequestClose={props.onClose}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>

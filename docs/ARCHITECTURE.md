@@ -38,7 +38,7 @@ The product's unit of everything is the **space**: a list plus one chat, shared 
 | Per-user state | One Durable Object per user: their spaces, unread counts, devices, Activity inbox, reminder schedule | One socket per device; personal timers live with the person |
 | Global data | Cloudflare D1 (SQLite) with read replication | Accounts, usernames, Buildpair IDs, invite links, Discover listings, offers, integrations, reports |
 | Files | Cloudflare R2 | Avatars and attachments; no egress fees |
-| Background work | Durable Object alarms, Queues, Cron Triggers, Workflows | Reminders and quiet-goal checks per space; fan-out of notifications; integration syncs with retries |
+| Background work | Durable Object alarms, Queues, Cron Triggers, Workflows | Reminders per person; quiet-goal checks per space; fan-out of notifications; integration syncs with retries |
 | Auth | Better Auth on Workers + D1 (email codes at launch, then Google and Sign in with Apple; passkeys later) | Open source, data stays in our database, no per-user fees |
 | Push | Expo Push Service (APNs/FCM) for phones, Web Push (VAPID) for desktop browsers | Free; one API for both phone platforms |
 | Email | Cloudflare Email Sending (public beta; 3,000 a month included) with an adapter so SES or Resend can replace it | Sign-in codes, offers, opt-in summaries |
@@ -83,12 +83,12 @@ flowchart LR
 Every space is a Durable Object called `SpaceRoom`. It is the only writer for that space, so every change gets the next number in the space's sequence. It stores, in its own SQLite database:
 
 - members and roles, purpose, Discover switch
-- items (to-dos, habits, goals and their steps), schedules, reminders, visibility ("only visible to me")
+- items (to-dos, habits, goals and their steps), schedules, visibility ("only visible to me")
 - item activity (done, skipped with reason, won't do)
 - messages, reactions, read positions
 - an append-only event log keyed by sequence number
 
-Every person has a `UserHub` Durable Object holding their list of spaces (with last sequence and unread count), their devices and push tokens, their Activity inbox, and their personal agenda (which items are due when, so reminders and daily summaries fire from one place).
+Every person has a `UserHub` Durable Object holding their list of spaces (with last sequence and unread count), their devices and push tokens, their Activity inbox, and their personal agenda (their reminders, so everything timed for one person fires from one place). Reminders are private, so they are kept here and never in the space.
 
 D1 holds what must be looked up across spaces: accounts and sessions, usernames and Buildpair IDs, invite links, Discover listings and offers, integration connections, blocks and reports.
 
@@ -129,7 +129,10 @@ The protocol is small on purpose: one ordered log per space, which is how mature
 
 ### 4. Reminders and notifications
 
-- Each `UserHub` keeps a personal agenda projected from the person's spaces and sets a single alarm for the next thing due: reminders, the morning summary, the weekly review prompt.
+- Each `UserHub` keeps a personal agenda and sets a single alarm for the next thing due. Built: reminders. Planned: the morning summary, the weekly review prompt.
+- **Reminders** (`apps/edge/src/reminders.ts`). The hub stores, per item, only its ID, its space, the choice ("30 minutes before") and the times it works out. The person's last connected device gives the time zone. The hub asks the item's room for the due date, the time and whether it is still open (`reminderFacts`, which answers only for that person's own items, without titles): when the choice is made, when the room pokes that this person's items changed, when a device connects, once a day, and right before firing. So a missed poke is made good. A room that can't be reached is tried again for about a day, then once a day. When the person leaves a space the room is asked too, so an item that moved away just before keeps its reminder. `packages/domain/src/reminders.ts` works out the moment, clock changes included.
+- A due reminder goes to the person's open sockets as `{t:"due", spaceId, itemId}`. The device finds the title in its own copy. With no device open nothing shows yet (phone and browser push come with their own cards).
+- Setting one is an inbox message, not a command, because it changes nothing in the space. The device keeps each choice until the hub confirms it, so it works offline and with an older server.
 - Each `SpaceRoom` sets an alarm for its own checks: a goal gone quiet (nudges go only to supporters), weekly summary lines, offer expiry.
 - Alarms put jobs on a Queue. The Notifier Worker decides the channel (phone push, browser push, email), applies quiet hours and grouping, and sends.
 

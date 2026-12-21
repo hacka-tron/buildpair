@@ -1,5 +1,5 @@
 import { newId, type SpaceState, weekProgress } from "@buildpair/domain";
-import type { Item } from "@buildpair/protocol";
+import type { Item, ReminderChoice } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -8,6 +8,7 @@ import { useBlocked } from "../lib/blocks";
 import { dueLabel, personName } from "../lib/format";
 import { addedByLine } from "../lib/hold-back";
 import { leaveStep, NOTES_MAX, type NotesState, settleNotes, startNotes, startSave } from "../lib/notes";
+import { reminderLabel, setReminder, useReminder } from "../lib/reminders";
 import { dispatchChange, useSpaces } from "../lib/spaces";
 import { radius, space, useColors } from "../lib/theme";
 import { deleteItem, skipItem, toggle } from "../lib/ticks";
@@ -52,6 +53,7 @@ export function ItemSheet(props: {
   const colors = useColors();
   const { item, view } = props;
   const [mode, setMode] = useState<Mode>(props.startInEdit ? "edit" : null);
+  const edit = useEdit(item, props.userId);
   const [text, setText] = useState("");
   const [step, setStep] = useState("");
   const [notes, setNotes] = useState(item?.notes ?? "");
@@ -231,37 +233,65 @@ export function ItemSheet(props: {
     );
   }
 
-  if (mode === "edit")
+  if (mode === "edit") {
+    const save = () => {
+      const { change, remind } = edit.result(live);
+      if (change)
+        run(change, () => {
+          if (remind !== undefined) setReminder(props.userId, props.spaceId, live.id, remind);
+          setMode(null);
+        });
+    };
     return (
-      <Sheet visible onClose={close} title="Edit" wide={props.wide}>
-        <EditItem
-          item={live}
-          onCancel={() => setMode(null)}
-          apply={(change) => run(change, () => setMode(null))}
-        />
-        {conflictBox}
-        <ErrorText>{error}</ErrorText>
+      <Sheet
+        visible
+        onClose={close}
+        title="Edit"
+        wide={props.wide}
+        footer={
+          <>
+            {conflictBox}
+            <ErrorText>{error}</ErrorText>
+            <View style={{ flexDirection: "row", gap: space.sm }}>
+              <View style={{ flex: 1 }}>
+                <Button label="Cancel" kind="secondary" onPress={() => setMode(null)} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Button label="Save" onPress={save} disabled={!edit.title.trim()} />
+              </View>
+            </View>
+          </>
+        }
+      >
+        <EditFields item={live} edit={edit} onSubmit={save} />
       </Sheet>
     );
+  }
 
   return (
     <Sheet visible onClose={close} title={live.title} wide={props.wide}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
-        <Tag tone="blue">{live.kind === "todo" ? "To-do" : live.kind === "habit" ? "Habit" : "Goal"}</Tag>
-        <Text style={{ fontSize: 14, color: colors.sub }}>{describe(live, steps, props.today)}</Text>
-        {!shared && live.parentId ? (
-          <Text style={{ fontSize: 14, color: colors.sub }}>· Only you can see this</Text>
-        ) : null}
-        {!mine ? <Text style={{ fontSize: 14, color: colors.sub }}>· {owner}</Text> : null}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+        <View
+          style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}
+        >
+          <Tag tone="blue">{live.kind === "todo" ? "To-do" : live.kind === "habit" ? "Habit" : "Goal"}</Tag>
+          <Text style={{ fontSize: 14, color: colors.sub }}>
+            {describe(live, steps, props.today, mine ? edit.saved : null)}
+          </Text>
+          {!shared && live.parentId ? (
+            <Text style={{ fontSize: 14, color: colors.sub }}>· Only you can see this</Text>
+          ) : null}
+          {!mine ? <Text style={{ fontSize: 14, color: colors.sub }}>· {owner}</Text> : null}
+        </View>
         {mine && open ? (
           <Pressable
             onPress={() => {
               setError("");
+              edit.start(live);
               setMode("edit");
             }}
             accessibilityRole="button"
             hitSlop={8}
-            style={{ marginLeft: "auto" }}
           >
             <Text style={{ fontSize: 14, fontWeight: "600", color: colors.deep }}>Edit</Text>
           </Pressable>
@@ -526,7 +556,8 @@ function LinkButton(props: { label: string; onPress: () => void; danger?: boolea
   );
 }
 
-function describe(item: Item, steps: Item[], today: string): string {
+/** `remind`: the reminder on it, for its owner only. */
+function describe(item: Item, steps: Item[], today: string, remind: ReminderChoice | null): string {
   if (item.kind === "habit") {
     const p = weekProgress(item, today);
     return `${item.timesPerWeek} times a week · ${p.done} of ${p.target} this week`;
@@ -540,46 +571,81 @@ function describe(item: Item, steps: Item[], today: string): string {
     parts.push(
       `${item.kind === "goal" ? "by" : "due"} ${dueLabel(item.dueOn, today, item.kind === "goal" ? null : item.dueTime).text}`,
     );
+  if (item.dueOn && remind && item.status === "open") parts.push(reminderLabel(remind, item.dueTime));
   if (item.status === "done") parts.push("done");
   if (item.status === "wont") parts.push("won't do");
   return parts.join(" · ") || "No date";
 }
 
-/** Change the title and schedule. Habits change how often; to-dos and goals change their day. */
-function EditItem(props: { item: Item; onCancel: () => void; apply: (change: Change) => void }) {
-  const colors = useColors();
-  const { item } = props;
-  const [title, setTitle] = useState(item.title);
-  const [schedule, setSchedule] = useState<Schedule>({
-    dueOn: item.dueOn,
-    dueTime: item.dueTime,
-    timesPerWeek: item.timesPerWeek,
-    deadline: item.kind === "goal",
-    repeat: item.repeat,
-  });
-  const save = () => {
-    const trimmed = title.trim();
-    if (!trimmed) return;
-    props.apply({
-      type: "item.edit",
-      payload:
-        item.kind === "habit"
-          ? { itemId: item.id, title: trimmed, timesPerWeek: schedule.timesPerWeek ?? item.timesPerWeek ?? 1 }
-          : {
-              itemId: item.id,
-              title: trimmed,
-              dueOn: schedule.dueOn,
-              dueTime: item.kind === "goal" || !schedule.dueOn ? null : schedule.dueTime,
-              ...(item.kind === "todo" ? { repeat: schedule.dueOn ? schedule.repeat : null } : {}),
-            },
-    });
+const scheduleOf = (item: Item | null): Schedule => ({
+  dueOn: item?.dueOn ?? null,
+  dueTime: item?.dueTime ?? null,
+  timesPerWeek: item?.timesPerWeek ?? null,
+  deadline: item?.kind === "goal",
+  repeat: item?.repeat ?? null,
+});
+
+/** What is being changed in the Edit form. Kept here, so the form's buttons can sit under what scrolls. */
+function useEdit(item: Item | null, userId: string) {
+  const [title, setTitle] = useState(item?.title ?? "");
+  const [schedule, setSchedule] = useState(() => scheduleOf(item));
+  const saved = useReminder(userId, item?.id ?? "");
+  // Undefined until it is touched, so a reminder that loads (or changes elsewhere) meanwhile still shows.
+  const [picked, setPicked] = useState<ReminderChoice | null>();
+  const remind = picked === undefined ? saved : picked;
+  return {
+    title,
+    setTitle,
+    schedule,
+    setSchedule,
+    saved,
+    remind,
+    setPicked,
+    /** Begin again from the item as it is now. */
+    start(live: Item) {
+      setTitle(live.title);
+      setSchedule(scheduleOf(live));
+      setPicked(undefined);
+    },
+    /** The change to make, none without a title. `remind` only when the reminder has to be set again. */
+    result(live: Item): { change?: Change; remind?: ReminderChoice | null } {
+      const trimmed = title.trim();
+      if (!trimmed) return {};
+      const next = schedule.dueOn ? remind : null;
+      // Sent again with a new date too, so the reminder counts from this moment even when it is sent much later.
+      const moved = schedule.dueOn !== live.dueOn || schedule.dueTime !== live.dueTime;
+      const change: Change = {
+        type: "item.edit",
+        payload:
+          live.kind === "habit"
+            ? {
+                itemId: live.id,
+                title: trimmed,
+                timesPerWeek: schedule.timesPerWeek ?? live.timesPerWeek ?? 1,
+              }
+            : {
+                itemId: live.id,
+                title: trimmed,
+                dueOn: schedule.dueOn,
+                dueTime: live.kind === "goal" || !schedule.dueOn ? null : schedule.dueTime,
+                ...(live.kind === "todo" ? { repeat: schedule.dueOn ? schedule.repeat : null } : {}),
+              },
+      };
+      return { change, remind: next !== saved || (next && moved) ? next : undefined };
+    },
   };
+}
+
+/** Change the title and schedule. Habits change how often; to-dos and goals change their day. */
+function EditFields(props: { item: Item; edit: ReturnType<typeof useEdit>; onSubmit: () => void }) {
+  const colors = useColors();
+  const { item, edit } = props;
   return (
-    <View style={{ gap: space.lg }}>
+    <>
       <TextInput
-        value={title}
-        onChangeText={setTitle}
-        onSubmitEditing={save}
+        value={edit.title}
+        onChangeText={edit.setTitle}
+        onSubmitEditing={props.onSubmit}
         accessibilityLabel="Title"
         style={{
           fontSize: 17,
@@ -595,17 +661,11 @@ function EditItem(props: { item: Item; onCancel: () => void; apply: (change: Cha
       <SchedulePanel
         mode={item.kind === "habit" ? "repeat" : "date"}
         deadlineOnly={item.kind === "goal"}
-        value={schedule}
-        onChange={setSchedule}
+        value={edit.schedule}
+        onChange={edit.setSchedule}
+        remind={edit.remind}
+        onRemind={edit.setPicked}
       />
-      <View style={{ flexDirection: "row", gap: space.sm }}>
-        <View style={{ flex: 1 }}>
-          <Button label="Cancel" kind="secondary" onPress={props.onCancel} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Button label="Save" onPress={save} disabled={!title.trim()} />
-        </View>
-      </View>
-    </View>
+    </>
   );
 }

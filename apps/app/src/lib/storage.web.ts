@@ -1,6 +1,7 @@
 import { emptySpace } from "@buildpair/domain";
 import type { PersistedSpace, SpaceStorage } from "@buildpair/sync";
 import { BLOCKS_PREFIX, blocksKey } from "./blocks-key";
+import { REMINDERS_PREFIX, remindersKey, remindersUnsentKey } from "./reminders-key";
 
 const DB = "buildpair-copies";
 const STORE = "copies";
@@ -73,11 +74,13 @@ export async function clearCopies(keep = ""): Promise<void> {
   } catch {
     // Storage unavailable (private browsing): nothing was saved.
   }
-  // The saved list of blocked people goes with it, whoever's it was, unless it belongs to the person here now.
+  // The saved list of blocked people and the reminders go with it, whoever's they were, unless they belong to the
+  // person here now. Reminders not sent yet stay, like the changes above.
   try {
-    const keepKey = `buildpair:${blocksKey(keep)}`;
+    const kept = [blocksKey(keep), remindersKey(keep)].map((k) => `buildpair:${k}`);
+    const gone = [BLOCKS_PREFIX, REMINDERS_PREFIX].map((p) => `buildpair:${p}`);
     for (const k of Object.keys(localStorage))
-      if (k.startsWith(`buildpair:${BLOCKS_PREFIX}`) && k !== keepKey) localStorage.removeItem(k);
+      if (gone.some((p) => k.startsWith(p)) && !kept.includes(k)) localStorage.removeItem(k);
   } catch {
     // Storage unavailable (private browsing): nothing was saved.
   }
@@ -91,13 +94,14 @@ export async function forgetPerson(userId: string): Promise<void> {
     // Storage unavailable (private browsing): nothing was saved.
   }
   try {
-    localStorage.removeItem(`buildpair:${blocksKey(userId)}`);
+    for (const key of [blocksKey(userId), remindersKey(userId), remindersUnsentKey(userId)])
+      localStorage.removeItem(`buildpair:${key}`);
   } catch {
     // Storage unavailable (private browsing): nothing was saved.
   }
 }
 
-/** Small values kept on the device (read positions). Missing in private windows, which is fine. */
+/** Small values kept on the device (read positions, reminders). Missing in private windows, which is fine. */
 export const kvStorage = {
   async get(key: string): Promise<string | null> {
     try {

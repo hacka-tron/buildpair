@@ -20,7 +20,8 @@ const CHUNK = 200;
 /** Positions are gathered for this long and sent together, so scrolling a busy chat sends about one a second. */
 const SEND_AFTER_MS = 1000;
 let timer: ReturnType<typeof setTimeout> | null = null;
-let sender: ((msg: InboxClientMessage) => boolean) | null = null;
+type ReadMessage = Extract<InboxClientMessage, { t: "read" }>;
+let sender: ((msg: ReadMessage) => boolean) | null = null;
 const listeners = new Set<() => void>();
 const key = (userId: string) => `read:${userId}`;
 const unsentKey = (userId: string) => `read-unsent:${userId}`;
@@ -130,7 +131,7 @@ function flush(all = false) {
  * Only positions this person actually read are sent, never the "start from now" ones below, so a new
  * device can't clear a dot another device still shows.
  */
-export function connectReads(userId: string, send: (msg: InboxClientMessage) => boolean) {
+export function connectReads(userId: string, send: (msg: ReadMessage) => boolean) {
   void load(userId);
   sender = send;
   flush(true);

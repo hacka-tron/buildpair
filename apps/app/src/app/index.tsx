@@ -1,5 +1,5 @@
 import { newId, parseQuickAdd, type SpaceState, weekProgress } from "@buildpair/domain";
-import type { Item, Repeat } from "@buildpair/protocol";
+import type { Item, ReminderChoice, Repeat } from "@buildpair/protocol";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -31,6 +31,7 @@ import { localToday, longDate, personName, repeatsLine } from "../lib/format";
 import { peopleSummary, spacePeople } from "../lib/hold-back";
 import { inviteToFollow, useDropOpenedInvite } from "../lib/invite";
 import { othersIn, quietPeople, recentWords } from "../lib/people";
+import { setReminder } from "../lib/reminders";
 import { useShortcuts } from "../lib/shortcuts";
 import { applyChange, useSpaces } from "../lib/spaces";
 import { TEMPLATES, type Template } from "../lib/templates";
@@ -536,9 +537,15 @@ function Today() {
         onClose={() => setAdding(false)}
         spaces={spaces ?? []}
         wide={wide}
-        onAdd={(spaceId, draft) =>
-          applyChange(spaceId, userId, { type: "item.create", payload: { itemId: newId(), ...draft } })
-        }
+        onAdd={(spaceId, draft, remind) => {
+          const itemId = newId();
+          const problem = applyChange(spaceId, userId, {
+            type: "item.create",
+            payload: { itemId, ...draft },
+          });
+          if (!problem && remind) setReminder(userId, spaceId, itemId, remind);
+          return problem;
+        }}
         onTemplate={(spaceId, t) => {
           const itemId = newId();
           const problem = applyChange(spaceId, userId, {
@@ -651,7 +658,7 @@ function QuickAdd(props: {
   spaces: SpaceSummary[];
   wide: boolean;
   /** Returns why it couldn't add, or null when it worked. */
-  onAdd: (spaceId: string, draft: Draft) => string | null;
+  onAdd: (spaceId: string, draft: Draft, remind: ReminderChoice | null) => string | null;
   /** Creates a template's goal and steps (or habit) in a space; returns why not, or null. */
   onTemplate: (spaceId: string, template: Template) => string | null;
 }) {
@@ -662,6 +669,7 @@ function QuickAdd(props: {
   // A schedule picked by hand wins over the words; "keep as typed" ignores the words.
   const [picked, setPicked] = useState<Schedule | null>(null);
   const [asTyped, setAsTyped] = useState(false);
+  const [remind, setRemind] = useState<ReminderChoice | null>(null);
   const [panel, setPanel] = useState<null | "when" | "space">(null);
   const [error, setError] = useState("");
   const [added, setAdded] = useState("");
@@ -685,19 +693,22 @@ function QuickAdd(props: {
     setText("");
     setPicked(null);
     setAsTyped(false);
+    setRemind(null);
     setPanel(null);
     setError("");
   };
   const add = () => {
     if (!title || !chosen) return;
-    const problem = props.onAdd(chosen, {
+    const draft: Draft = {
       kind: kindOf(schedule),
       title,
       dueOn: schedule.timesPerWeek ? null : schedule.dueOn,
       dueTime: schedule.timesPerWeek || schedule.deadline ? null : schedule.dueTime,
       timesPerWeek: schedule.timesPerWeek,
       repeat: schedule.timesPerWeek || schedule.deadline || !schedule.dueOn ? null : schedule.repeat,
-    });
+    };
+    // Only something with a date can have one.
+    const problem = props.onAdd(chosen, draft, draft.dueOn ? remind : null);
     if (problem) return setError(problem);
     // The box stays open for the next one, like Todoist. Close it when you're done.
     reset();
@@ -716,6 +727,7 @@ function QuickAdd(props: {
       }}
       title="Add"
       wide={props.wide}
+      footer={props.spaces.length ? <Button label="Add" onPress={add} disabled={!title} /> : undefined}
     >
       {props.spaces.length === 0 ? (
         <Text style={{ fontSize: 14, color: colors.sub }}>Make a space first, then add things to it.</Text>
@@ -781,7 +793,13 @@ function QuickAdd(props: {
             ) : null}
           </View>
           {panel === "when" ? (
-            <SchedulePanel mode="any" value={schedule} onChange={(next) => setPicked(next)} />
+            <SchedulePanel
+              mode="any"
+              value={schedule}
+              onChange={(next) => setPicked(next)}
+              remind={remind}
+              onRemind={setRemind}
+            />
           ) : null}
           {panel === "space" ? (
             <ChipRow label="Add to">
@@ -841,7 +859,6 @@ function QuickAdd(props: {
               {added}
             </Text>
           ) : null}
-          <Button label="Add" onPress={add} disabled={!title} />
         </>
       )}
     </Sheet>

@@ -1,14 +1,15 @@
 import type { Item, SpaceSymbol } from "@buildpair/protocol";
 import Feather from "@expo/vector-icons/Feather";
 import { Image as ExpoImage } from "expo-image";
-import { router } from "expo-router";
-import { type ReactNode, useRef } from "react";
+import { router, useIsFocused } from "expo-router";
+import { type ComponentRef, type ReactNode, useEffect, useRef } from "react";
 import {
   Animated,
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   View,
   type ViewStyle,
@@ -20,6 +21,7 @@ import { dueLabel, repeatLabel, timeLabel } from "../lib/format";
 import { fingerMoved, swipeActions } from "../lib/swipe";
 import { iconUri, symbolFor } from "../lib/symbols";
 import { radius, space, useColors } from "../lib/theme";
+import { useHoldReminders } from "../lib/ticks";
 import { SwipeRow } from "./swipe-row";
 import { Text } from "./text";
 
@@ -620,22 +622,31 @@ export function Block({ children, style }: { children: ReactNode; style?: ViewSt
   );
 }
 
-/** A pull-up sheet on phones; a centered dialog on wide screens. */
+/** A pull-up sheet on phones; a centered dialog on wide screens. What doesn't fit the screen scrolls. */
 export function Sheet({
   visible,
   onClose,
   title,
   children,
+  footer,
   wide,
 }: {
   visible: boolean;
   onClose: () => void;
   title: string;
   children: ReactNode;
+  /** Stays in sight under what scrolls (the button that finishes a long form). */
+  footer?: ReactNode;
   wide: boolean;
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  // Earlier screens stay mounted under this one, and a sheet left open there covers nothing here.
+  useHoldReminders(useIsFocused() && visible);
+  // The same sheet can go on to another step (an item, then Edit), which starts at its top.
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new title is a new step.
+  useEffect(() => scroll.current?.scrollTo({ y: 0, animated: false }), [title]);
   return (
     <Modal visible={visible} transparent animationType={wide ? "fade" : "slide"} onRequestClose={onClose}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
@@ -663,6 +674,7 @@ export function Sheet({
               paddingBottom: space.xl + (wide ? 0 : insets.bottom),
               gap: space.lg,
               width: wide ? 460 : "100%",
+              maxHeight: "94%",
             }}
           >
             {!wide ? (
@@ -679,7 +691,16 @@ export function Sheet({
             <Text style={{ fontSize: 20, fontWeight: "800", color: colors.ink, letterSpacing: -0.4 }}>
               {title}
             </Text>
-            {children}
+            <ScrollView
+              ref={scroll}
+              keyboardShouldPersistTaps="handled"
+              // Out to the sheet's edges and back in, so nothing (a focus ring, say) is cut off at the sides.
+              style={{ flexGrow: 0, flexShrink: 1, marginHorizontal: -space.xl }}
+              contentContainerStyle={{ gap: space.lg, paddingHorizontal: space.xl, paddingVertical: 2 }}
+            >
+              {children}
+            </ScrollView>
+            {footer}
           </View>
         </View>
       </KeyboardAvoidingView>

@@ -1,6 +1,6 @@
-import { router } from "expo-router";
-import { type ReactNode, useMemo } from "react";
-import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { router, useIsFocused } from "expo-router";
+import { type ReactNode, useEffect, useMemo } from "react";
+import { AccessibilityInfo, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { currentPageState } from "../lib/accessibility";
 import { authClient } from "../lib/auth";
@@ -75,14 +75,23 @@ export function Shell({
   );
 }
 
-/** "Done · Undo": shows for a few seconds after a tick or delete (bottom left of the page on wide screens). */
+/**
+ * "Done · Undo": shows for a few seconds after a tick or delete (bottom left of the page on wide screens). A due
+ * reminder shows here too, and pressing it opens the item.
+ */
 function UndoNotice({ wide, bottom }: { wide: boolean; bottom: number }) {
-  const colors = useColors();
   const notice = useNotice();
-  if (!notice) return null;
+  const focused = useIsFocused();
+  // iPhones have no live regions, so a reminder is said out loud there. Once, by the screen in front.
+  const say = Platform.OS === "ios" && focused && notice?.open ? notice.text : "";
+  useEffect(() => {
+    if (say) AccessibilityInfo.announceForAccessibility(say);
+  }, [say]);
   return (
     <View
       pointerEvents="box-none"
+      // Always here, so a screen reader is already listening when a notice appears in it.
+      accessibilityLiveRegion="polite"
       style={{
         position: "absolute",
         bottom,
@@ -91,40 +100,65 @@ function UndoNotice({ wide, bottom }: { wide: boolean; bottom: number }) {
         alignItems: wide ? "flex-start" : "center",
       }}
     >
-      <View
-        accessibilityLiveRegion="polite"
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: space.lg,
-          paddingVertical: 10,
-          paddingLeft: space.lg,
-          paddingRight: notice.undo ? space.md : space.lg,
-          borderRadius: 12,
-          backgroundColor: colors.bar,
-          shadowColor: "#000",
-          shadowOpacity: 0.2,
-          shadowRadius: 12,
-          shadowOffset: { width: 0, height: 4 },
-          elevation: 6,
+      {notice ? <NoticeBar notice={notice} /> : null}
+    </View>
+  );
+}
+
+function NoticeBar({ notice }: { notice: NonNullable<ReturnType<typeof useNotice>> }) {
+  const colors = useColors();
+  const { open, undo } = notice;
+  const action = (label: string) => (
+    <Text style={{ fontSize: 14, fontWeight: "700", color: colors.onBar }}>{label}</Text>
+  );
+  const bar = {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.lg,
+    maxWidth: 560,
+    paddingVertical: 10,
+    paddingLeft: space.lg,
+    paddingRight: undo || open ? space.md : space.lg,
+    borderRadius: 12,
+    backgroundColor: colors.bar,
+    shadowColor: "#000",
+    shadowOpacity: 0.2,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
+  } as const;
+  const text = <Text style={{ flexShrink: 1, fontSize: 14, color: "#fff" }}>{notice.text}</Text>;
+  if (open)
+    return (
+      <Pressable
+        onPress={() => {
+          dismiss(notice.id);
+          router.push({ pathname: "/spaces/[id]", params: { id: open.spaceId, item: open.itemId } });
         }}
+        accessibilityRole="button"
+        style={{ ...bar, minHeight: 44 }}
       >
-        <Text style={{ fontSize: 14, color: "#fff" }}>{notice.text}</Text>
-        {notice.undo ? (
-          <Pressable
-            onPress={() => {
-              notice.undo?.();
-              dismiss(notice.id);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Undo"
-            hitSlop={10}
-            style={{ paddingHorizontal: space.sm, paddingVertical: 2 }}
-          >
-            <Text style={{ fontSize: 14, fontWeight: "700", color: colors.onBar }}>Undo</Text>
-          </Pressable>
-        ) : null}
-      </View>
+        {text}
+        <View style={{ paddingHorizontal: space.sm }}>{action("Open")}</View>
+      </Pressable>
+    );
+  return (
+    <View style={bar}>
+      {text}
+      {undo ? (
+        <Pressable
+          onPress={() => {
+            undo();
+            dismiss(notice.id);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Undo"
+          hitSlop={10}
+          style={{ paddingHorizontal: space.sm, paddingVertical: 2 }}
+        >
+          {action("Undo")}
+        </Pressable>
+      ) : null}
     </View>
   );
 }

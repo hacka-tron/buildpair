@@ -115,6 +115,28 @@ describe.each([
   });
 });
 
+describe.each([
+  ["phone", () => import("./storage")],
+  ["web", () => import("./storage.web")],
+])("reminders kept on the %s", (_name, load) => {
+  it("go at sign-out, but ones not sent yet wait for their person, until the account is deleted", async () => {
+    const { kvStorage, clearCopies, forgetPerson } = await load();
+    for (const who of ["maya", "jordan"]) {
+      await kvStorage.set(`reminders:${who}`, "{}");
+      await kvStorage.set(`reminders-unsent:${who}`, "{}");
+    }
+    await clearCopies("jordan");
+    expect(await kvStorage.get("reminders:maya")).toBeNull();
+    expect(await kvStorage.get("reminders:jordan")).toBe("{}");
+    expect(await kvStorage.get("reminders-unsent:maya")).toBe("{}");
+    await forgetPerson("maya");
+    expect(await kvStorage.get("reminders-unsent:maya")).toBeNull();
+    await forgetPerson("jordan");
+    expect(await kvStorage.get("reminders:jordan")).toBeNull();
+    expect(await kvStorage.get("reminders-unsent:jordan")).toBeNull();
+  });
+});
+
 it("removes copies saved by earlier versions, which don't say whose they are", async () => {
   expect(phone.prepare("SELECT name FROM sqlite_master WHERE name = 'spaces'").get()).toBeUndefined();
   await vi.waitFor(async () =>

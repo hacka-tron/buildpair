@@ -18,6 +18,7 @@ vi.mock("react", () => ({
 vi.mock("./config", () => ({ API_URL: "http://api.test" }));
 vi.mock("./auth", () => ({ authHeaders: async () => ({}) }));
 vi.mock("./blocks", () => ({ resetBlocks: () => log.push("blocks reset") }));
+vi.mock("./reminders", () => ({ resetReminders: () => log.push("reminders reset") }));
 vi.mock("./spaces", () => ({ resetSpaces: () => log.push("spaces reset") }));
 vi.mock("./ticks", () => ({
   flushDeletes: () => log.push("deletes sent"),
@@ -53,7 +54,7 @@ it("keeps the screens when someone signs in or out, or the same person is checke
   expect(draw("")).toBe(true);
   expect(draw("jordan")).toBe(true);
   // Only the sign-out cleared the earlier person's lists. Nobody was told anything.
-  expect(log).toEqual(["deletes sent", "blocks reset", "spaces reset"]);
+  expect(log).toEqual(["deletes sent", "blocks reset", "reminders reset", "spaces reset"]);
 });
 
 it("draws nobody's screens until the earlier person's things are put away, then says so in one line", () => {
@@ -64,6 +65,7 @@ it("draws nobody's screens until the earlier person's things are put away, then 
   expect(log).toEqual([
     "deletes sent",
     "blocks reset",
+    "reminders reset",
     "spaces reset",
     "notice: Someone else is signed in now. What was typed before is gone.",
   ]);
@@ -73,7 +75,7 @@ it("forgets the earlier person's lists when the session ends some other way, wit
   draw("maya");
   log.length = 0;
   draw("");
-  expect(log).toEqual(["deletes sent", "blocks reset", "spaces reset"]);
+  expect(log).toEqual(["deletes sent", "blocks reset", "reminders reset", "spaces reset"]);
 });
 
 it("changes nothing while the session check has no answer yet", () => {
