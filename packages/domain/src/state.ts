@@ -9,6 +9,8 @@ export interface SpaceState {
   /** Picked by the owner; null means the automatic color. */
   color: SpaceColor | null;
   members: Record<UserId, Member>;
+  /** userId -> the name of someone who left or was removed, so their old messages still say who wrote them. */
+  former: Record<UserId, string>;
   items: Record<string, Item>;
   /** Chat log in sequence order. */
   messages: Message[];
@@ -21,6 +23,14 @@ export interface SpaceState {
   tickLines: Record<string, Record<string, string>>;
   /** itemId -> the day a repeating to-do was ticked -> the date it had before, so Undo can put it back. */
   rolledFrom: Record<string, Record<string, string>>;
+  /**
+   * itemId -> the day skipped -> what Undo needs: the due date before the skip and after it (Undo only works
+   * while the item still has the later one) and the chat line the skip posted (its command ID).
+   */
+  skippedFrom: Record<
+    string,
+    Record<string, { from: string | null; to: string | null; line: string | null }>
+  >;
   /** userId -> the ending they set for nudges to them in this space (no entry: none). */
   endings: Record<UserId, string>;
   /**
@@ -37,14 +47,70 @@ export function emptySpace(): SpaceState {
     purpose: "",
     color: null,
     members: {},
+    former: {},
     items: {},
     messages: [],
     reactions: {},
     tickLines: {},
     rolledFrom: {},
+    skippedFrom: {},
     endings: {},
     undone: {},
   };
+}
+
+/**
+ * The collections the running `applyEvents` has made itself. Only these may be changed in place: nobody else
+ * can hold them yet, because every state in between is thrown away. Outside `applyEvents` it is unset and the
+ * helpers below always copy, so `applyEvent` alone never changes anything it is given.
+ */
+let mine: WeakSet<object> | undefined;
+
+const own = <T extends object>(x: T): T => {
+  mine?.add(x);
+  return x;
+};
+
+/** `{ ...rec, [key]: value }`, but in place when the collection is ours. */
+function setKey<T>(rec: Record<string, T> | undefined, key: string, value: T): Record<string, T> {
+  if (rec && mine?.has(rec)) {
+    rec[key] = value;
+    return rec;
+  }
+  return own({ ...rec, [key]: value });
+}
+
+/** `[...list, item]`, but in place when the list is ours. */
+function append<T>(list: T[], item: T): T[] {
+  if (mine?.has(list)) {
+    list.push(item);
+    return list;
+  }
+  return own([...list, item]);
+}
+
+/** The record without `key` (the same record when it has none), changed in place when it is ours. */
+function dropKey<T>(rec: Record<string, T>, key: string): Record<string, T> {
+  if (!(key in rec)) return rec;
+  if (mine?.has(rec)) {
+    delete rec[key];
+    return rec;
+  }
+  const { [key]: _, ...rest } = rec;
+  return own(rest);
+}
+
+/** The list without the entries with this ID (the same list when none has it). */
+function dropLine(list: Message[], id: string): Message[] {
+  const at = list.findIndex((m) => m.id === id);
+  if (at < 0) return list;
+  if (mine?.has(list)) {
+    let w = at;
+    for (let i = at + 1; i < list.length; i++) if (list[i]!.id !== id) list[w++] = list[i]!;
+    list.length = w;
+    return list;
+  }
+  return own(list.filter((m) => m.id !== id));
 }
 
 /**
@@ -68,13 +134,16 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       break;
     }
     case "member.joined":
-      next.members = { ...state.members, [event.payload.member.userId]: event.payload.member };
+      next.members = setKey(state.members, event.payload.member.userId, event.payload.member);
+      next.former = dropKey(state.former, event.payload.member.userId);
       break;
     case "member.removed": {
       const { [event.payload.userId]: _, ...members } = state.members;
       next.members = members;
+      const left = state.members[event.payload.userId];
+      if (left) next.former = setKey(state.former, left.userId, left.name);
       // Their ending goes with them, and so do nudges to them, which would have no name to show.
-      next.endings = withoutKey(state.endings, event.payload.userId);
+      next.endings = dropKey(state.endings, event.payload.userId);
       next.messages = withoutNudgesTo(state.messages, event.payload.userId);
       break;
     }
@@ -82,9 +151,18 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       const gone = event.payload.userId;
       const { [gone]: _, ...members } = state.members;
       next.members = members;
-      next.endings = withoutKey(state.endings, gone);
+      next.former = dropKey(state.former, gone);
+      next.endings = dropKey(state.endings, gone);
       next.undone = Object.fromEntries(Object.entries(state.undone).filter(([k]) => k !== gone));
       next.items = Object.fromEntries(Object.entries(state.items).filter(([, i]) => i.ownerId !== gone));
+      dropRecords(
+        next,
+        new Set(
+          Object.values(state.items)
+            .filter((i) => i.ownerId === gone)
+            .map((i) => i.id),
+        ),
+      );
       next.messages = withoutNudgesTo(
         state.messages.filter((m) => m.authorId !== gone),
         gone,
@@ -106,27 +184,31 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       break;
     }
     case "item.created":
-      next.items = { ...state.items, [event.payload.item.id]: normalizeItem(event.payload.item) };
+      next.items = setKey(state.items, event.payload.item.id, normalizeItem(event.payload.item));
       break;
     case "item.edited": {
       const item = state.items[event.payload.itemId];
-      if (item) next.items = { ...state.items, [item.id]: { ...item, ...event.payload.changes } };
+      if (item) next.items = setKey(state.items, item.id, { ...item, ...event.payload.changes });
       break;
     }
     case "item.visibility": {
       const { itemIds, visibility, items, messages, reactions } = event.payload;
-      const nextItems = { ...state.items };
+      let nextItems = state.items;
       for (const id of itemIds) {
         const item = nextItems[id];
-        if (item) nextItems[id] = { ...item, visibility };
+        if (item) nextItems = setKey(nextItems, id, { ...item, visibility });
       }
       // Going shared: members who never had these items get them, with their chat lines and reactions.
-      for (const item of items) nextItems[item.id] = normalizeItem(item);
+      for (const item of items) nextItems = setKey(nextItems, item.id, normalizeItem(item));
       next.items = nextItems;
-      const known = new Set(state.messages.map((m) => m.id));
-      const added = messages.filter((m) => !known.has(m.id));
-      if (added.length) next.messages = [...state.messages, ...added].sort((a, b) => a.seq - b.seq);
-      if (Object.keys(reactions).length) next.reactions = { ...state.reactions, ...reactions };
+      for (const item of items) tidyRepeating(next, item.id, event.at);
+      if (messages.length) {
+        const known = new Set(state.messages.map((m) => m.id));
+        const added = messages.filter((m) => !known.has(m.id));
+        if (added.length) next.messages = own([...state.messages, ...added].sort((a, b) => a.seq - b.seq));
+      }
+      for (const [id, byEmoji] of Object.entries(reactions))
+        next.reactions = setKey(next.reactions, id, byEmoji);
       break;
     }
     case "item.moved": {
@@ -137,6 +219,7 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
           .filter(([id]) => !gone.has(id))
           .map(([id, i]) => [id, i.parentId && gone.has(i.parentId) ? { ...i, parentId: null } : i]),
       );
+      dropRecords(next, gone);
       // A private item's lines leave with it, as they do from the log.
       if (event.payload.visibility === "owner") {
         next.messages = state.messages.filter((m) => !m.itemId || !gone.has(m.itemId));
@@ -146,9 +229,10 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       break;
     }
     case "item.arrived": {
-      const items = { ...state.items };
-      for (const item of event.payload.items) items[item.id] = normalizeItem(item);
+      let items = state.items;
+      for (const item of event.payload.items) items = setKey(items, item.id, normalizeItem(item));
       next.items = items;
+      for (const item of event.payload.items) tidyRepeating(next, item.id, event.at);
       break;
     }
     case "item.completed": {
@@ -161,14 +245,24 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       if (item.kind === "habit") updated = { ...item, doneOn: ticks };
       else if (item.repeat && item.dueOn) {
         // A repeating to-do moves on to its next date after the later of its due day and the tick.
-        const from = item.dueOn > on ? item.dueOn : on;
-        updated = { ...item, doneOn: ticks, dueOn: nextRepeat(item.repeat, from, item.dueOn) };
-        next.rolledFrom = {
-          ...state.rolledFrom,
-          [item.id]: { ...state.rolledFrom[item.id], [on]: item.dueOn },
-        };
+        const newest = item.doneOn.at(-1);
+        if (newest && on < newest && item.dueOn > on) {
+          // A tick made earlier and arriving late (a phone that was offline): its day is recorded and its
+          // line posted, but a later tick has moved the date on already. Unless the date was set back since, then
+          // this tick moves it as usual.
+          updated = { ...item, doneOn: ticks };
+        } else {
+          const from = item.dueOn > on ? item.dueOn : on;
+          updated = { ...item, doneOn: ticks, dueOn: nextRepeat(item.repeat, from, item.dueOn) };
+          next.rolledFrom = setKey(
+            state.rolledFrom,
+            item.id,
+            setKey(state.rolledFrom[item.id], on, item.dueOn),
+          );
+        }
       } else updated = { ...item, status: "done", doneOn: [on] };
-      next.items = { ...state.items, [item.id]: updated };
+      next.items = setKey(state.items, item.id, updated);
+      tidyRepeating(next, item.id, event.at);
       break;
     }
     case "item.skipped": {
@@ -181,13 +275,43 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
           const from = item.dueOn > event.payload.on ? item.dueOn : event.payload.on;
           skipped.dueOn = nextRepeat(item.repeat, from, item.dueOn);
         }
-        next.items = { ...state.items, [item.id]: skipped };
+        next.items = setKey(state.items, item.id, skipped);
+        // What Undo needs, for the one-off and repeating to-dos it is offered on.
+        if (item.kind !== "habit") {
+          const record = { from: item.dueOn, to: skipped.dueOn, line: event.commandId };
+          next.skippedFrom = setKey(
+            state.skippedFrom,
+            item.id,
+            setKey(state.skippedFrom[item.id], event.payload.on, record),
+          );
+        }
+        tidyRepeating(next, item.id, event.at);
+      }
+      break;
+    }
+    case "item.unskipped": {
+      const item = state.items[event.payload.itemId];
+      const { on } = event.payload;
+      if (item) {
+        // The date is in the event (worked out by the room), so a device without its own record of the skip
+        // ends up the same as the room.
+        next.items = setKey(state.items, item.id, {
+          ...item,
+          skippedOn: item.skippedOn.filter((d) => d !== on),
+          dueOn: event.payload.dueOn,
+        });
+        next.skippedFrom = narrow(state.skippedFrom, item.id, (d) => d !== on);
+      }
+      const line = event.payload.messageId;
+      if (line) {
+        next.messages = dropLine(state.messages, line);
+        next.reactions = dropKey(state.reactions, line);
       }
       break;
     }
     case "item.wont": {
       const item = state.items[event.payload.itemId];
-      if (item) next.items = { ...state.items, [item.id]: { ...item, status: "wont" } };
+      if (item) next.items = setKey(state.items, item.id, { ...item, status: "wont" });
       if (item && event.commandId) next.tickLines = withLine(state, item.id, "wont", event.commandId);
       break;
     }
@@ -197,8 +321,10 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
         // "Won't do" opens again (a habit keeps its ticks); otherwise the tick for that day goes.
         const wont = item.status === "wont";
         const on = event.payload.on;
-        // A repeating to-do goes back to the date it had before that tick.
-        const back = state.rolledFrom[item.id]?.[on];
+        // A repeating to-do goes back to the date it had before that tick. The event carries the room's date
+        // (null: none to give back); only an old event without it falls back to this device's own record.
+        const back =
+          event.payload.dueOn !== undefined ? event.payload.dueOn : state.rolledFrom[item.id]?.[on];
         const reopened: Item = wont
           ? { ...item, status: "open" }
           : item.kind === "habit"
@@ -206,15 +332,21 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
             : item.repeat
               ? { ...item, doneOn: item.doneOn.filter((d) => d !== on), dueOn: back ?? item.dueOn }
               : { ...item, status: "open", doneOn: [] };
-        next.items = { ...state.items, [item.id]: reopened };
-        const { [wont ? "wont" : event.payload.on]: _, ...rest } = state.tickLines[item.id] ?? {};
-        next.tickLines = { ...state.tickLines, [item.id]: rest };
+        next.items = setKey(state.items, item.id, reopened);
+        const lines = state.tickLines[item.id];
+        next.tickLines = setKey(
+          state.tickLines,
+          item.id,
+          lines ? dropKey(lines, wont ? "wont" : event.payload.on) : own({}),
+        );
+        // The date it went back from has been used.
+        if (!wont) next.rolledFrom = narrow(state.rolledFrom, item.id, (d) => d !== on);
+        tidyRepeating(next, item.id, event.at);
       }
       const line = event.payload.messageId;
       if (line) {
-        next.messages = state.messages.filter((m) => m.id !== line);
-        const { [line]: _, ...reactions } = state.reactions;
-        next.reactions = reactions;
+        next.messages = dropLine(state.messages, line);
+        next.reactions = dropKey(state.reactions, line);
       }
       break;
     }
@@ -226,6 +358,7 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
           .filter(([id]) => !gone.has(id))
           .map(([id, i]) => [id, i.parentId && gone.has(i.parentId) ? { ...i, parentId: null } : i]),
       );
+      dropRecords(next, gone);
       // A private item's lines go with it, as they do from the log.
       if (event.payload.visibility === "owner") {
         next.messages = state.messages.filter((m) => !m.itemId || !gone.has(m.itemId));
@@ -235,22 +368,21 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       break;
     }
     case "message.posted":
-      next.messages = [...state.messages, { ...event.payload.message, seq: event.seq }];
+      next.messages = append(state.messages, { ...event.payload.message, seq: event.seq });
       break;
     case "nudge.undone": {
-      next.messages = state.messages.filter((m) => m.id !== event.payload.messageId);
+      next.messages = dropLine(state.messages, event.payload.messageId);
       const hourAgo = Date.parse(event.at) - 3_600_000;
       const kept = (state.undone[event.actorId] ?? []).filter((t) => Date.parse(t) > hourAgo);
-      next.undone = { ...state.undone, [event.actorId]: [...kept, event.at] };
-      const { [event.payload.messageId]: _, ...reactions } = state.reactions;
-      next.reactions = reactions;
+      next.undone = setKey(state.undone, event.actorId, [...kept, event.at]);
+      next.reactions = dropKey(state.reactions, event.payload.messageId);
       break;
     }
     case "nudge.ending": {
       const { text } = event.payload;
       next.endings = text
-        ? { ...state.endings, [event.actorId]: text }
-        : withoutKey(state.endings, event.actorId);
+        ? setKey(state.endings, event.actorId, text)
+        : dropKey(state.endings, event.actorId);
       break;
     }
     case "reaction.toggled": {
@@ -260,21 +392,82 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       if (on) users.push(userId);
       if (users.length) forMessage[emoji] = users;
       else delete forMessage[emoji];
-      next.reactions = { ...state.reactions, [messageId]: forMessage };
+      next.reactions = setKey(state.reactions, messageId, forMessage);
       break;
     }
   }
   return next;
 }
 
-const withoutKey = (record: Record<string, string>, key: string) =>
-  Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
+/**
+ * How many days a repeating to-do keeps its ticks and skips for, counted back from the event that is applied
+ * (so a phone that ticked on Monday while offline keeps Monday however late it syncs, and a device whose clock
+ * is ahead can't push today's tick out). The latest two are kept whatever their age.
+ */
+export const KEPT_DAYS = 7;
+
+function keepFrom(at: string): string {
+  const d = new Date(at);
+  d.setUTCDate(d.getUTCDate() - (KEPT_DAYS - 1));
+  return d.toISOString().slice(0, 10);
+}
+
+const narrow = <T>(
+  all: Record<string, Record<string, T>>,
+  id: string,
+  keep: (day: string) => boolean,
+): Record<string, Record<string, T>> => {
+  const now = all[id];
+  if (!now) return all;
+  const days = Object.keys(now);
+  const kept = days.filter(keep);
+  if (kept.length === days.length) return all;
+  const rest = dropKey(all, id);
+  // The entry moves to the end, as it always has.
+  return kept.length ? setKey(rest, id, own(Object.fromEntries(kept.map((d) => [d, now[d]!])))) : rest;
+};
+
+/**
+ * A repeating to-do is read only for its recent tick and skip days (is it done or skipped today, when did it
+ * last finish, Undo of today's tick or skip). Older days go, with the records that belong to them. Habits keep
+ * their ticks for the week and the streak, and one-off to-dos hold a single one. Changes `s` in place; it is the
+ * fresh copy `applyEvent` is building. `at` is the time of the event being applied.
+ */
+function tidyRepeating(s: SpaceState, id: string, at: string): void {
+  const item = s.items[id];
+  if (!item || item.kind === "habit" || !item.repeat) return;
+  const from = keepFrom(at);
+  const recent = (days: string[]) => days.filter((d, i) => d >= from || i >= days.length - 2);
+  const doneOn = recent(item.doneOn);
+  const skippedOn = recent(item.skippedOn);
+  if (doneOn.length !== item.doneOn.length || skippedOn.length !== item.skippedOn.length)
+    s.items = setKey(s.items, id, { ...item, doneOn, skippedOn });
+  s.rolledFrom = narrow(s.rolledFrom, id, (d) => doneOn.includes(d));
+  s.tickLines = narrow(s.tickLines, id, (d) => d === "wont" || doneOn.includes(d));
+  s.skippedFrom = narrow(s.skippedFrom, id, (d) => skippedOn.includes(d));
+}
+
+/** Items left the space: nothing reads their records. */
+function withoutRecords(
+  s: Pick<SpaceState, "rolledFrom" | "tickLines" | "skippedFrom">,
+  gone: ReadonlySet<string>,
+): Pick<SpaceState, "rolledFrom" | "tickLines" | "skippedFrom"> {
+  const without = <T>(all: Record<string, T>) =>
+    Object.fromEntries(Object.entries(all).filter(([id]) => !gone.has(id)));
+  return {
+    rolledFrom: without(s.rolledFrom),
+    tickLines: without(s.tickLines),
+    skippedFrom: without(s.skippedFrom),
+  };
+}
+
+const dropRecords = (s: SpaceState, gone: ReadonlySet<string>) => Object.assign(s, withoutRecords(s, gone));
 
 const withoutNudgesTo = (messages: Message[], userId: UserId) =>
   messages.filter((m) => !(m.kind === "nudge" && m.targetId === userId));
 
 function withLine(state: SpaceState, itemId: string, day: string, line: string) {
-  return { ...state.tickLines, [itemId]: { ...state.tickLines[itemId], [day]: line } };
+  return setKey(state.tickLines, itemId, setKey(state.tickLines[itemId], day, line));
 }
 
 /**
@@ -294,19 +487,30 @@ export function normalizeItem(item: Item): Item {
 
 /** The same, for a whole saved space. */
 export function normalizeSpace(state: SpaceState): SpaceState {
-  return {
+  const s: SpaceState = {
     ...state,
     color: state.color ?? null,
+    former: state.former ?? {},
     tickLines: state.tickLines ?? {},
     rolledFrom: state.rolledFrom ?? {},
+    skippedFrom: state.skippedFrom ?? {},
     endings: state.endings ?? {},
     undone: state.undone ?? {},
     items: Object.fromEntries(Object.entries(state.items).map(([k, i]) => [k, normalizeItem(i)])),
   };
+  return s;
 }
 
 export function applyEvents(state: SpaceState, events: readonly SpaceEvent[]): SpaceState {
-  return events.reduce(applyEvent, state);
+  const outer = mine;
+  mine = new WeakSet();
+  try {
+    let s = state;
+    for (const e of events) s = applyEvent(s, e);
+    return s;
+  } finally {
+    mine = outer;
+  }
 }
 
 /** Number events in order, continuing from `afterSeq`. Only the space's room calls this for real. */

@@ -197,10 +197,19 @@ export function decide(state: SpaceState, command: Command, actorId: UserId): De
       // Exactly the line that tick (or "won't do") posted, if it's still in the chat.
       const lineId = state.tickLines[item.id]?.[wont ? "wont" : daily ? on : (item.doneOn[0] ?? on)];
       const line = lineId ? state.messages.find((m) => m.id === lineId && m.authorId === actorId) : undefined;
+      // A repeating to-do goes back to the date it had before that tick, from the room's own record.
+      const dueOn =
+        !wont && item.kind !== "habit" && item.repeat
+          ? { dueOn: state.rolledFrom[item.id]?.[on] ?? null }
+          : {};
       return {
         ok: true,
         events: [
-          { ...base, type: "item.reopened", payload: { itemId: item.id, on, messageId: line?.id ?? null } },
+          {
+            ...base,
+            type: "item.reopened",
+            payload: { itemId: item.id, on, messageId: line?.id ?? null, ...dueOn },
+          },
         ],
       };
     }
@@ -234,6 +243,32 @@ export function decide(state: SpaceState, command: Command, actorId: UserId): De
       ];
       if (shared(item)) events.push(chat("skip", command.payload.reason ?? "", item.id));
       return { ok: true, events };
+    }
+    case "item.unskip": {
+      const item = ownItem(command.payload.itemId);
+      if (typeof item === "string") return reject(item);
+      const { on } = command.payload;
+      // Tapped twice, or undone on another device: nothing left to do.
+      if (!item.skippedOn.includes(on)) return { ok: true, events: [] };
+      // The old date comes from what the room saw when it applied the skip, never from the command.
+      const record = state.skippedFrom[item.id]?.[on];
+      if (!record) return reject("That skip is too old to take back.");
+      // Only while the item is as the skip left it; otherwise the old date could undo someone's later change.
+      if (item.status !== "open" || item.dueOn !== record.to)
+        return reject("This to-do has changed since you skipped it, so the skip can't be taken back.");
+      const line = state.messages.find(
+        (m) => m.id === record.line && m.kind === "skip" && m.authorId === actorId && m.itemId === item.id,
+      );
+      return {
+        ok: true,
+        events: [
+          {
+            ...base,
+            type: "item.unskipped",
+            payload: { itemId: item.id, on, dueOn: record.from, messageId: line?.id ?? null },
+          },
+        ],
+      };
     }
     case "item.wont": {
       const item = ownItem(command.payload.itemId);

@@ -1,6 +1,6 @@
 import { SELF } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
-import type { CommandInput, ServerMessage } from "@buildpair/protocol";
+import { type CommandInput, PROTOCOL_VERSION, type ServerMessage } from "@buildpair/protocol";
 import { TEST_OTP } from "../src/auth";
 
 const ORIGIN = "http://localhost:8081";
@@ -24,9 +24,14 @@ export async function signIn(email: string): Promise<Client> {
     body: JSON.stringify({ name: email.split("@")[0], email, password: PASSWORD }),
   });
   if (!made.ok) throw new Error(`sign up: ${made.status} ${await made.text()}`);
+  // The code belongs to the device that made the account, so the device sends back the cookie it was given.
+  const device = made.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0])
+    .join("; ");
   const res = await SELF.fetch(`${BASE}/api/auth/email-otp/verify-email`, {
     method: "POST",
-    headers,
+    headers: { ...headers, cookie: device },
     body: JSON.stringify({ email, otp: TEST_OTP, password: PASSWORD }),
   });
   if (!res.ok) throw new Error(`verify: ${res.status} ${await res.text()}`);
@@ -37,7 +42,14 @@ export async function signIn(email: string): Promise<Client> {
   const withAuth = { cookie, origin: ORIGIN };
   return {
     cookie,
-    get: (path) => SELF.fetch(`${BASE}${path}`, { headers: withAuth }),
+    // Catch-up reads carry the protocol version, as the app sends it. Tests of the refusal send their own.
+    get: (path) =>
+      SELF.fetch(
+        `${BASE}${path}${/\/events\?/.test(path) && !/[?&]v=/.test(path) ? `&v=${PROTOCOL_VERSION}` : ""}`,
+        {
+          headers: withAuth,
+        },
+      ),
     post: (path, body) =>
       SELF.fetch(`${BASE}${path}`, {
         method: "POST",

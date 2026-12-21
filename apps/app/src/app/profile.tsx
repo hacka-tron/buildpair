@@ -5,10 +5,11 @@ import { Avatar, Card, Icon } from "../components/kit";
 import { ProfileSummary } from "../components/profile-summary";
 import { PageHeader, Shell, useWide } from "../components/shell";
 import { Button, ErrorText, Field, LegalLinks } from "../components/ui";
+import { asQuery } from "../lib/api";
 import { authClient } from "../lib/auth";
 import { signOut, signOutDeleted } from "../lib/sign-out";
 import { useSpaces } from "../lib/spaces";
-import { colors, space } from "../lib/theme";
+import { space, useColors } from "../lib/theme";
 
 const deviceZone = () => {
   try {
@@ -20,6 +21,7 @@ const deviceZone = () => {
 
 /** Your profile: name, what you're building and time zone; then the account (email, password, sign out). */
 export default function Profile() {
+  const colors = useColors();
   const wide = useWide();
   const { data: session } = authClient.useSession();
   const user = session?.user;
@@ -33,7 +35,8 @@ export default function Profile() {
 
   // Keep the time zone in step with the device (people travel); it's only ever set to a real zone.
   useEffect(() => {
-    if (user && here && zone !== here) void authClient.updateUser({ timeZone: here });
+    if (user && here && zone !== here)
+      void authClient.updateUser({ timeZone: here, fetchOptions: asQuery() });
   }, [user, here, zone]);
 
   const dirty =
@@ -45,6 +48,7 @@ export default function Profile() {
     const { error } = await authClient.updateUser({
       name: name.trim(),
       building: building.trim() || null,
+      fetchOptions: asQuery(),
     });
     setSaving(false);
     if (error) setError(error.message ?? "Couldn't save. Try again in a moment.");
@@ -141,6 +145,7 @@ export default function Profile() {
 }
 
 function ChangePassword() {
+  const colors = useColors();
   const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -222,6 +227,7 @@ function ChangePassword() {
 
 /** Deleting your account, with what it removes spelled out and your password to confirm. */
 function DeleteAccount() {
+  const colors = useColors();
   const { data: session } = authClient.useSession();
   const userId = session?.user.id ?? "";
   const { spaces } = useSpaces();

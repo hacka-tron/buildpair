@@ -19,16 +19,59 @@ export function getSync(spaceId: string, userId: string) {
   return sync;
 }
 
-/** Resolves once what these spaces were still saving is on the device. */
+/** Saves a person's stopped syncs still have under way, so a later stop waits for them too. */
+const stopping = new Map<string, Set<Promise<void>>>();
+
+/** How long a stop waits for saves, before whoever waited for it (a sign-out, a clearing) goes on anyway. */
+const SAVE_WAIT_MS = 5_000;
+
+/** Resolves when `saves` have all settled, or after `SAVE_WAIT_MS`. A save that hangs delays, never blocks. */
+async function savedOrLate(saves: Promise<void>[]): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, SAVE_WAIT_MS);
+  });
+  try {
+    await Promise.race([Promise.all(saves).then(() => undefined), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Stops the syncs (of one person, or all) and resolves once what they were still saving is on the device, but
+ * not for longer than `SAVE_WAIT_MS`. Naming a person also waits for saves an earlier stop left of theirs,
+ * which is what a switch of person needs. Stopping all waits only for the syncs stopped now.
+ */
 export async function stopSpaceSyncs(userId?: string): Promise<void> {
   const saves: Promise<void>[] = [];
   for (const [key, s] of syncs) {
-    if (userId !== undefined && !key.startsWith(`${userId}:`)) continue;
+    const who = key.slice(0, key.indexOf(":"));
+    if (userId !== undefined && who !== userId) continue;
     s.stop();
-    saves.push(s.flush());
+    const saving = s.flush();
+    saves.push(saving);
+    const set = stopping.get(who) ?? new Set();
+    stopping.set(who, set);
+    set.add(saving);
+    void saving.then(() => {
+      set.delete(saving);
+      if (set.size === 0 && stopping.get(who) === set) stopping.delete(who);
+    });
     syncs.delete(key);
   }
-  await Promise.all(saves);
+  if (userId !== undefined) saves.push(...(stopping.get(userId) ?? []));
+  await savedOrLate(saves);
+}
+
+/**
+ * Another person is signed in: let the earlier person's saves finish, then clear what stays on the device.
+ * The clearing leaves whoever is signed in by then alone, since they may have saved a copy while it waited.
+ */
+function clearAfterSwitch(earlier: string): void {
+  void stopSpaceSyncs(earlier)
+    .then(() => clearCopies(signedIn))
+    .catch(() => undefined);
 }
 
 export function stopAllSyncs(): Promise<void> {
@@ -41,12 +84,13 @@ export function stopAllSyncs(): Promise<void> {
 let stopInbox: (() => void) | null = null;
 /** Who was signed in when `useInbox` last ran. */
 let signedIn = "";
+export const signedInPerson = () => signedIn;
 
 /** Listen for news from every space through the person's inbox, while they're signed in. */
 export function useInbox(userId: string) {
   useEffect(() => {
     // The session can end without the Sign out button: it expired, or another tab signed out.
-    if (signedIn && signedIn !== userId) void stopSpaceSyncs(signedIn).then(clearCopies);
+    if (signedIn && signedIn !== userId) clearAfterSwitch(signedIn);
     signedIn = userId;
     if (!userId) return;
     const forSpace = (spaceId: string) => syncs.get(`${userId}:${spaceId}`);

@@ -1,6 +1,6 @@
 import { newId, parseQuickAdd, type SpaceState, weekProgress } from "@buildpair/domain";
 import type { Item, Repeat } from "@buildpair/protocol";
-import { router, useLocalSearchParams } from "expo-router";
+import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { ItemSheet } from "../components/item-sheet";
@@ -24,10 +24,11 @@ import { Button, ErrorText } from "../components/ui";
 import type { SpaceSummary } from "../lib/api";
 import { authClient } from "../lib/auth";
 import { localToday, longDate } from "../lib/format";
+import { inviteToFollow, useDropOpenedInvite } from "../lib/invite";
 import { useShortcuts } from "../lib/shortcuts";
 import { applyChange, useSpaces, useSpaceViews } from "../lib/spaces";
 import { TEMPLATES, type Template } from "../lib/templates";
-import { colors, radius, space } from "../lib/theme";
+import { radius, space, useColors } from "../lib/theme";
 import { deleteItem, isTicked, notify, toggle, useHeld, useHidden } from "../lib/ticks";
 
 /**
@@ -71,7 +72,17 @@ const doneOnDay = (item: Item, today: string) =>
   (item.kind !== "habit" && item.status === "done" && item.doneOn.length === 0 && item.dueOn === today);
 const skippedToday = (item: Item, today: string) => item.skippedOn.includes(today);
 
-export default function Today() {
+/** An invite link opened signed out comes back here after sign-in with its token; carry on to the join screen. */
+export default function Index() {
+  const { token } = useLocalSearchParams<{ token?: string | string[] }>();
+  const to = inviteToFollow(token);
+  useDropOpenedInvite();
+  if (to) return <Redirect href={to as "/join/[token]"} />;
+  return <Today />;
+}
+
+function Today() {
+  const colors = useColors();
   const wide = useWide();
   const today = localToday();
   const { data: session } = authClient.useSession();
@@ -457,6 +468,7 @@ function metaFor(item: Item, today: string, view: SpaceState | undefined) {
 }
 
 function FirstRun() {
+  const colors = useColors();
   return (
     <Card style={{ paddingVertical: space.xl, gap: space.md, marginTop: space.lg }}>
       <Text style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>Start with a space</Text>
@@ -497,6 +509,7 @@ function QuickAdd(props: {
   /** Creates a template's goal and steps (or habit) in a space; returns why not, or null. */
   onTemplate: (spaceId: string, template: Template) => string | null;
 }) {
+  const colors = useColors();
   const today = localToday();
   const [text, setText] = useState("");
   const [spaceId, setSpaceId] = useState<string | null>(null);

@@ -279,11 +279,11 @@ describe("guessing one account's password from many addresses", () => {
     const ask = await send("/api/auth/email-otp/request-password-reset", { email: to });
     expect(ask.status).toBe(200);
     const fresh = "a whole new password";
-    const reset = await send("/api/auth/email-otp/reset-password", {
-      email: to,
-      otp: TEST_OTP,
-      password: fresh,
-    });
+    const reset = await send(
+      "/api/auth/email-otp/reset-password",
+      { email: to, otp: TEST_OTP, password: fresh },
+      { cookie: cookiesOf(ask) },
+    );
     expect(reset.status).toBe(200);
     const device = cookiesOf(reset);
     expect(device).toContain("better-auth.device_");
@@ -299,11 +299,15 @@ describe("guessing one account's password from many addresses", () => {
     for (let i = 0; i < 11; i++) await signInAs(to, WRONG, owner.cookie);
     expect((await signInAs(to, PASSWORD, owner.cookie)).status).toBe(429);
     const fresh = "a whole new password";
-    await send("/api/auth/email-otp/request-password-reset", { email: to }, { cookie: owner.cookie });
+    const asked = await send(
+      "/api/auth/email-otp/request-password-reset",
+      { email: to },
+      { cookie: owner.cookie },
+    );
     const reset = await send(
       "/api/auth/email-otp/reset-password",
       { email: to, otp: TEST_OTP, password: fresh },
-      { cookie: owner.cookie },
+      { cookie: `${owner.cookie}; ${cookiesOf(asked)}` },
     );
     expect(reset.status).toBe(200);
     const after = (await signInAs(to, fresh, cookiesOf(reset))).status;

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { pressedState } from "../lib/accessibility";
 import { type ComplimentTag, getProfile, type PersonProfile, setCompliment } from "../lib/api";
-import { colors, space } from "../lib/theme";
+import { space, useColors } from "../lib/theme";
 import { Tag } from "./kit";
 
 export const COMPLIMENT_LABELS: Record<ComplimentTag, string> = {
@@ -33,6 +33,7 @@ export function statsLine(s: PersonProfile["stats"]): string {
  * or take back your own compliments.
  */
 export function ProfileSummary({ userId, self }: { userId: string; self: boolean }) {
+  const colors = useColors();
   const [profile, setProfile] = useState<PersonProfile | null>(null);
   const [error, setError] = useState("");
   /** A compliment that didn't go through; the profile stays on screen. */

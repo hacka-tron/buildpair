@@ -9,9 +9,11 @@ import {
   emptySpace,
   forgetPlan,
   normalizeSpace,
+  privateLines,
   type SpaceState,
   sequence,
   viewFor,
+  withoutPersonLines,
 } from "@buildpair/domain";
 import {
   ClientMessage,
@@ -29,17 +31,54 @@ import { drizzle } from "drizzle-orm/d1";
 import { listings, profileStats, spaces, user } from "./db/schema";
 import { type Env, SLOW_DOWN, withinLimit } from "./env";
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 9;
 /** A move whose space can't be reached is tried this many times (about a day in all), then comes back. */
 export const MOVE_MAX_TRIES = 30;
-/** 30 seconds, doubling, at most an hour. */
+/** What a refused or closed move ID is stored as on the receiving side (no item set can match it). */
+const CLOSED = "closed";
+const GAVE_UP = "The other space could not be reached.";
+const moveKey = (fromSpaceId: string, items: Item[]) => `${fromSpaceId}:${items.map((i) => i.id).join(",")}`;
+const REFUSED = "The other space didn't take it, so it's back here.";
+/** The longest a waiting move's saved chat lines may be (a row holds 2 MB). Older lines beyond it are dropped. */
+const LINES_MAX_BYTES = 900_000;
+/** The wait before try number `tries`: 30 seconds, doubling, at most an hour. */
 export const moveRetryDelay = (tries: number) => Math.min(30_000 * 2 ** (tries - 1), 3_600_000);
 /**
  * What a saved snapshot was built with. Bump the last part whenever applyEvent's results change for the same
  * events, so rooms rebuild from their log instead of trusting an old snapshot.
  */
-const SNAPSHOT_VERSION = PROTOCOL_VERSION * 100 + 3;
+const SNAPSHOT_VERSION = PROTOCOL_VERSION * 100 + 4;
+/** A copy up to this size is one row (a row holds 2 MB). Bigger ones are split into parts. */
 const SNAPSHOT_MAX_BYTES = 1_500_000;
+/** Each part of a split copy, in bytes of UTF-8 (well under the row limit). */
+const SNAPSHOT_PART_BYTES = 1_000_000;
+/**
+ * The most a split copy may hold in total (UTF-8 bytes of JSON). A room has 128 MB of memory. Saving holds the
+ * state, its text and the encoded bytes at once, and waking holds the text and the parsed state, and text
+ * with one emoji takes two bytes a character in memory. Near 16 MB that measured 103 to 117 MB, so the
+ * ceiling is 8 MB. A space that grows past it keeps its last copy and replays only what came after.
+ */
+const SNAPSHOT_TOTAL_MAX_BYTES = 8_000_000;
+/** `v` of the one-row marker that says "the copy is in parts". Older code looks for its own version only, so it ignores the marker. */
+const SNAPSHOT_SPLIT = -1;
+
+/** The JSON of a value as UTF-8 bytes. The text lives only inside this call. */
+const encodeJson = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+
+/**
+ * Cut UTF-8 bytes into pieces of at most `max` bytes, one decoded piece at a time, never inside a character
+ * (so never inside a surrogate pair). A byte order mark at the start of a piece is kept.
+ */
+export function* utf8Pieces(bytes: Uint8Array, max: number): Generator<string> {
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  for (let at = 0; at < bytes.length; ) {
+    let end = Math.min(at + max, bytes.length);
+    // 0b10xxxxxx continues a character, so step back to the start of one.
+    while (end < bytes.length && (bytes[end]! & 0xc0) === 0x80) end--;
+    yield decoder.decode(bytes.subarray(at, end));
+    at = end;
+  }
+}
 const MAX_EVENTS_PER_BATCH = 500;
 /** The app sends a typing notice about every three seconds. */
 export const MAX_TYPING_PER_WINDOW = 10;
@@ -51,6 +90,8 @@ interface SocketInfo {
   userId: string;
   // Kept on the socket so hibernation does not reset its allowance.
   typing?: { start: number; count: number };
+  /** Its hello was refused (a version too old), so it gets no live events either. */
+  refused?: boolean;
 }
 
 interface PendingIndex {
@@ -172,6 +213,46 @@ export class SpaceRoom extends DurableObject<Env> {
     if (version < 6) {
       sql.exec("ALTER TABLE outbox ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0");
     }
+    if (version < 7) {
+      // A waiting move keeps a private item's chat lines, to give back if the move is refused. A refused
+      // move ID is remembered, so sending it again is answered, not run as a new move.
+      // Written to be safe to run again, in case a wake stopped halfway.
+      const has = (table: string, column: string) =>
+        sql
+          .exec<{ name: string }>(`PRAGMA table_info(${table})`)
+          .toArray()
+          .some((c) => c.name === column);
+      if (!has("outbox", "lines")) sql.exec("ALTER TABLE outbox ADD COLUMN lines TEXT");
+      if (!has("moves", "refused"))
+        sql.exec("ALTER TABLE moves ADD COLUMN refused INTEGER NOT NULL DEFAULT 0");
+    }
+    if (version < 8) {
+      // Finished shared goals not yet counted on their owner's profile, one row per finishing event. No titles.
+      sql.exec(`CREATE TABLE IF NOT EXISTS pending_counts (
+        seq INTEGER PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        tries INTEGER NOT NULL DEFAULT 0,
+        retry_at INTEGER NOT NULL
+      )`);
+    }
+    if (version < 9) {
+      // The parts of a copy too big for one row. Kept apart from `snapshot` so older code never reads them.
+      sql.exec(`CREATE TABLE IF NOT EXISTS snapshot_part (
+        save TEXT NOT NULL,
+        n INTEGER NOT NULL,
+        data TEXT NOT NULL,
+        PRIMARY KEY (save, n)
+      )`);
+      // These live in the room's database, so they also run under older code (after a rollback): whenever it
+      // deletes or replaces the copy, as an erase does, no part is left. Our own marker write is exempt.
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS snapshot_gone AFTER DELETE ON snapshot BEGIN DELETE FROM snapshot_part; END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS snapshot_replaced AFTER INSERT ON snapshot WHEN new.v != -1 BEGIN DELETE FROM snapshot_part; END",
+      );
+    }
     sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)", String(SCHEMA_VERSION));
   }
 
@@ -179,14 +260,9 @@ export class SpaceRoom extends DurableObject<Env> {
   private load(): SpaceState {
     if (!this.state) {
       // Start from the snapshot if it was made by this version of the rules; otherwise replay everything.
-      const snap = this.ctx.storage.sql
-        .exec<{ seq: number; data: string }>(
-          "SELECT seq, data FROM snapshot WHERE id = 1 AND v = ?",
-          SNAPSHOT_VERSION,
-        )
-        .toArray()[0];
-      const base = snap ? normalizeSpace(JSON.parse(snap.data) as SpaceState) : emptySpace();
-      this.snapshotSeq = snap?.seq ?? 0;
+      const snap = this.readSnapshot();
+      const base = snap ?? emptySpace();
+      this.snapshotSeq = snap ? base.seq : 0;
       this.state = applyEvents(base, this.readLog(base.seq));
     }
     return this.state;
@@ -195,8 +271,48 @@ export class SpaceRoom extends DurableObject<Env> {
   private snapshotSeq = 0;
 
   /**
+   * The saved state, or null when there is none to trust: an old version, a missing, mixed or unreadable part.
+   * Never throws; the caller then replays the whole log.
+   */
+  private readSnapshot(): SpaceState | null {
+    const sql = this.ctx.storage.sql;
+    try {
+      const row = sql
+        .exec<{ seq: number; v: number; data: string }>(
+          "SELECT seq, v, data FROM snapshot WHERE id = 1 AND v IN (?, ?)",
+          SNAPSHOT_VERSION,
+          SNAPSHOT_SPLIT,
+        )
+        .toArray()[0];
+      if (!row) return null;
+      if (row.v !== SNAPSHOT_SPLIT) return normalizeSpace(JSON.parse(row.data) as SpaceState);
+      const marker = JSON.parse(row.data) as { save: string; v: number; count: number };
+      if (marker.v !== SNAPSHOT_VERSION) return null;
+      // Joined one row at a time, so the rows are not also held in an array beside the text.
+      let text = "";
+      let found = 0;
+      for (const part of sql.exec<{ data: string }>(
+        "SELECT data FROM snapshot_part WHERE save = ? AND n < ? ORDER BY n",
+        marker.save,
+        marker.count,
+      )) {
+        text += part.data;
+        found++;
+      }
+      if (found !== marker.count) return null;
+      const state = normalizeSpace(JSON.parse(text) as SpaceState);
+      return state.seq === row.seq ? state : null;
+    } catch {
+      console.error("snapshot unreadable", { spaceId: this.spaceId() });
+      return null;
+    }
+  }
+
+  /**
    * Save the state now and then, so a long history isn't replayed on every wake. Never fails a change: the
-   * events are already stored, and a missing snapshot only means a slower wake.
+   * events are already stored, and a missing snapshot only means a slower wake. Up to 1.5 MB it is one row;
+   * up to 8 MB it is split over parts, written together with the marker row in one transaction, so the
+   * old copy is replaced all or nothing.
    */
   private maybeSnapshot() {
     const state = this.state;
@@ -205,22 +321,43 @@ export class SpaceRoom extends DurableObject<Env> {
     // Counted as done either way, so a space too big to save isn't re-measured on every change.
     this.snapshotSeq = state.seq;
     try {
-      const data = JSON.stringify(state);
-      // Rows hold 2 MB; very large spaces stay replay-only.
-      if (new TextEncoder().encode(data).length > SNAPSHOT_MAX_BYTES) return;
-      this.ctx.storage.sql.exec(
-        "INSERT OR REPLACE INTO snapshot (id, seq, v, data) VALUES (1, ?, ?, ?)",
-        state.seq,
-        SNAPSHOT_VERSION,
-        data,
-      );
+      // The text is encoded once and only the bytes are kept (the text is garbage as soon as this returns).
+      const bytes = encodeJson(state);
+      if (bytes.length > SNAPSHOT_TOTAL_MAX_BYTES) return;
+      const sql = this.ctx.storage.sql;
+      this.ctx.storage.transactionSync(() => {
+        // The old copy goes first, so the writes below replace no row and can't set off the delete trigger.
+        sql.exec("DELETE FROM snapshot");
+        sql.exec("DELETE FROM snapshot_part");
+        if (bytes.length <= SNAPSHOT_MAX_BYTES) {
+          sql.exec(
+            "INSERT INTO snapshot (id, seq, v, data) VALUES (1, ?, ?, ?)",
+            state.seq,
+            SNAPSHOT_VERSION,
+            new TextDecoder().decode(bytes),
+          );
+          return;
+        }
+        const save = crypto.randomUUID();
+        let count = 0;
+        // One piece at a time, so only one decoded piece is alive.
+        for (const piece of utf8Pieces(bytes, SNAPSHOT_PART_BYTES))
+          sql.exec("INSERT INTO snapshot_part (save, n, data) VALUES (?, ?, ?)", save, count++, piece);
+        sql.exec(
+          "INSERT INTO snapshot (id, seq, v, data) VALUES (1, ?, ?, ?)",
+          state.seq,
+          SNAPSHOT_SPLIT,
+          JSON.stringify({ save, v: SNAPSHOT_VERSION, count }),
+        );
+      });
     } catch {
       console.error("snapshot failed", { spaceId: this.spaceId() });
     }
   }
 
-  /** The log was rewritten (someone erased, an item moved out): the old snapshot would bring things back. */
+  /** The log was rewritten (an erase, an item moved out or deleted): the old snapshot would bring things back. */
   private dropSnapshot() {
+    // A trigger removes every part with the row (see migrate).
     this.ctx.storage.sql.exec("DELETE FROM snapshot");
     this.snapshotSeq = 0;
   }
@@ -268,7 +405,20 @@ export class SpaceRoom extends DurableObject<Env> {
     const events = sequence(unsequenced, current.seq);
     const sql = this.ctx.storage.sql;
     let rewritten = false;
+    const next = applyEvents(current, events);
     this.ctx.storage.transactionSync(() => {
+      // Only shared goals count: a count that moves for a private one would tell others it exists.
+      for (const e of events) {
+        const item = e.type === "item.completed" ? next.items[e.payload.itemId] : undefined;
+        if (item?.kind === "goal" && item.status === "done" && item.visibility === "space")
+          sql.exec(
+            "INSERT OR IGNORE INTO pending_counts (seq, item_id, user_id, retry_at) VALUES (?, ?, ?, ?)",
+            e.seq,
+            item.id,
+            item.ownerId,
+            Date.now(),
+          );
+      }
       for (const e of events) {
         sql.exec(
           "INSERT INTO events (seq, type, actor_id, command_id, at, payload) VALUES (?, ?, ?, ?, ?, ?)",
@@ -294,7 +444,7 @@ export class SpaceRoom extends DurableObject<Env> {
       this.state = null;
       return events;
     }
-    this.state = applyEvents(current, events);
+    this.state = next;
     this.maybeSnapshot();
     return events;
   }
@@ -384,6 +534,7 @@ export class SpaceRoom extends DurableObject<Env> {
     // Their other devices may still be connected. They hear nothing more from this space.
     for (const ws of this.ctx.getWebSockets(userId))
       closeQuietly(ws, 4003, "You're no longer in this space.");
+    this.forgetWaitingMoves(userId);
     if (!this.load().members[userId] && theirs.length === 0 && nudgedThem.length === 0) return;
     const [left] = this.commit([
       {
@@ -397,8 +548,6 @@ export class SpaceRoom extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       sql.exec("DELETE FROM events WHERE actor_id = ? AND type != 'member.erased'", userId);
       for (const { seq } of nudgedThem) sql.exec("DELETE FROM events WHERE seq = ?", seq);
-      // Copies of their items waiting to move elsewhere go too.
-      sql.exec("DELETE FROM outbox WHERE actor_id = ?", userId);
       // Sharing an item copies its chat lines and reactions into someone else's event. Take theirs out too.
       const copies = sql
         .exec<{ seq: number; payload: string }>(
@@ -421,6 +570,31 @@ export class SpaceRoom extends DurableObject<Env> {
     this.state = null;
     this.publish([left!]);
     await this.scheduleAlarm();
+  }
+
+  /**
+   * Someone's account is going: their waiting moves and move records go, and so does anything of theirs in
+   * other people's waiting chat lines (a reaction they made while the item was shared).
+   */
+  private forgetWaitingMoves(userId: string) {
+    const sql = this.ctx.storage.sql;
+    this.ctx.storage.transactionSync(() => {
+      sql.exec("DELETE FROM outbox WHERE actor_id = ?", userId);
+      sql.exec("DELETE FROM moves WHERE actor_id = ?", userId);
+      sql.exec("DELETE FROM pending_counts WHERE user_id = ?", userId);
+      const rows = sql
+        .exec<{ move_id: string; lines: string }>(
+          "SELECT move_id, lines FROM outbox WHERE lines IS NOT NULL AND lines LIKE ?",
+          `%${userId}%`,
+        )
+        .toArray();
+      for (const row of rows)
+        sql.exec(
+          "UPDATE outbox SET lines = ? WHERE move_id = ?",
+          JSON.stringify(withoutPersonLines(JSON.parse(row.lines) as SpaceEvent[], userId)),
+          row.move_id,
+        );
+    });
   }
 
   /** The owner deleted their account: close every connection and delete everything the space stored. */
@@ -509,6 +683,10 @@ export class SpaceRoom extends DurableObject<Env> {
     // A retried command (same ID) returns its original result instead of applying twice.
     const seen = this.commandSeq(command.id);
     if (seen !== undefined) return { ok: true, seq: seen };
+    // An item on its way to another space still owns its ID here: it may come back. The answer is the one for
+    // any ID in use, so nobody can tell from it that somebody's private item is being moved.
+    if (command.type === "item.create" && this.onItsWay(command.payload.itemId))
+      return { ok: false, reason: "An item with this ID already exists." };
     const decision = decide(this.load(), command, actorId);
     if (!decision.ok) return decision;
     // Never store an event a device couldn't read back.
@@ -577,14 +755,16 @@ export class SpaceRoom extends DurableObject<Env> {
   ): Promise<{ ok: true; delivered: boolean } | { ok: false; reason: string }> {
     const sql = this.ctx.storage.sql;
     const used = sql
-      .exec<{ item_id: string; to_space: string; actor_id: string }>(
-        "SELECT item_id, to_space, actor_id FROM moves WHERE move_id = ?",
+      .exec<{ item_id: string; to_space: string; actor_id: string; refused: number }>(
+        "SELECT item_id, to_space, actor_id, refused FROM moves WHERE move_id = ?",
         moveId,
       )
       .toArray()[0];
     if (used) {
       if (used.item_id !== itemId || used.to_space !== toSpaceId || used.actor_id !== actorId)
         return { ok: false, reason: "That move didn't go through. Try again." };
+      // Refused before: the same answer again, never a new move under the old ID.
+      if (used.refused) return { ok: false, reason: REFUSED };
       // The same move sent again: finish delivering it if it hasn't landed yet.
       return this.answer(moveId, await this.deliver());
     }
@@ -596,7 +776,17 @@ export class SpaceRoom extends DurableObject<Env> {
     const ids = new Set(d.items.map((i) => i.id));
     // Taken out, its history forgotten and its copy queued, all in one transaction.
     const [moved] = this.commit([d.event], undefined, ([e]) => {
-      this.forget(ids, d.items[0]!.visibility === "space", e!.seq);
+      const shared = d.items[0]!.visibility === "space";
+      // A private item's chat lines are kept with its copy, in case the other space refuses it.
+      const lines = shared
+        ? null
+        : this.fitLines(
+            privateLines(
+              this.readLog().filter((x) => x.seq < e!.seq),
+              ids,
+            ),
+          );
+      this.forget(ids, shared, e!.seq);
       sql.exec(
         "INSERT INTO moves (move_id, item_id, to_space, actor_id) VALUES (?, ?, ?, ?)",
         moveId,
@@ -605,13 +795,14 @@ export class SpaceRoom extends DurableObject<Env> {
         actorId,
       );
       sql.exec(
-        "INSERT INTO outbox (move_id, item_id, to_space, actor_id, items, retry_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO outbox (move_id, item_id, to_space, actor_id, items, retry_at, lines) VALUES (?, ?, ?, ?, ?, ?, ?)",
         moveId,
         itemId,
         toSpaceId,
         actorId,
         JSON.stringify(d.items),
         Date.now() + moveRetryDelay(1),
+        lines,
       );
       return true;
     });
@@ -625,8 +816,12 @@ export class SpaceRoom extends DurableObject<Env> {
     moveId: string,
     sent: { waiting: boolean; refused: Set<string> },
   ): { ok: true; delivered: boolean } | { ok: false; reason: string } {
-    if (sent.refused.has(moveId))
-      return { ok: false, reason: "The other space didn't take it, so it's back here." };
+    // Another run may have settled this move while this one waited, so the record is the truth.
+    const refused = this.ctx.storage.sql.exec(
+      "SELECT 1 FROM moves WHERE move_id = ? AND refused = 1",
+      moveId,
+    );
+    if (sent.refused.has(moveId) || refused.toArray().length > 0) return { ok: false, reason: REFUSED };
     return { ok: true, delivered: !sent.waiting };
   }
 
@@ -641,11 +836,15 @@ export class SpaceRoom extends DurableObject<Env> {
     actorId: string,
   ): Promise<{ ok: true } | { ok: false; reason: string }> {
     const sql = this.ctx.storage.sql;
-    const key = `${fromSpaceId}:${items.map((i) => i.id).join(",")}`;
+    const key = moveKey(fromSpaceId, items);
     const seen = sql.exec<{ key: string }>("SELECT key FROM arrivals WHERE move_id = ?", moveId).toArray()[0];
     if (seen) return seen.key === key ? { ok: true } : { ok: false, reason: "This move was already used." };
     const d = decideArrive(this.load(), items, actorId, { commandId: moveId, at: new Date().toISOString() });
-    if (!d.ok) return d;
+    if (!d.ok) {
+      // A refusal is final: remembered, so a late copy of the same delivery gets the same answer.
+      sql.exec("INSERT INTO arrivals (move_id, key) VALUES (?, ?)", moveId, CLOSED);
+      return d;
+    }
     const events = this.commit(d.events);
     sql.exec("INSERT INTO arrivals (move_id, key) VALUES (?, ?)", moveId, key);
     this.publish(events);
@@ -653,15 +852,33 @@ export class SpaceRoom extends DurableObject<Env> {
   }
 
   /**
+   * The sender is giving up on a move it never got an answer to. If the items arrived, say so (it must not
+   * take them back). If not, close the move ID so a late copy of the delivery is refused.
+   */
+  async cancelMove(moveId: string, fromSpaceId: string, items: Item[]): Promise<{ arrived: boolean }> {
+    const sql = this.ctx.storage.sql;
+    const seen = sql.exec<{ key: string }>("SELECT key FROM arrivals WHERE move_id = ?", moveId).toArray()[0];
+    if (seen) return { arrived: seen.key === moveKey(fromSpaceId, items) };
+    sql.exec("INSERT INTO arrivals (move_id, key) VALUES (?, ?)", moveId, CLOSED);
+    return { arrived: false };
+  }
+
+  /**
    * Send waiting moves to their spaces. A space that refuses for good (it was deleted, or the person left)
-   * means the items come back here, and the move ID is freed. A space that can't be reached is tried again
+   * means the items come back here, and the move ID is kept as refused. A space that can't be reached is tried again
    * later, more slowly each time, and after about a day the items come back too. Only the alarm's tries
    * count, so resending a move doesn't use them up.
    */
   private async deliver(dueBy?: number): Promise<{ waiting: boolean; refused: Set<string> }> {
     const sql = this.ctx.storage.sql;
     const rows = sql
-      .exec<{ move_id: string; to_space: string; actor_id: string; items: string; tries: number }>(
+      .exec<{
+        move_id: string;
+        to_space: string;
+        actor_id: string;
+        items: string;
+        tries: number;
+      }>(
         "SELECT move_id, to_space, actor_id, items, tries FROM outbox WHERE retry_at <= ?",
         dueBy ?? Number.MAX_SAFE_INTEGER,
       )
@@ -669,11 +886,15 @@ export class SpaceRoom extends DurableObject<Env> {
     const refused = new Set<string>();
     for (const row of rows) {
       const items = JSON.parse(row.items) as Item[];
+      const there = this.env.SPACE_ROOM.get(this.env.SPACE_ROOM.idFromName(row.to_space));
       let result: { ok: true } | { ok: false; reason: string };
       try {
-        const there = this.env.SPACE_ROOM.get(this.env.SPACE_ROOM.idFromName(row.to_space));
         result = await there.receiveItems(row.move_id, this.spaceId(), items, row.actor_id);
-      } catch {
+      } catch (e) {
+        // No answer. Whether the other space even got it is unknown, so the same delivery is tried again.
+        this.logMove(e, row.tries);
+        // Another run may have settled this move while we waited.
+        if (!this.waiting(row.move_id)) continue;
         const tries = dueBy !== undefined ? row.tries + 1 : row.tries;
         if (tries < MOVE_MAX_TRIES) {
           if (dueBy !== undefined)
@@ -686,13 +907,32 @@ export class SpaceRoom extends DurableObject<Env> {
             );
           continue;
         }
-        result = { ok: false, reason: "unreachable" };
+        // Giving up. First ask the other space whether it has the items after all, and close the move
+        // there, so the items can't end up in both spaces. If it can't be reached even now, they come back.
+        try {
+          if ((await there.cancelMove(row.move_id, this.spaceId(), items)).arrived) {
+            sql.exec("DELETE FROM outbox WHERE move_id = ?", row.move_id);
+            continue;
+          }
+        } catch (err) {
+          this.logMove(err, row.tries);
+        }
+        result = { ok: false, reason: GAVE_UP };
       }
-      // Another run (a resend, or the alarm) may have settled this move while we waited.
-      if (!sql.exec("SELECT 1 FROM outbox WHERE move_id = ?", row.move_id).toArray().length) continue;
+      if (!this.waiting(row.move_id)) continue;
       if (!result.ok) {
-        this.takeBack(row.actor_id, items);
-        sql.exec("DELETE FROM moves WHERE move_id = ?", row.move_id);
+        // Reasons are fixed sentences, never item text.
+        console.warn("move taken back", {
+          kind: result.reason === GAVE_UP ? "gave_up" : "refused",
+          reason: result.reason,
+          spaceId: this.spaceId(),
+        });
+        // Read now, not before the wait: someone's account may have been deleted meanwhile.
+        const saved = sql
+          .exec<{ lines: string | null }>("SELECT lines FROM outbox WHERE move_id = ?", row.move_id)
+          .one();
+        this.takeBack(row.actor_id, items, saved.lines);
+        sql.exec("UPDATE moves SET refused = 1 WHERE move_id = ?", row.move_id);
         refused.add(row.move_id);
       }
       sql.exec("DELETE FROM outbox WHERE move_id = ?", row.move_id);
@@ -702,12 +942,70 @@ export class SpaceRoom extends DurableObject<Env> {
     return { waiting, refused };
   }
 
-  /** A move the other space refused: the items return here, unless their owner has left. */
-  private takeBack(actorId: string, items: Item[]) {
+  /**
+   * Chat lines to keep with a waiting move, as JSON that fits a database row. Too long a history keeps the
+   * newest lines that fit (and the reactions on them) and logs only how many were left behind.
+   */
+  private fitLines(events: SpaceEvent[]): string {
+    const enc = new TextEncoder();
+    let size = 2;
+    let from = events.length;
+    while (from > 0) {
+      const n = enc.encode(JSON.stringify(events[from - 1])).length + 1;
+      if (size + n > LINES_MAX_BYTES) break;
+      size += n;
+      from--;
+    }
+    let kept = events.slice(from);
+    if (from > 0) {
+      const have = new Set(kept.flatMap((e) => (e.type === "message.posted" ? [e.payload.message.id] : [])));
+      kept = kept.filter((e) => e.type !== "reaction.toggled" || have.has(e.payload.messageId));
+      console.warn("move lines trimmed", { kind: "lines_left_behind", count: from, spaceId: this.spaceId() });
+    }
+    return JSON.stringify(kept);
+  }
+
+  private onItsWay(itemId: string): boolean {
+    return (
+      this.ctx.storage.sql
+        .exec("SELECT 1 FROM outbox WHERE items LIKE ?", `%"id":"${itemId.replace(/[^A-Za-z0-9]/g, "")}"%`)
+        .toArray().length > 0
+    );
+  }
+
+  private waiting(moveId: string): boolean {
+    return this.ctx.storage.sql.exec("SELECT 1 FROM outbox WHERE move_id = ?", moveId).toArray().length > 0;
+  }
+
+  /**
+   * An error from the other space during a move, told apart: it ran and threw (`remote`), or it could not
+   * be reached. Only the kind and error name are logged, never text, which could hold item titles or names.
+   */
+  private logMove(e: unknown, tries: number) {
+    const remote = typeof e === "object" && e !== null && (e as { remote?: unknown }).remote === true;
+    console.error("move delivery failed", {
+      kind: remote ? "other_space_error" : "unreachable",
+      error: e instanceof Error ? e.name : "unknown",
+      tries,
+      spaceId: this.spaceId(),
+    });
+  }
+
+  /**
+   * A move the other space refused (or never took): the items return here, with a private item's chat lines.
+   * Someone who has left since still gets their items back, as with anything a person leaves in a space.
+   */
+  private takeBack(actorId: string, items: Item[], lines: string | null) {
     const state = this.load();
-    if (!state.members[actorId] || items.some((i) => state.items[i.id])) return;
+    if (items.some((i) => state.items[i.id])) return;
+    const at = new Date().toISOString();
+    const back = lines ? (JSON.parse(lines) as SpaceEvent[]) : [];
     const events = this.commit([
-      { type: "item.arrived", actorId, commandId: null, at: new Date().toISOString(), payload: { items } },
+      { type: "item.arrived", actorId, commandId: null, at, payload: { items } },
+      ...back.map(
+        ({ type, actorId, at, payload }) =>
+          ({ type, actorId, commandId: null, at, payload }) as UnsequencedEvent,
+      ),
     ]);
     this.publish(events);
   }
@@ -717,6 +1015,7 @@ export class SpaceRoom extends DurableObject<Env> {
     const pending = this.pendingIndex();
     await Promise.all([
       this.deliver(dueBy),
+      this.countGoals(dueBy),
       pending && pending.retryAt <= dueBy ? this.updateIndex(pending.seq, dueBy) : undefined,
     ]);
     await this.scheduleAlarm();
@@ -727,11 +1026,18 @@ export class SpaceRoom extends DurableObject<Env> {
     const move = this.ctx.storage.sql
       .exec<{ at: number | null }>("SELECT MIN(retry_at) AS at FROM outbox")
       .toArray()[0]?.at;
-    const at = Math.min(move ?? Infinity, this.pendingIndex()?.retryAt ?? Infinity);
+    const count = this.ctx.storage.sql
+      .exec<{ at: number | null }>("SELECT MIN(retry_at) AS at FROM pending_counts")
+      .toArray()[0]?.at;
+    const at = Math.min(move ?? Infinity, count ?? Infinity, this.pendingIndex()?.retryAt ?? Infinity);
     return at < Infinity ? this.ctx.storage.setAlarm(at) : this.ctx.storage.deleteAlarm();
   }
 
-  /** Everything after `afterSeq` that this person may see. */
+  /**
+   * Everything after `afterSeq` that this person may see. A "went private" notice names item IDs, so it goes
+   * only to someone who was in the space when it happened (after their first join), whatever cursor they
+   * send. Without a join in the log, they get it: a stale item is worse than an ID.
+   */
   async eventsAfter(
     afterSeq: number,
     userId: string,
@@ -740,12 +1046,28 @@ export class SpaceRoom extends DurableObject<Env> {
     if (!state.members[userId]) return null;
     const events = this.readLog(afterSeq, MAX_EVENTS_PER_BATCH);
     const upTo = events.length === MAX_EVENTS_PER_BATCH ? events.at(-1)!.seq : state.seq;
+    const wentPrivate = (e: SpaceEvent) =>
+      e.type === "item.visibility" && e.payload.visibility === "owner" && e.actorId !== userId;
+    // Looked up only when there is such a notice, because it can read much of a long log.
+    const joined = events.some(wentPrivate) ? this.firstJoin(userId) : null;
     return {
       after: afterSeq,
       upTo,
       more: upTo < state.seq,
-      events: events.filter((e) => canSee(state, userId, e)),
+      events: events.filter(
+        (e) => canSee(state, userId, e) && !(joined !== null && e.seq < joined && wentPrivate(e)),
+      ),
     };
+  }
+
+  /** The number of this person's first join, or null if the log has none. */
+  private firstJoin(userId: string): number | null {
+    return this.ctx.storage.sql
+      .exec<{ seq: number | null }>(
+        "SELECT MIN(seq) AS seq FROM events WHERE type = 'member.joined' AND json_extract(payload, '$.member.userId') = ?",
+        userId,
+      )
+      .one().seq;
   }
 
   // --- Live connections ---
@@ -777,6 +1099,7 @@ export class SpaceRoom extends DurableObject<Env> {
       case "hello": {
         if (msg.v > PROTOCOL_VERSION || msg.v < MIN_PROTOCOL_VERSION) {
           this.send(ws, { t: "error", reason: "Please update Buildpair to keep syncing." });
+          ws.serializeAttachment({ ...info, refused: true } satisfies SocketInfo);
           return;
         }
         let after = msg.afterSeq;
@@ -815,10 +1138,15 @@ export class SpaceRoom extends DurableObject<Env> {
             ? saved
             : { start: now, count: 0 };
         if (win.count >= MAX_TYPING_PER_WINDOW) return;
+        // A connection that outlived its person's membership (left, removed, erased) neither says nor hears anything.
+        const members = this.load().members;
+        if (!members[userId]) return;
         win.count++;
         ws.serializeAttachment({ ...info, typing: win } satisfies SocketInfo);
         for (const other of this.ctx.getWebSockets()) {
-          if (other !== ws) this.send(other, { t: "typing", userId });
+          if (other === ws) continue;
+          if (members[(other.deserializeAttachment() as SocketInfo).userId])
+            this.send(other, { t: "typing", userId });
         }
         return;
       }
@@ -840,8 +1168,12 @@ export class SpaceRoom extends DurableObject<Env> {
 
   private broadcastPresence() {
     const sockets = this.ctx.getWebSockets();
-    const online = [...new Set(sockets.map((s) => (s.deserializeAttachment() as SocketInfo).userId))];
-    for (const s of sockets) this.send(s, { t: "presence", online });
+    // Only people who are in the space now: a connection that outlived its membership is not "online" here and
+    // is sent nothing.
+    const members = this.load().members;
+    const inRoom = sockets.filter((s) => members[(s.deserializeAttachment() as SocketInfo).userId]);
+    const online = [...new Set(inRoom.map((s) => (s.deserializeAttachment() as SocketInfo).userId))];
+    for (const s of inRoom) this.send(s, { t: "presence", online });
   }
 
   private pendingIndex(): PendingIndex | undefined {
@@ -911,18 +1243,71 @@ export class SpaceRoom extends DurableObject<Env> {
     return { ok: true };
   }
 
-  private async countGoal(userId: string) {
-    try {
-      await drizzle(this.env.DB)
-        .insert(profileStats)
-        .values({ userId, goalsFinished: 1 })
-        .onConflictDoUpdate({
-          target: profileStats.userId,
-          set: { goalsFinished: sql`${profileStats.goalsFinished} + 1` },
-        });
-    } catch {
-      console.error("goal count failed", { spaceId: this.spaceId() });
+  private countQueue: Promise<unknown> = Promise.resolve();
+
+  /** Count the finished goals still waiting, one batch at a time. Never throws. */
+  private countGoals(dueBy = Date.now()): Promise<void> {
+    const run = this.countQueue.then(() => this.writeCounts(dueBy));
+    this.countQueue = run.catch(() => undefined);
+    return run.catch(() => console.error("goal count failed", { spaceId: this.spaceId() }));
+  }
+
+  /**
+   * Each waiting goal is counted once its try comes up. The next try is saved before the write, so a room that
+   * stops mid-write tries again by alarm, later each time. If D1 applies a count and the answer is lost (or the room stops right then), the
+   * retry counts that goal once more (one too many, rare; there is no place to keep a "counted" mark without a
+   * D1 migration). Goals that went private, were deleted or reopened, and owners who no longer exist, are dropped.
+   */
+  private async writeCounts(dueBy: number) {
+    const store = this.ctx.storage.sql;
+    const due = store
+      .exec<{ seq: number }>("SELECT seq FROM pending_counts WHERE retry_at <= ? ORDER BY seq", dueBy)
+      .toArray();
+    for (const { seq } of due) {
+      const row = store
+        .exec<{ item_id: string; user_id: string; tries: number; retry_at: number }>(
+          "SELECT item_id, user_id, tries, retry_at FROM pending_counts WHERE seq = ?",
+          seq,
+        )
+        .toArray()[0];
+      if (!row || row.retry_at > dueBy) continue;
+      const drop = () => store.exec("DELETE FROM pending_counts WHERE seq = ?", seq);
+      const item = this.load().items[row.item_id];
+      if (
+        !item ||
+        item.ownerId !== row.user_id ||
+        item.kind !== "goal" ||
+        item.status !== "done" ||
+        item.visibility !== "space"
+      ) {
+        drop();
+        continue;
+      }
+      const tries = row.tries + 1;
+      store.exec(
+        "UPDATE pending_counts SET tries = ?, retry_at = ? WHERE seq = ?",
+        tries,
+        Date.now() + moveRetryDelay(tries),
+        seq,
+      );
+      await this.scheduleAlarm();
+      try {
+        const db = drizzle(this.env.DB);
+        const owner = await db.select({ id: user.id }).from(user).where(eq(user.id, row.user_id)).get();
+        if (owner)
+          await db
+            .insert(profileStats)
+            .values({ userId: row.user_id, goalsFinished: 1 })
+            .onConflictDoUpdate({
+              target: profileStats.userId,
+              set: { goalsFinished: sql`${profileStats.goalsFinished} + 1` },
+            });
+        drop();
+      } catch {
+        console.error("goal count failed", { spaceId: this.spaceId() });
+      }
     }
+    await this.scheduleAlarm();
   }
 
   private listingQueue: Promise<unknown> = Promise.resolve();
@@ -1005,17 +1390,12 @@ export class SpaceRoom extends DurableObject<Env> {
     const state = this.load();
     // A listed space's Discover card follows its changes.
     if (this.listed()) this.ctx.waitUntil(this.syncListing());
-    // Finished shared goals count toward the owner's profile.
-    for (const e of events) {
-      const item = e.type === "item.completed" ? state.items[e.payload.itemId] : undefined;
-      // Only shared goals: a count that moves for a private one would tell others it exists.
-      if (item?.kind === "goal" && item.status === "done" && item.visibility === "space")
-        this.ctx.waitUntil(this.countGoal(item.ownerId));
-    }
+    // Finished shared goals (saved in `commit`) count toward the owner's profile.
+    if (events.some((e) => e.type === "item.completed")) this.ctx.waitUntil(this.countGoals());
     const after = events[0]!.seq - 1;
     for (const ws of this.ctx.getWebSockets()) {
-      const { userId } = ws.deserializeAttachment() as SocketInfo;
-      if (!state.members[userId]) continue;
+      const { userId, refused } = ws.deserializeAttachment() as SocketInfo;
+      if (refused || !state.members[userId]) continue;
       this.send(ws, {
         t: "events",
         after,

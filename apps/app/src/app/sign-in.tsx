@@ -4,7 +4,8 @@ import { Wordmark } from "../components/kit";
 import { useWide } from "../components/shell";
 import { Button, ErrorText, Field, LegalLinks, Screen } from "../components/ui";
 import { authClient } from "../lib/auth";
-import { colors, space } from "../lib/theme";
+import { useDropOpenedInvite } from "../lib/invite";
+import { space, useColors } from "../lib/theme";
 
 type Step = "sign-in" | "sign-up" | "confirm" | "forgot" | "reset";
 
@@ -24,7 +25,9 @@ function plain(error: { code?: string; message?: string } | null, fallback: stri
 }
 
 export default function SignIn() {
+  const colors = useColors();
   const wide = useWide();
+  useDropOpenedInvite();
   const [step, setStep] = useState<Step>("sign-in");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -285,7 +288,7 @@ export default function SignIn() {
               </>
             ) : null}
             <Text style={{ fontSize: 13, color: colors.faint, textAlign: "center" }}>
-              Got an invite link? Open it after signing in and you'll land in the space.
+              Got an invite link? Open it, then sign in, and we'll take it from there.
             </Text>
             <LegalLinks />
           </View>

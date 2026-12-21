@@ -71,6 +71,13 @@
       "when": 1792169349501,
       "tag": "0009_left_mandrill",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797830488175,
+      "tag": "0010_bouncy_lily_hollister",
+      "breakpoints": true
     }
   ]
 }

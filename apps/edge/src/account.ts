@@ -1,4 +1,4 @@
-import { and, eq, gt, ne } from "drizzle-orm";
+import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import {
   accountErasures,
@@ -8,8 +8,10 @@ import {
   pastMemberships,
   spaces,
   user,
+  verification,
 } from "./db/schema";
 import type { Env } from "./env";
+import { keyed } from "./keyed";
 
 /** How long the mark "this account is being deleted" counts. A deletion that was cut off stops mattering after this. */
 export const ERASURE_FRESH_MS = 15 * 60_000;
@@ -33,7 +35,10 @@ export async function tellOwner(env: Env, spaceId: string) {
  * every reader of the mark. An older mark is a deletion that was cut off or failed, and counts for nothing.
  */
 export async function accountGoing(env: Env, id: string) {
-  return !(await accountExists(env, id)) || (await deletionMarked(env, id));
+  // The mark first, then the account. The mark goes with the account row, so the other order can see the
+  // account, lose it to a finished deletion, and then find no mark: "not going" for an account that is gone.
+  // This order cannot miss: no mark means the row is read after, and a row deleted by then reads as gone.
+  return (await deletionMarked(env, id)) || !(await accountExists(env, id));
 }
 
 /** The account is there but a deletion is under way: it can't be let in anywhere now. */
@@ -69,6 +74,7 @@ async function deletionMarked(env: Env, id: string) {
 export async function eraseAccount(env: Env, userId: string): Promise<void> {
   const db = drizzle(env.DB);
   const room = (id: string) => env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(id));
+  const who = await db.select({ email: user.email }).from(user).where(eq(user.id, userId)).get();
   // First, so a join approved at this moment can tell and undo itself. Starting again refreshes it, and it
   // is removed with the account row. If this run fails or is cut off, the mark just goes stale (see above).
   await db
@@ -104,8 +110,42 @@ export async function eraseAccount(env: Env, userId: string): Promise<void> {
     // Its memberships and invites go with it.
     await db.delete(spaces).where(eq(spaces.id, id));
   }
+  if (who) await eraseCodes(env, userId, who.email);
   // Invite links they made for other people's spaces stop working too.
   await db.delete(invites).where(eq(invites.createdBy, userId));
   // How far they'd read each space.
   await env.USER_HUB.get(env.USER_HUB.idFromName(userId)).erase();
+}
+
+/**
+ * Deletes the email codes still waiting for an address. Whole identifiers only (Better Auth writes
+ * "<kind>-otp-<address>"), compared in lower case, so another address is never matched by a pattern. Safe to
+ * repeat. Also run after the account row is gone, to catch a code asked for during the last part of the delete.
+ */
+export async function eraseCodes(env: Env, userId: string, email: string) {
+  const db = drizzle(env.DB);
+  const address = email.trim().toLowerCase();
+  // A code to change the address is keyed by the account's ID and the new address.
+  const prefix = `change-email-otp-${userId}:`;
+  try {
+    await db.delete(verification).where(
+      inArray(
+        sql`lower(${verification.identifier})`,
+        ["sign-in", "email-verification", "forget-password"].map((kind) => `${kind}-otp-${address}`),
+      ),
+    );
+    await db
+      .delete(verification)
+      .where(sql`substr(${verification.identifier}, 1, ${prefix.length}) = ${prefix}`);
+    // Password reset requests (reset-codes.ts) are held under the account's id, confirmation requests under a keyed
+    // hash of the address.
+    const ghost = await keyed(env, "ghost", address);
+    for (const held of [`reset-code-${userId}:`, `confirm-code-x${ghost}:`])
+      await db
+        .delete(verification)
+        .where(sql`substr(${verification.identifier}, 1, ${held.length}) = ${held}`);
+  } catch {
+    // The database error carries the query's values, so the address. Better Auth logs what is thrown here.
+    throw new Error("Couldn't delete the waiting email codes");
+  }
 }

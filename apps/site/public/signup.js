@@ -53,6 +53,9 @@
         INVALID_OTP: "That code isn't right. Check the email, or ask for a new code.",
         OTP_EXPIRED: "That code has expired. Ask for a new one below.",
         TOO_MANY_ATTEMPTS: "Too many wrong codes. Ask for a new one below.",
+        CONFIRM_NOT_REQUESTED: "Ask for a new code below. A code works only on the device that asked for it.",
+        CONFIRMED_NOT_SIGNED_IN:
+          "Your email is confirmed, but we couldn't sign you in just now. Sign in with your email and password. If that doesn't work, use Forgot your password.",
         NOT_INVITED:
           "This is a test version of Buildpair, open to invited people only. Ask the person who invited you to add your email.",
         INVALID_EMAIL: "That email doesn't look right. Check it and try again.",

@@ -76,8 +76,9 @@ describe("reading server messages", () => {
       "item.arrived": { items: [item] },
       "item.completed": { itemId: id, on },
       "item.skipped": { itemId: id, on },
+      "item.unskipped": { itemId: id, on, dueOn: on, messageId: id },
       "item.wont": { itemId: id },
-      "item.reopened": { itemId: id, on, messageId: id },
+      "item.reopened": { itemId: id, on, messageId: id, dueOn: on },
       "item.deleted": { itemIds: [id], visibility: "space" },
       "message.posted": { message },
       "reaction.toggled": { messageId: id, emoji: "👍", userId: "maya", on: true },
@@ -110,6 +111,22 @@ describe("reading server messages", () => {
     const msg = parseServerMessage({ t: "events", after: 1, upTo: 3, events: [known, future] });
     expect(msg).toMatchObject({ t: "events", after: 1, upTo: 3 });
     expect(msg?.t === "events" && msg.events.map((e) => e.seq)).toEqual([2]);
+  });
+
+  it("reads an untick with a date, with none, and from before the date existed", () => {
+    const e = (payload: object) => ({
+      seq: 2,
+      type: "item.reopened",
+      actorId: "maya",
+      commandId: null,
+      at: "2026-10-15T09:00:00.000Z",
+      payload,
+    });
+    const base = { itemId: "01HZZZZZZZZZZZZZZZZZZZZZZZ", on: "2026-10-15", messageId: null };
+    for (const dueOn of ["2026-10-14", null, undefined]) {
+      const m = parseServerMessage({ t: "events", after: 1, upTo: 2, events: [e({ ...base, dueOn })] });
+      expect(m?.t === "events" && m.events).toHaveLength(1);
+    }
   });
 
   it("returns null for something that isn't a message", () => {

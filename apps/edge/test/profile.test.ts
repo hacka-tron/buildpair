@@ -22,6 +22,24 @@ describe("profile", () => {
     });
   });
 
+  it("refuses a profile change that names someone else, with words the person can act on", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const jordan = await signIn(`jordan-${newId()}@example.com`);
+    const mayaId = ((await (await maya.get("/me")).json()) as { id: string }).id;
+    const res = await jordan.post(`/api/auth/update-user?as=${mayaId}`, { name: "Not Jordan" });
+    expect(res.status).toBe(401);
+    const body = (await res.json()) as { code: string; message: string; error: string };
+    expect(body.code).toBe("other_person");
+    expect(body.message).toBe(body.error);
+    expect(body.message).toContain("Someone else is signed in");
+    const session = (await (await jordan.get("/api/auth/get-session")).json()) as { user: { name: string } };
+    expect(session.user.name).not.toBe("Not Jordan");
+    // The right name, no name (earlier app versions) and an empty name that matches nobody.
+    expect((await maya.post(`/api/auth/update-user?as=${mayaId}`, { building: "A" })).status).toBe(200);
+    expect((await maya.post("/api/auth/update-user", { building: "B" })).status).toBe(200);
+    expect((await maya.post("/api/auth/update-user?as=", { building: "C" })).status).toBe(401);
+  });
+
   it.each<[Record<string, unknown>, string]>([
     [{ name: "x".repeat(81) }, "name"],
     [{ building: "x".repeat(141) }, "building"],

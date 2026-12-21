@@ -1,4 +1,5 @@
 import type { SpaceColor } from "@buildpair/protocol";
+import { createContext, useContext } from "react";
 
 /** Buildpair design tokens (Margin Notes direction), in a light and a dark palette. */
 const LIGHT = {
@@ -50,18 +51,23 @@ const DARK: typeof LIGHT = {
 export type Palette = typeof LIGHT;
 export type Scheme = "light" | "dark";
 
-/**
- * The palette in use. Screens read it as they render; the root layout calls `useScheme` and redraws
- * everything when the device switches between light and dark.
- */
-export const colors: Palette = { ...LIGHT };
-let current: Scheme = "light";
+export const PALETTES: Record<Scheme, Palette> = { light: LIGHT, dark: DARK };
 
-export function setScheme(scheme: Scheme) {
-  if (scheme === current) return;
-  current = scheme;
-  Object.assign(colors, scheme === "dark" ? DARK : LIGHT);
+/** `?theme=dark` or `?theme=light` in a query string wins over the device setting; anything else is ignored. */
+export function pickScheme(device: string | null | undefined, search = ""): Scheme {
+  const forced = new URLSearchParams(search).get("theme");
+  if (forced === "dark" || forced === "light") return forced;
+  return device === "dark" ? "dark" : "light";
 }
+
+/**
+ * The palette in use. The root layout provides it, so a change of theme re-renders only the components that
+ * read it and nothing is remounted (typed text, open sheets and scroll positions stay). There is no global
+ * `colors` to import: the only way to get a color is this hook, which is what makes a new component right.
+ */
+const PaletteContext = createContext<Palette>(LIGHT);
+export const PaletteProvider = PaletteContext.Provider;
+export const useColors = () => useContext(PaletteContext);
 
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
 export const radius = { chip: 8, control: 10, card: 12, sheet: 16 } as const;

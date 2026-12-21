@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Modal, Pressable, Text, TextInput, View } from "react-native";
 import { authClient } from "../lib/auth";
 import { useSpaces, useSpaceViews } from "../lib/spaces";
-import { colors, space } from "../lib/theme";
+import { space, useColors } from "../lib/theme";
 import { Icon, type IconName, SpaceTile } from "./kit";
 
 interface Command {
@@ -20,6 +20,7 @@ const go = (path: Parameters<typeof router.push>[0]) => () => router.push(path);
 
 /** ⌘K / Ctrl K: jump anywhere and run the common actions, from the keyboard. Wide screens on the web. */
 export function CommandPalette() {
+  const colors = useColors();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);

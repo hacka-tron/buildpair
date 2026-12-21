@@ -54,6 +54,10 @@ try {
   await maya.getByText(/\(you\)/).waitFor(); // the space has loaded
   await maya.getByPlaceholder("+ Add to Life").fill("Pick up kids");
   await maya.getByPlaceholder("+ Add to Life").press("Enter");
+  // The box reads a repeat from the words, and the new to-do keeps it.
+  await maya.getByPlaceholder("+ Add to Life").fill("Water plants every 3 days");
+  await maya.getByPlaceholder("+ Add to Life").press("Enter");
+  await maya.getByLabel("Every 3 days").waitFor();
   await maya.getByText("Invite", { exact: true }).click();
   await maya.getByText("Make an invite link").click();
   const link = await maya.getByText(/buildpair\.app\/join\//).textContent();
@@ -131,6 +135,42 @@ try {
   const again = await signInAgain(browser, `maya-${stamp}@example.com`, PASSWORD);
   await again.getByText("Life").first().waitFor();
   await signInAgain(browser, "bagel", "bagel");
+  // New people arrive by a link: opened signed out, the account made on the way, and the request still goes out.
+  const kimEmail = `kim-${stamp}@example.com`;
+  const kim = await open(browser, "kim");
+  await kim.goto(`${WEB}/join/${token}`);
+  await kim.getByText("New here? Make an account").click();
+  await kim.getByPlaceholder("Maya Chen").fill("kim");
+  await kim.getByPlaceholder("you@example.com").fill(kimEmail);
+  await kim.getByPlaceholder("At least 8 characters").fill(PASSWORD);
+  await kim.getByText("Make my account").click();
+  await kim.getByPlaceholder("123456").fill(OTP);
+  await kim.getByText("Confirm and sign in").click();
+  await kim.getByText(/You asked to join Life/).waitFor();
+  await maya.goto(`${WEB}/spaces/${spaceId}`);
+  await maya.getByText(/Invite · 1 waiting/).waitFor();
+  // Used once: the way on from the request leaves no token behind.
+  await kim.getByText("Go to your spaces").click();
+  await kim.getByText("Spaces", { exact: true }).waitFor();
+  if (new URL(kim.url()).search) throw new Error(`the token stayed in the address: ${kim.url()}`);
+  await kim.reload();
+  await kim.getByText("Spaces", { exact: true }).waitFor();
+  // Nor does the join screen itself: her session ends on it, and the next person here asks for nothing.
+  await kim.goto(`${WEB}/join/${token}`);
+  await kim.getByText(/You asked to join Life/).waitFor();
+  const otherTab = await kim.context().newPage();
+  await otherTab.goto(WEB);
+  await otherTab.getByText("Sign out", { exact: true }).click();
+  await kim.getByText("New here? Make an account").click();
+  await kim.getByPlaceholder("Maya Chen").fill("leo");
+  await kim.getByPlaceholder("you@example.com").fill(`leo-${stamp}@example.com`);
+  await kim.getByPlaceholder("At least 8 characters").fill(PASSWORD);
+  await kim.getByText("Make my account").click();
+  await kim.getByPlaceholder("123456").fill(OTP);
+  await kim.getByText("Confirm and sign in").click();
+  await kim.getByText("Spaces", { exact: true }).waitFor();
+  await maya.reload();
+  await maya.getByText(/Invite · 1 waiting/).waitFor();
   console.log(
     "E2E passed: sign-up, password sign-in, the test account, space, invite, live chat, reactions, completion lines and updates work.",
   );

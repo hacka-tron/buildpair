@@ -4,11 +4,11 @@ import type { Change } from "@buildpair/sync";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { ApiError, moveItem } from "../lib/api";
-import { dueLabel } from "../lib/format";
+import { dueLabel, personName } from "../lib/format";
 import { leaveStep, NOTES_MAX, type NotesState, settleNotes, startNotes, startSave } from "../lib/notes";
 import { dispatchChange, useSpaces } from "../lib/spaces";
-import { colors, radius, space } from "../lib/theme";
-import { deleteItem, toggle } from "../lib/ticks";
+import { radius, space, useColors } from "../lib/theme";
+import { deleteItem, skipItem, toggle } from "../lib/ticks";
 import { usePendingIds } from "../lib/use-space";
 import { ItemRow, Sheet, Tag } from "./kit";
 import { type Schedule, SchedulePanel } from "./schedule";
@@ -46,6 +46,7 @@ export function ItemSheet(props: {
   /** Applies a change; returns why it didn't happen, or null. */
   apply: (change: Change) => string | null;
 }) {
+  const colors = useColors();
   const { item, view } = props;
   const [mode, setMode] = useState<Mode>(props.startInEdit ? "edit" : null);
   const [text, setText] = useState("");
@@ -83,7 +84,7 @@ export function ItemSheet(props: {
   const doneToday = (live.kind === "habit" || Boolean(live.repeat)) && live.doneOn.includes(props.today);
   const skippedToday = live.skippedOn.includes(props.today);
   const steps = Object.values(view?.items ?? {}).filter((i) => i.parentId === live.id);
-  const owner = view?.members[live.ownerId]?.name ?? "Someone";
+  const owner = view ? personName(view, live.ownerId) : "Someone";
 
   const run = (change: Change, after?: () => void) => {
     const problem = props.apply(change);
@@ -167,8 +168,12 @@ export function ItemSheet(props: {
   const confirm = () => {
     if (!readyToLeave()) return;
     const reason = text.trim() || null;
-    if (mode === "skip")
-      run({ type: "item.skip", payload: { itemId: live.id, on: props.today, reason } }, props.onClose);
+    if (mode === "skip") {
+      const problem = skipItem(live, props.today, reason, props.apply);
+      if (problem) return setError(problem);
+      setError("");
+      props.onClose();
+    }
     if (mode === "wont") run({ type: "item.wont", payload: { itemId: live.id, reason } }, props.onClose);
     if (mode === "update" && reason)
       run({ type: "item.update", payload: { itemId: live.id, body: reason } }, props.onClose);
@@ -503,6 +508,7 @@ export function ItemSheet(props: {
 }
 
 function LinkButton(props: { label: string; onPress: () => void; danger?: boolean }) {
+  const colors = useColors();
   return (
     <Pressable
       onPress={props.onPress}
@@ -538,6 +544,7 @@ function describe(item: Item, steps: Item[], today: string): string {
 
 /** Change the title and schedule. Habits change how often; to-dos and goals change their day. */
 function EditItem(props: { item: Item; onCancel: () => void; apply: (change: Change) => void }) {
+  const colors = useColors();
   const { item } = props;
   const [title, setTitle] = useState(item.title);
   const [schedule, setSchedule] = useState<Schedule>({

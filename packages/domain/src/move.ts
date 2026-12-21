@@ -61,6 +61,7 @@ export function leavesWith(event: SpaceEvent, ids: ReadonlySet<string>, keepLine
     case "item.edited":
     case "item.completed":
     case "item.skipped":
+    case "item.unskipped":
     case "item.wont":
     case "item.reopened":
       return ids.has(event.payload.itemId);
@@ -88,7 +89,11 @@ export function forgetPlan(
 ): { drop: number[]; rewrite: SpaceEvent[] } {
   const gone = new Set<string>();
   for (const e of log) {
-    if (e.type === "item.reopened" && ids.has(e.payload.itemId) && e.payload.messageId)
+    if (
+      (e.type === "item.reopened" || e.type === "item.unskipped") &&
+      ids.has(e.payload.itemId) &&
+      e.payload.messageId
+    )
       gone.add(e.payload.messageId);
     if (
       !keepLines &&
@@ -98,12 +103,23 @@ export function forgetPlan(
     )
       gone.add(e.payload.message.id);
   }
+  // An item's latest visibility change stays, as IDs only, when it was "went private", so a device that was
+  // offline still removes the item.
+  const latest = new Map<string, SpaceEvent>();
+  for (const e of log)
+    if (e.type === "item.visibility") for (const id of e.payload.itemIds) if (ids.has(id)) latest.set(id, e);
   const drop: number[] = [];
   const rewrite: SpaceEvent[] = [];
   for (const e of log) {
     if (e.type === "item.visibility" && e.payload.itemIds.some((id) => ids.has(id))) {
-      const itemIds = e.payload.itemIds.filter((id) => !ids.has(id));
+      const private_ = e.payload.visibility === "owner";
+      const itemIds = e.payload.itemIds.filter((id) => !ids.has(id) || (private_ && latest.get(id) === e));
       if (itemIds.length === 0) drop.push(e.seq);
+      else if (private_)
+        rewrite.push({
+          ...e,
+          payload: { itemIds, visibility: "owner", items: [], messages: [], reactions: {} },
+        });
       else {
         const messages = e.payload.messages.filter(
           (m) => !gone.has(m.id) && !(m.itemId && ids.has(m.itemId) && !keepLines),
@@ -129,4 +145,35 @@ export function forgetPlan(
     else if (e.type !== "message.posted" && leavesWith(e, ids, true)) drop.push(e.seq);
   }
   return { drop, rewrite };
+}
+
+/**
+ * The chat lines (and reactions on them) that leave with a private item, in log order. A move that is
+ * refused hands them back so nothing is lost. Lines a reopen had already taken back are not among them.
+ */
+export function privateLines(log: readonly SpaceEvent[], ids: ReadonlySet<string>): SpaceEvent[] {
+  const kept = new Set(forgetPlan(log, ids, true).drop);
+  const all = new Set(forgetPlan(log, ids, false).drop);
+  return log.filter(
+    (e) =>
+      all.has(e.seq) && !kept.has(e.seq) && (e.type === "message.posted" || e.type === "reaction.toggled"),
+  );
+}
+
+/**
+ * Saved chat lines and reactions with everything of one person taken out, for when they delete their
+ * account while the lines wait: what they did, what they wrote, nudges to them, and reactions on their lines.
+ */
+export function withoutPersonLines(events: readonly SpaceEvent[], userId: string): SpaceEvent[] {
+  const theirs = new Set<string>();
+  for (const e of events)
+    if (e.type === "message.posted" && (e.actorId === userId || e.payload.message.authorId === userId))
+      theirs.add(e.payload.message.id);
+  return events.filter((e) => {
+    if (e.actorId === userId) return false;
+    if (e.type === "message.posted")
+      return !theirs.has(e.payload.message.id) && e.payload.message.targetId !== userId;
+    if (e.type === "reaction.toggled") return e.payload.userId !== userId && !theirs.has(e.payload.messageId);
+    return true;
+  });
 }

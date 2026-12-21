@@ -1,27 +1,43 @@
-import { router, useLocalSearchParams } from "expo-router";
+import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
-import { Button, Screen, styles } from "../../components/ui";
+import { Button, Screen, useStyles } from "../../components/ui";
 import { acceptInvite } from "../../lib/api";
+import { inviteOpened } from "../../lib/invite";
 import { refreshSpaces } from "../../lib/spaces";
-import { colors, space } from "../../lib/theme";
+import { space, useColors } from "../../lib/theme";
+
+/** Takes the token's place in the address once the owner has been asked. */
+const ASKED = "asked";
 
 /** buildpair.app/join/<token>: asks to join the space, or opens it if you're already in. */
 export default function Join() {
+  const colors = useColors();
+  const styles = useStyles();
   const { token } = useLocalSearchParams<{ token: string }>();
   const [error, setError] = useState("");
   const [asked, setAsked] = useState("");
 
   useEffect(() => {
+    if (token === ASKED) return;
+    setAsked("");
+    setError("");
+    inviteOpened(token);
     acceptInvite(token)
       .then(({ spaceId, spaceName, status }) => {
-        if (status === "requested") return setAsked(spaceName);
+        if (status === "requested") {
+          setAsked(spaceName);
+          // Used now. Left in the address, it would ask again on a reload, or for whoever signs in here next.
+          router.setParams({ token: ASKED });
+          return;
+        }
         void refreshSpaces();
         router.replace({ pathname: "/spaces/[id]", params: { id: spaceId } });
       })
       .catch((e: Error) => setError(e.message));
   }, [token]);
 
+  if (token === ASKED && !asked) return <Redirect href="/" />;
   return (
     <Screen>
       <View

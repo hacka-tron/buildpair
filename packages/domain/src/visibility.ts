@@ -17,13 +17,15 @@ export function canSee(state: SpaceState, userId: UserId, event: SpaceEvent): bo
       return visibleTo(state, userId, event.payload.item.id);
     case "item.completed":
     case "item.skipped":
+    case "item.unskipped":
     case "item.wont":
     case "item.reopened":
     case "item.edited":
       return visibleTo(state, userId, event.payload.itemId);
     case "item.visibility":
-      // Going private carries only IDs, so everyone gets it and drops the items. Going shared carries
-      // the items, so it goes only to people who may see them now.
+      // Going private carries only IDs. Here everyone may get it, and a catch-up then keeps it from people
+      // who joined after it (`eventsAfter` in the room). Going shared carries the items,
+      // so it goes only to people who may see them now.
       return event.payload.visibility === "owner" || visibleTo(state, userId, event.payload.itemIds[0]);
     case "item.moved":
     case "item.deleted":
@@ -53,5 +55,17 @@ export function viewFor(state: SpaceState, userId: UserId): SpaceState {
   const messages = state.messages.filter((m) => !m.itemId || !gone.has(m.itemId));
   const kept = new Set(messages.map((m) => m.id));
   const reactions = Object.fromEntries(Object.entries(state.reactions).filter(([id]) => kept.has(id)));
-  return { ...state, items, messages, reactions };
+  // Taking back a tick or a skip carries its date and chat line in the event, and only the owner can send
+  // either, so these records can go. `rolledFrom` stays: an untick from before it carried its date still reads
+  // it, and a long log arrives in batches that can end while the item is private.
+  const records = (all: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(all).filter(([id]) => !gone.has(id)));
+  return {
+    ...state,
+    tickLines: records(state.tickLines) as typeof state.tickLines,
+    skippedFrom: records(state.skippedFrom) as typeof state.skippedFrom,
+    items,
+    messages,
+    reactions,
+  };
 }

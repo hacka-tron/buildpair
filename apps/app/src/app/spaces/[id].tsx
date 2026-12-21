@@ -42,18 +42,19 @@ import { block, unblock, useBlocked } from "../../lib/blocks";
 import { effectFor } from "../../lib/celebrate";
 import { runs } from "../../lib/chat";
 import { chatBox } from "../../lib/chat-box";
-import { ago, dueLabel, localToday, peopleLine } from "../../lib/format";
+import { ago, dueLabel, localToday, peopleLine, personName } from "../../lib/format";
 import { nudgeLine } from "../../lib/nudge";
 import { onRequestsChanged } from "../../lib/request-notices";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
 import { sparkFor, sparkLabel } from "../../lib/spark";
 import { nudgeFor } from "../../lib/supporting";
-import { colors, radius, space } from "../../lib/theme";
+import { radius, space, useColors } from "../../lib/theme";
 import { deleteItem, notify, toggle, useHeld, useHidden } from "../../lib/ticks";
 import { markRead, useReadPositions } from "../../lib/unread";
 import { useSpace } from "../../lib/use-space";
 
 export default function SpaceScreen() {
+  const colors = useColors();
   const {
     id,
     item: itemParam,
@@ -115,7 +116,7 @@ export default function SpaceScreen() {
   const [person, setPerson] = useState<{ userId: string; messageId?: string } | null>(null);
   const [peopleOpen, setPeopleOpen] = useState(false);
 
-  const nameOf = (uid: string) => (uid === userId ? "You" : (view.members[uid]?.name ?? "Someone"));
+  const nameOf = (uid: string) => (uid === userId ? "You" : personName(view, uid));
   const members = Object.values(view.members);
   const others = members.filter((m) => m.userId !== userId);
   const items = useMemo(() => Object.values(view.items).filter((i) => !i.parentId), [view.items]);
@@ -158,6 +159,7 @@ export default function SpaceScreen() {
         dueOn: p.dueOn,
         dueTime: p.dueTime,
         timesPerWeek: p.timesPerWeek,
+        repeat: p.repeat,
       },
     });
   };
@@ -261,7 +263,7 @@ export default function SpaceScreen() {
           spaceId={id}
           userId={person.userId}
           messageId={person.messageId}
-          name={view.members[person.userId]?.name ?? "Someone"}
+          name={personName(view, person.userId)}
           member={Boolean(view.members[person.userId])}
           isOwner={isOwner}
           blocked={blocked.has(person.userId)}
@@ -569,6 +571,7 @@ function ItemsPanel(props: {
   wide: boolean;
   selectionFor: (item: Item) => { active: boolean; selected: boolean; onSelect?: () => void };
 }) {
+  const colors = useColors();
   const [open, setOpen] = useState(true);
   const [showDone, setShowDone] = useState(false);
   const [title, setTitle] = useState("");
@@ -679,6 +682,7 @@ function People(props: {
   onInvite: () => void;
   onPerson: (userId: string) => void;
 }) {
+  const colors = useColors();
   const me = props.members.find((m) => m.userId === props.userId);
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState("");
@@ -774,6 +778,7 @@ function PersonSheet(props: {
   wide: boolean;
   onClose: () => void;
 }) {
+  const colors = useColors();
   const [mode, setMode] = useState<null | "report">(props.messageId ? "report" : null);
   const [reason, setReason] = useState<ReportReason | null>(null);
   const [note, setNote] = useState("");
@@ -961,6 +966,7 @@ function Chat(props: {
   onSend: (body: string) => boolean;
   onTyping: () => void;
 }) {
+  const colors = useColors();
   const [draft, setDraft] = useState("");
   const [picker, setPicker] = useState<string | null>(null);
   const nudge = useMemo(() => nudgeFor(props.view, props.userId), [props.view, props.userId]);
@@ -1081,13 +1087,13 @@ function Chat(props: {
               itemTitle={r.message.itemId ? props.view.items[r.message.itemId]?.title : undefined}
               author={props.nameOf(r.message.authorId)}
               nameOf={props.nameOf}
-              authorName={props.view.members[r.message.authorId]?.name ?? "Someone"}
+              authorName={personName(props.view, r.message.authorId)}
               pending={props.pendingIds.has(r.message.id)}
               nudge={
                 r.message.kind === "nudge" && r.message.targetId
                   ? nudgeLine({
                       // Real names on every screen, so the ending ("and owes them a coffee") reads right.
-                      author: props.view.members[r.message.authorId]?.name ?? "Someone",
+                      author: personName(props.view, r.message.authorId),
                       target: props.view.members[r.message.targetId]?.name ?? "someone",
                       ending: props.view.endings[r.message.targetId],
                       targetBlocked: props.blocked.has(r.message.targetId),
@@ -1247,6 +1253,7 @@ function MessageRow(props: {
   /** "You" or a person's name, for who reacted. */
   nameOf: (userId: string) => string;
 }) {
+  const colors = useColors();
   const { message: m } = props;
   const [hovered, setHovered] = useState(false);
   // The bar lingers a moment after the pointer leaves, so moving onto it (or across a gap) doesn't lose it.
@@ -1628,6 +1635,7 @@ function InviteSheet(props: {
   wide: boolean;
   onClose: () => void;
 }) {
+  const colors = useColors();
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
