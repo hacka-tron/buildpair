@@ -182,7 +182,7 @@ export const pastMemberships = sqliteTable(
       .references(() => user.id, { onDelete: "cascade" }),
     leftAt: integer("left_at", { mode: "timestamp_ms" }).notNull(),
   },
-  (t) => [primaryKey({ columns: [t.spaceId, t.userId] })],
+  (t) => [primaryKey({ columns: [t.spaceId, t.userId] }), index("past_memberships_user_idx").on(t.userId)],
 );
 
 /**
@@ -207,7 +207,23 @@ export const listings = sqliteTable(
     people: integer("people").notNull(),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
   },
-  (t) => [index("listings_updated_idx").on(t.updatedAt)],
+  (t) => [index("listings_updated_idx").on(t.updatedAt), index("listings_owner_idx").on(t.ownerId)],
+);
+
+/**
+ * Each offer someone made on Discover in the last day, for the daily limit. Only the person and the time:
+ * which space or what they wrote is not kept, and an answered, expired or withdrawn offer still counts. Rows
+ * over a day old are deleted whenever someone offers. Go with the account.
+ */
+export const offers = sqliteTable(
+  "offers",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [index("offers_user_idx").on(t.userId, t.createdAt), index("offers_created_idx").on(t.createdAt)],
 );
 
 /** Counts kept as things happen, for profiles. */
