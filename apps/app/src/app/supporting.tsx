@@ -9,11 +9,12 @@ import { useBlocked } from "../lib/blocks";
 import { ago } from "../lib/format";
 import { useSpaces, useSpaceViews } from "../lib/spaces";
 import { checkIns, supportedRows } from "../lib/supporting";
-import { colors, space } from "../lib/theme";
+import { space, useColors } from "../lib/theme";
 import { useUnread } from "../lib/unread";
 
 /** Spaces other people share with you, and who could use a check-in. */
 export default function Supporting() {
+  const colors = useColors();
   const wide = useWide();
   const { data: session } = authClient.useSession();
   const userId = session?.user.id ?? "";

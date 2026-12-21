@@ -4,7 +4,7 @@ import { Wordmark } from "../components/kit";
 import { useWide } from "../components/shell";
 import { Button, ErrorText, Field, LegalLinks, Screen } from "../components/ui";
 import { authClient } from "../lib/auth";
-import { colors, space } from "../lib/theme";
+import { space, useColors } from "../lib/theme";
 
 type Step = "sign-in" | "sign-up" | "confirm" | "forgot" | "reset";
 
@@ -24,6 +24,7 @@ function plain(error: { code?: string; message?: string } | null, fallback: stri
 }
 
 export default function SignIn() {
+  const colors = useColors();
   const wide = useWide();
   const [step, setStep] = useState<Step>("sign-in");
   const [name, setName] = useState("");

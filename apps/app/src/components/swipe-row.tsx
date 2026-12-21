@@ -22,7 +22,7 @@ import {
   swipeAllowed,
   watchSwipeAllowed,
 } from "../lib/swipe";
-import { colors, radius, space } from "../lib/theme";
+import { radius, space, useColors } from "../lib/theme";
 
 // Starting a drag in the outer few points would fight the phone's own back swipe from either edge. One
 // object for every render, because a new one makes the library rebuild the gesture.
@@ -56,6 +56,7 @@ export function SwipeRow(props: {
   background?: string;
   children: React.ReactNode;
 }) {
+  const colors = useColors();
   const swipe = useRef<SwipeableMethods>(null);
   const box = useRef<ComponentRef<typeof View>>(null);
   const rect = useRef<{ x: number; y: number; width: number; height: number } | null>(null);

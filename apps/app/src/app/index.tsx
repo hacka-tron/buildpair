@@ -27,7 +27,7 @@ import { localToday, longDate } from "../lib/format";
 import { useShortcuts } from "../lib/shortcuts";
 import { applyChange, useSpaces, useSpaceViews } from "../lib/spaces";
 import { TEMPLATES, type Template } from "../lib/templates";
-import { colors, radius, space } from "../lib/theme";
+import { radius, space, useColors } from "../lib/theme";
 import { deleteItem, isTicked, notify, toggle, useHeld, useHidden } from "../lib/ticks";
 
 /**
@@ -72,6 +72,7 @@ const doneOnDay = (item: Item, today: string) =>
 const skippedToday = (item: Item, today: string) => item.skippedOn.includes(today);
 
 export default function Today() {
+  const colors = useColors();
   const wide = useWide();
   const today = localToday();
   const { data: session } = authClient.useSession();
@@ -457,6 +458,7 @@ function metaFor(item: Item, today: string, view: SpaceState | undefined) {
 }
 
 function FirstRun() {
+  const colors = useColors();
   return (
     <Card style={{ paddingVertical: space.xl, gap: space.md, marginTop: space.lg }}>
       <Text style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>Start with a space</Text>
@@ -497,6 +499,7 @@ function QuickAdd(props: {
   /** Creates a template's goal and steps (or habit) in a space; returns why not, or null. */
   onTemplate: (spaceId: string, template: Template) => string | null;
 }) {
+  const colors = useColors();
   const today = localToday();
   const [text, setText] = useState("");
   const [spaceId, setSpaceId] = useState<string | null>(null);
