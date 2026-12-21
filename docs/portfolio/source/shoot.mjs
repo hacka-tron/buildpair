@@ -97,14 +97,7 @@ const jobs = [
   shot("phone-supporting", PHONE, "/supporting"),
   shot("phone-discover", PHONE, "/discover"),
   shot("app-phone-activity", PHONE, "/activity"),
-  shot("phone-profile", PHONE, "/profile", {
-    act: async (p) => {
-      await p
-        .getByPlaceholder("Ledgerly, invoicing for freelancers")
-        .fill("Tidepool, a sailing log for beginners");
-      await p.waitForTimeout(300);
-    },
-  }),
+  shot("phone-profile", PHONE, "/profile"),
   shot("app-phone-space-dark", PHONE, ship, { scheme: "dark" }),
   shot("app-phone-today-dark", PHONE, "/", { scheme: "dark" }),
   shot("app-desktop-space-dark", DESK, ship, { scheme: "dark" }),

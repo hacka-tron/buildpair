@@ -59,11 +59,11 @@ Not built yet are Jira and other tool sync, a shared focus timer, reminders, pus
 
 **A pipeline that treats every pull request like production.** Each pull request gets its own API Worker, its own Durable Objects, its own D1 database and a preview web app, then a cleanup job removes them when the pull request closes. Merges deploy to staging automatically. Production deploys only when a release is published and approved, and secrets flow from GitHub environments to the Workers with nothing set by hand.
 
-**Email that cannot be abused.** Confirmation and reset codes belong to the device that asked for them, with a limited number of tries and a short life. Password tries are counted exactly per account, and the staging and preview environments can limit sign-up to a list of emails (the list is built and currently switched off).
+**Email codes with limits.** Confirmation and reset codes belong to the device that asked for them, with a limited number of tries and a short life. Password tries are counted exactly per account.
 
 ## Quality
 
-- 1,068 automated tests pass in the latest `pnpm check` run. They cover the domain rules (245), the protocol (117), the sync engine (17), the landing page worker (12), the API (394) and the app (283). API tests run inside the real Workers runtime.
+- More than 1,000 automated tests cover the domain rules, the protocol, the sync engine, the landing page worker, the API and the app. API tests run inside the real Workers runtime.
 - Two browser test scripts run on every pull request. One has two people sign in, create and join a space, chat live, react and see a completion line appear, and also scrolls and swipes on a phone. The other covers sign-up from the landing page on desktop and mobile.
 - Lint, type checks and a secret scan run on every pull request, and CodeQL scans the code on pushes, pull requests and every week.
 

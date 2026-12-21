@@ -244,5 +244,19 @@ for (const [who, id, symbol] of [
 ])
   await who.run(id, "space.edit", { symbol });
 
+// Maya says what she is building, and her supporters give her compliments.
+await maya.call("/api/auth/update-user", {
+  method: "POST",
+  body: { building: "Tidepool, a sailing log for beginners" },
+});
+for (const [who, tag] of [
+  [jordan, "honest"],
+  [priya, "keeps_me_going"],
+  [sam, "keeps_me_going"],
+  [jordan, "friendly"],
+  [sam, "great_advice"],
+])
+  await who.call(`/people/${maya.id}/compliments`, { method: "POST", body: { tag, on: true } });
+
 const out = { maya: maya.email, password: PASSWORD, tag: TAG, shipId: ship, lifeId: life };
 console.log(JSON.stringify(out));
