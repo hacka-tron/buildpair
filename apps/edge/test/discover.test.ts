@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
 import { describe, expect, it } from "vitest";
+import { MAY_BLOCK } from "../src/app";
 import { type Client, command, join, PASSWORD, signIn } from "./helpers";
 
 type Listing = {
@@ -363,25 +364,14 @@ describe("card 146: the offer limit", () => {
 
 describe("card 247: looking people up when blocking", () => {
   it("has no full table scan left in the check", async () => {
-    const plan = await env.DB.prepare(
-      `EXPLAIN QUERY PLAN
-       WITH ties AS (
-         SELECT space_id, user_id FROM memberships WHERE user_id IN (?1, ?2)
-         UNION SELECT space_id, user_id FROM past_memberships WHERE user_id IN (?1, ?2)
-       )
-       SELECT 1 AS ok WHERE
-         EXISTS (SELECT 1 FROM ties a JOIN ties b ON b.space_id = a.space_id WHERE a.user_id = ?1 AND b.user_id = ?2)
-         OR EXISTS (SELECT 1 FROM memberships o JOIN join_requests r ON r.space_id = o.space_id AND r.user_id = ?2 WHERE o.user_id = ?1 AND o.role = 'owner')
-         OR EXISTS (SELECT 1 FROM listings WHERE owner_id = ?2)
-         OR EXISTS (SELECT 1 FROM blocks WHERE blocker_id = ?1 AND blocked_id = ?2)`,
-    )
+    const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN ${MAY_BLOCK}`)
       .bind("a", "b")
       .all<{ detail: string }>();
     // "SCAN a" reads the two people's own rows, which the query just collected through the indexes. No
     // table is read whole.
     const scans = plan.results
       .map((r) => r.detail)
-      .filter((d) => /^SCAN (memberships|past_memberships|listings|join_requests|blocks)\b/.test(d));
+      .filter((d) => d.startsWith("SCAN ") && !["SCAN a", "SCAN CONSTANT ROW"].includes(d));
     expect(scans).toEqual([]);
     const details = plan.results.map((r) => r.detail).join("\n");
     expect(details).toContain("past_memberships_user_idx");
