@@ -1103,10 +1103,14 @@ app.post("/spaces/:id/members/:userId/remove", async (c) => {
   if (!(await isMember(c.env, spaceId, c.get("userId"))))
     return c.json(err("not_found", "Space not found."), 404);
   const db = drizzle(c.env.DB);
-  // Someone with no tie to this space (not in it, never was, not waiting to join) gets "not found" and
-  // nothing is written, so no record of them is made and an ID can't be used to probe for accounts.
-  if (!(await knownToSpace(c.env, spaceId, target)))
-    return c.json(err("not_found", "That person isn't in this space."), 404);
+  // Someone with no tie to this space (not in it, never was, not waiting to join) is never written down. The
+  // owner is told "not found". Anyone else gets the usual "ok", the same for an ID with no account.
+  if (!(await knownToSpace(c.env, spaceId, target))) {
+    if ((await roleIn(c.env, spaceId, c.get("userId"))) === "owner")
+      return c.json(err("not_found", "That person isn't in this space."), 404);
+    // Not the owner's call, so the answer is today's whatever the ID is, and nothing is written.
+    return c.json({ ok: true });
+  }
   // Recorded first, so deleting their account later still reaches this room. It is never undone: a spare
   // row only sends account deletion to a room that has nothing of theirs, which does nothing.
   await db
@@ -1319,43 +1323,25 @@ app.post("/me/blocks", async (c) => {
   return c.json({ ok: true });
 });
 
-/** Whether `me` shares, or once shared, a space with `them`, or `them` has asked to join a space `me` owns. */
+/**
+ * Whether `me` may block `them`: they share or once shared a space, they asked to join a space `me` owns, `me`
+ * asked to join a space they own, or they own a space listed in Discover. Their ID is already visible to `me`
+ * in each case, so saying yes tells nothing new.
+ */
 async function mayBlock(env: Env, me: string, them: string): Promise<boolean> {
-  const db = drizzle(env.DB);
-  const mine = db.select({ id: memberships.spaceId }).from(memberships).where(eq(memberships.userId, me));
-  const minePast = db
-    .select({ id: pastMemberships.spaceId })
-    .from(pastMemberships)
-    .where(eq(pastMemberships.userId, me));
-  const owned = db.select({ id: spaces.id }).from(spaces).where(eq(spaces.ownerId, me));
-  const rows = await Promise.all([
-    db
-      .select({ id: memberships.spaceId })
-      .from(memberships)
-      .where(and(eq(memberships.userId, them), inArray(memberships.spaceId, mine)))
-      .get(),
-    db
-      .select({ id: memberships.spaceId })
-      .from(memberships)
-      .where(and(eq(memberships.userId, them), inArray(memberships.spaceId, minePast)))
-      .get(),
-    db
-      .select({ id: pastMemberships.spaceId })
-      .from(pastMemberships)
-      .where(and(eq(pastMemberships.userId, them), inArray(pastMemberships.spaceId, mine)))
-      .get(),
-    db
-      .select({ id: pastMemberships.spaceId })
-      .from(pastMemberships)
-      .where(and(eq(pastMemberships.userId, them), inArray(pastMemberships.spaceId, minePast)))
-      .get(),
-    db
-      .select({ id: joinRequests.spaceId })
-      .from(joinRequests)
-      .where(and(eq(joinRequests.userId, them), inArray(joinRequests.spaceId, owned)))
-      .get(),
-  ]);
-  return rows.some(Boolean);
+  const row = await env.DB.prepare(
+    `WITH ties AS (
+       SELECT space_id, user_id FROM memberships UNION SELECT space_id, user_id FROM past_memberships
+     )
+     SELECT 1 AS ok WHERE
+       EXISTS (SELECT 1 FROM ties a JOIN ties b ON b.space_id = a.space_id WHERE a.user_id = ?1 AND b.user_id = ?2)
+       OR EXISTS (SELECT 1 FROM join_requests r JOIN spaces s ON s.id = r.space_id WHERE r.user_id = ?2 AND s.owner_id = ?1)
+       OR EXISTS (SELECT 1 FROM join_requests r JOIN spaces s ON s.id = r.space_id WHERE r.user_id = ?1 AND s.owner_id = ?2)
+       OR EXISTS (SELECT 1 FROM listings WHERE owner_id = ?2)`,
+  )
+    .bind(me, them)
+    .first();
+  return Boolean(row);
 }
 
 app.post("/me/blocks/:userId/remove", async (c) => {

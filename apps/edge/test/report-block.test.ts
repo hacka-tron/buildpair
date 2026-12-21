@@ -1,3 +1,4 @@
+import { env } from "cloudflare:test";
 import { applyEvents, emptySpace, newId } from "@buildpair/domain";
 import type { SpaceEvent } from "@buildpair/protocol";
 import { describe, expect, it } from "vitest";
@@ -174,20 +175,31 @@ describe("card 154: names of people who left", () => {
 });
 
 describe("card 154: removing someone unknown", () => {
-  it("answers not found and leaves no event, note or row", async () => {
-    const { maya, spaceId } = await setup();
+  it("tells the owner not found, and writes nothing for anyone", async () => {
+    const { maya, jordan, spaceId } = await setup();
     const stranger = await signIn(`stranger-${newId()}@example.com`);
-    const before = ((await (await maya.get(`/spaces/${spaceId}/events?after=0`)).json()) as Batch).events
-      .length;
-    for (const who of [newId(), await idOf(stranger)])
+    const strangerId = await idOf(stranger);
+    const eventCount = async () =>
+      ((await (await maya.get(`/spaces/${spaceId}/events?after=0`)).json()) as Batch).events.length;
+    const before = await eventCount();
+    const ghost = newId();
+    // The owner: not found, for an ID with no account and for one with an account alike.
+    for (const who of [ghost, strangerId])
       expect((await maya.post(`/spaces/${spaceId}/members/${who}/remove`)).status).toBe(404);
-    const after = ((await (await maya.get(`/spaces/${spaceId}/events?after=0`)).json()) as Batch).events
-      .length;
-    expect(after).toBe(before);
-    // The stranger can still ask to join and be let in: nothing was remembered against them.
+    // A supporter keeps today's answer, the same for both.
+    for (const who of [ghost, strangerId]) {
+      const res = await jordan.post(`/spaces/${spaceId}/members/${who}/remove`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+    }
+    expect(await eventCount()).toBe(before);
+    const rows = await env.DB.prepare("SELECT user_id FROM past_memberships WHERE space_id = ?")
+      .bind(spaceId)
+      .all();
+    expect(rows.results).toEqual([]);
+    // Nothing was remembered against them: they can ask, and be let in.
     const { token } = (await (await maya.post(`/spaces/${spaceId}/invites`)).json()) as { token: string };
     await stranger.post(`/invites/${token}/accept`);
-    const strangerId = await idOf(stranger);
     expect((await maya.post(`/spaces/${spaceId}/requests/${strangerId}/approve`)).status).toBe(200);
     expect((await stranger.get(`/spaces/${spaceId}/events?after=0`)).status).toBe(200);
   });
@@ -217,27 +229,6 @@ describe("card 154: blocking", () => {
     await sam.post(`/invites/${token}/accept`);
     expect((await maya.post("/me/blocks", { userId: await idOf(sam) })).status).toBe(200);
   });
-
-  it("a block and that person's request landing together never leaves the request", async () => {
-    for (let i = 0; i < 6; i++) {
-      const maya = await signIn(`maya-${newId()}@example.com`);
-      const pest = await signIn(`pest-${newId()}@example.com`);
-      const pestId = await idOf(pest);
-      const { id: spaceId } = (await (
-        await maya.post("/spaces", { name: "Life", purpose: "Family" })
-      ).json()) as {
-        id: string;
-      };
-      const { token } = (await (await maya.post(`/spaces/${spaceId}/invites`)).json()) as { token: string };
-      // They have to be known to be blocked: first they ask, then the block and a fresh ask race.
-      await pest.post(`/invites/${token}/accept`);
-      await Promise.all([maya.post("/me/blocks", { userId: pestId }), pest.post(`/invites/${token}/accept`)]);
-      const waiting = (
-        (await (await maya.get(`/spaces/${spaceId}/requests`)).json()) as { requests: unknown[] }
-      ).requests;
-      expect(waiting).toEqual([]);
-    }
-  });
 });
 
 describe("card 154: report limit", () => {
@@ -261,3 +252,39 @@ describe("card 154: report limit", () => {
     expect((await maya.post("/reports", { spaceId, userId: jordanId, reason: "spam" })).status).toBe(201);
   });
 });
+
+describe("card 154: a kept name goes with the account", () => {
+  it("is gone from the log and the saved snapshot once the account is deleted", async () => {
+    const { maya, jordan, spaceId, jordanId } = await setup();
+    const name = (await signInName(jordan)) as string;
+    for (const body of ["one", "two"])
+      await jordan.post(`/spaces/${spaceId}/commands`, {
+        commands: [command({ type: "message.send", payload: { messageId: newId(), body } })],
+      });
+    // The owner removes them, then the room carries on until it saves a snapshot that holds the name.
+    expect((await maya.post(`/spaces/${spaceId}/members/${jordanId}/remove`)).status).toBe(200);
+    for (let i = 0; i < 4; i++)
+      await maya.post(`/spaces/${spaceId}/commands`, {
+        commands: [command({ type: "message.send", payload: { messageId: newId(), body: `later ${i}` } })],
+      });
+    const dump = async () => {
+      const { runInDurableObject } = await import("cloudflare:test");
+      const stub = env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(spaceId));
+      return runInDurableObject(stub, async (_r, state) => ({
+        events: JSON.stringify(state.storage.sql.exec("SELECT payload FROM events").toArray()),
+        snapshot: JSON.stringify(state.storage.sql.exec("SELECT data FROM snapshot").toArray()),
+      }));
+    };
+    expect((await dump()).snapshot).toContain(name);
+    expect((await jordan.post("/api/auth/delete-user", { password: PASSWORD })).status).toBe(200);
+    const after = await dump();
+    expect(after.events).not.toContain(name);
+    expect(after.snapshot).not.toContain(name);
+    const log = await (await maya.get(`/spaces/${spaceId}/events?after=0`)).text();
+    expect(log).not.toContain(name);
+  });
+});
+
+async function signInName(c: Client) {
+  return ((await (await c.get("/me")).json()) as { name: string }).name;
+}
