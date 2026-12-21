@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Animated, Platform, Pressable, Text, View } from "react-native";
 import { pressedState } from "../lib/accessibility";
-import { colors } from "../lib/theme";
+import { useColors } from "../lib/theme";
 import { Emoji } from "./emoji";
 import { type HoverState, Icon, type IconName } from "./kit";
 
@@ -20,6 +20,7 @@ const native = Platform.OS !== "web";
 const COPYABLE = typeof navigator !== "undefined" && Boolean(navigator.clipboard);
 
 function MenuItem(props: { icon: IconName; label: string; danger?: boolean; onPress: () => void }) {
+  const colors = useColors();
   return (
     <Pressable
       onPress={props.onPress}
@@ -79,6 +80,7 @@ export function ReactionBar(props: {
   onHoverIn?: () => void;
   onHoverOut?: () => void;
 }) {
+  const colors = useColors();
   const v = useRef(new Animated.Value(0)).current;
   const [mounted, setMounted] = useState(props.visible);
   const [menu, setMenu] = useState(false);
@@ -200,6 +202,7 @@ function Pill(props: {
   bounce: boolean;
   onPress: () => void;
 }) {
+  const colors = useColors();
   const pop = useRef(new Animated.Value(props.bounce ? 0 : 1)).current;
   const [tip, setTip] = useState(false);
   useEffect(() => {

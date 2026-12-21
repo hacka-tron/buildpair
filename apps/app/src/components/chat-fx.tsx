@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, Text, View } from "react-native";
-import { colors } from "../lib/theme";
+import { useColors } from "../lib/theme";
 
 /**
  * The small motions that make the chat feel alive (see docs/design/chat-study.md). Everything here stays
@@ -57,6 +57,7 @@ export function typingLine(names: string[]): string {
 
 /** "Dana is typing" with three bouncing dots (still when the device asks for reduced motion). */
 export function TypingDots(props: { names: string[] }) {
+  const colors = useColors();
   const dots = useRef([0, 1, 2].map(() => new Animated.Value(0))).current;
   useEffect(() => {
     if (reduced) return;

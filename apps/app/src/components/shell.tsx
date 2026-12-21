@@ -7,7 +7,7 @@ import { authClient } from "../lib/auth";
 import { useBlocked } from "../lib/blocks";
 import { signOut } from "../lib/sign-out";
 import { useSpaces, useSpaceViews } from "../lib/spaces";
-import { colors, space, WIDE } from "../lib/theme";
+import { space, useColors, WIDE } from "../lib/theme";
 import { dismiss, useNotice } from "../lib/ticks";
 import { useUnread } from "../lib/unread";
 import { CommandPalette } from "./command-palette";
@@ -38,6 +38,7 @@ export function Shell({
   children: ReactNode;
   tabs?: boolean;
 }) {
+  const colors = useColors();
   const wide = useWide();
   if (wide) {
     return (
@@ -64,6 +65,7 @@ export function Shell({
 
 /** "Done · Undo": shows for a few seconds after a tick or delete (bottom left of the page on wide screens). */
 function UndoNotice({ wide, bottom }: { wide: boolean; bottom: number }) {
+  const colors = useColors();
   const notice = useNotice();
   if (!notice) return null;
   return (
@@ -133,6 +135,7 @@ const TABS: {
 ];
 
 function TabBar({ active }: { active: Section }) {
+  const colors = useColors();
   const insets = useSafeAreaInsets();
   return (
     <View
@@ -175,6 +178,7 @@ function TabBar({ active }: { active: Section }) {
 }
 
 function Sidebar({ active }: { active: Section }) {
+  const colors = useColors();
   const { spaces } = useSpaces();
   const { data: session } = authClient.useSession();
   const ids = useMemo(() => (spaces ?? []).map((s) => s.id), [spaces]);
@@ -287,6 +291,7 @@ function Sidebar({ active }: { active: Section }) {
 }
 
 function NavRow({ icon, label, href, on }: { icon: IconName; label: string; href: Href; on: boolean }) {
+  const colors = useColors();
   return (
     <Pressable
       accessibilityRole="link"
@@ -314,6 +319,7 @@ function NavRow({ icon, label, href, on }: { icon: IconName; label: string; href
 
 /** A screen's big title row, with optional actions on the right. */
 export function PageHeader({ title, sub, right }: { title: string; sub?: string; right?: ReactNode }) {
+  const colors = useColors();
   return (
     <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.md, paddingBottom: space.md }}>
       <View style={{ flex: 1, minWidth: 0 }}>

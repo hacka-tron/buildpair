@@ -976,7 +976,8 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
       .from(joinRequests)
       .where(and(who, gt(joinRequests.createdAt, weekAgo())))
       .get()) &&
-    !(await deletingNow(c.env, target))
+    // Can't tell: go on without the row.
+    !(await deletingNow(c.env, target).catch(() => true))
   )
     await db
       .insert(pastMemberships)

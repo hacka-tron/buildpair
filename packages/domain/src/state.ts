@@ -266,8 +266,10 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
         // "Won't do" opens again (a habit keeps its ticks); otherwise the tick for that day goes.
         const wont = item.status === "wont";
         const on = event.payload.on;
-        // A repeating to-do goes back to the date it had before that tick.
-        const back = state.rolledFrom[item.id]?.[on];
+        // A repeating to-do goes back to the date it had before that tick. The event carries the room's date
+        // (null: none to give back); only an old event without it falls back to this device's own record.
+        const back =
+          event.payload.dueOn !== undefined ? event.payload.dueOn : state.rolledFrom[item.id]?.[on];
         const reopened: Item = wont
           ? { ...item, status: "open" }
           : item.kind === "habit"

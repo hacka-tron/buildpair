@@ -9,7 +9,7 @@ import { ErrorText } from "../components/ui";
 import { authClient } from "../lib/auth";
 import { localToday } from "../lib/format";
 import { applyChange, useSpaces, useSpaceViews } from "../lib/spaces";
-import { colors, space } from "../lib/theme";
+import { space, useColors } from "../lib/theme";
 import { deleteItem, toggle, useHidden } from "../lib/ticks";
 import { type DayEntry, upcoming } from "../lib/upcoming";
 
@@ -30,6 +30,7 @@ const dayTitle = (date: string, today: string, tomorrow: string) => {
  * single quiet line so the week still reads in order.
  */
 export default function Upcoming() {
+  const colors = useColors();
   const wide = useWide();
   const today = localToday();
   const { data: session } = authClient.useSession();

@@ -9,10 +9,11 @@ import { useBlocked } from "../lib/blocks";
 import { ago } from "../lib/format";
 import { useSpaces, useSpaceViews } from "../lib/spaces";
 import { activity, namesLine } from "../lib/supporting";
-import { colors, space } from "../lib/theme";
+import { space, useColors } from "../lib/theme";
 
 /** What's aimed at you: people asking to join your spaces, and reactions to what you said. */
 export default function Activity() {
+  const colors = useColors();
   const wide = useWide();
   const { data: session } = authClient.useSession();
   const userId = session?.user.id ?? "";

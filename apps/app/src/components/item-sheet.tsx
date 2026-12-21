@@ -7,7 +7,7 @@ import { ApiError, moveItem } from "../lib/api";
 import { dueLabel, personName } from "../lib/format";
 import { leaveStep, NOTES_MAX, type NotesState, settleNotes, startNotes, startSave } from "../lib/notes";
 import { dispatchChange, useSpaces } from "../lib/spaces";
-import { colors, radius, space } from "../lib/theme";
+import { radius, space, useColors } from "../lib/theme";
 import { deleteItem, skipItem, toggle } from "../lib/ticks";
 import { usePendingIds } from "../lib/use-space";
 import { ItemRow, Sheet, Tag } from "./kit";
@@ -46,6 +46,7 @@ export function ItemSheet(props: {
   /** Applies a change; returns why it didn't happen, or null. */
   apply: (change: Change) => string | null;
 }) {
+  const colors = useColors();
   const { item, view } = props;
   const [mode, setMode] = useState<Mode>(props.startInEdit ? "edit" : null);
   const [text, setText] = useState("");
@@ -507,6 +508,7 @@ export function ItemSheet(props: {
 }
 
 function LinkButton(props: { label: string; onPress: () => void; danger?: boolean }) {
+  const colors = useColors();
   return (
     <Pressable
       onPress={props.onPress}
@@ -542,6 +544,7 @@ function describe(item: Item, steps: Item[], today: string): string {
 
 /** Change the title and schedule. Habits change how often; to-dos and goals change their day. */
 function EditItem(props: { item: Item; onCancel: () => void; apply: (change: Change) => void }) {
+  const colors = useColors();
   const { item } = props;
   const [title, setTitle] = useState(item.title);
   const [schedule, setSchedule] = useState<Schedule>({

@@ -197,10 +197,19 @@ export function decide(state: SpaceState, command: Command, actorId: UserId): De
       // Exactly the line that tick (or "won't do") posted, if it's still in the chat.
       const lineId = state.tickLines[item.id]?.[wont ? "wont" : daily ? on : (item.doneOn[0] ?? on)];
       const line = lineId ? state.messages.find((m) => m.id === lineId && m.authorId === actorId) : undefined;
+      // A repeating to-do goes back to the date it had before that tick, from the room's own record.
+      const dueOn =
+        !wont && item.kind !== "habit" && item.repeat
+          ? { dueOn: state.rolledFrom[item.id]?.[on] ?? null }
+          : {};
       return {
         ok: true,
         events: [
-          { ...base, type: "item.reopened", payload: { itemId: item.id, on, messageId: line?.id ?? null } },
+          {
+            ...base,
+            type: "item.reopened",
+            payload: { itemId: item.id, on, messageId: line?.id ?? null, ...dueOn },
+          },
         ],
       };
     }

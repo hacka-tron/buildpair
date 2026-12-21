@@ -1498,6 +1498,38 @@ describe("undoing a skip, and tidying repeating to-do records", () => {
     expect((k.items[itemId]?.dueOn ?? "") > next).toBe(true);
   });
 
+  it("loads an old log right when a batch ends while the item is private", () => {
+    const { itemId, s } = make();
+    const events: SpaceEvent[] = [];
+    let room = s;
+    const step = (c: Parameters<typeof cmd>[0]) => {
+      const r = run(room, cmd(c));
+      room = r.state;
+      events.push(...r.events);
+    };
+    step({ type: "item.complete", payload: { itemId, on: DAY } });
+    step({ type: "item.visibility", payload: { itemId, visibility: "owner" } });
+    const split = events.length;
+    step({ type: "item.visibility", payload: { itemId, visibility: "space" } });
+    step({ type: "item.reopen", payload: { itemId, on: DAY } });
+    // An untick from before it carried its date.
+    const old = events.map((e) => {
+      if (e.type !== "item.reopened") return e;
+      const { dueOn: _, ...payload } = e.payload;
+      return { ...e, payload };
+    });
+    let device = viewFor(s, "jordan");
+    for (const batch of [old.slice(0, split), old.slice(split)])
+      device = viewFor(
+        applyEvents(
+          device,
+          batch.filter((e) => canSee(room, "jordan", e)),
+        ),
+        "jordan",
+      );
+    expect(device.items[itemId]?.dueOn).toBe(room.items[itemId]?.dueOn);
+  });
+
   it("gives another member the right date after tick, private, shared again and untick", () => {
     const { itemId, s } = make();
     let room = s;
@@ -1518,6 +1550,70 @@ describe("undoing a skip, and tidying repeating to-do records", () => {
     both({ type: "item.visibility", payload: { itemId, visibility: "space" } });
     both({ type: "item.reopen", payload: { itemId, on: DAY } });
     expect(device.items[itemId]?.dueOn).toBe(room.items[itemId]?.dueOn);
+  });
+
+  it("gives the same date to the room, a live device and a fresh device after tick, share and untick", () => {
+    const { itemId, s } = make();
+    let room = run(s, cmd({ type: "item.visibility", payload: { itemId, visibility: "owner" } })).state;
+    let live = viewFor(room, "jordan");
+    const step = (c: Parameters<typeof cmd>[0]) => {
+      const r = run(room, cmd(c));
+      room = r.state;
+      live = viewFor(
+        applyEvents(
+          live,
+          r.events.filter((e) => canSee(room, "jordan", e)),
+        ),
+        "jordan",
+      );
+      return r.events;
+    };
+    step({ type: "item.complete", payload: { itemId, on: DAY } });
+    step({ type: "item.visibility", payload: { itemId, visibility: "space" } });
+    const events = step({ type: "item.reopen", payload: { itemId, on: DAY } });
+    expect(events[0]).toMatchObject({ type: "item.reopened", payload: { dueOn: DAY } });
+    expect(room.items[itemId]?.dueOn).toBe(DAY);
+    expect(live.items[itemId]?.dueOn).toBe(DAY);
+    expect(viewFor(room, "jordan").items[itemId]?.dueOn).toBe(DAY);
+  });
+
+  it("uses the date in the untick event, and its own record only for an old event", () => {
+    const { itemId, s } = make();
+    const ticked = tick(s, itemId, DAY).state;
+    const event = (dueOn?: string | null) => ({
+      seq: ticked.seq + 1,
+      type: "item.reopened" as const,
+      actorId: "maya",
+      commandId: null,
+      at: AT,
+      payload: { itemId, on: DAY, messageId: null, ...(dueOn === undefined ? {} : { dueOn }) },
+    });
+    // The event's date wins over what the device remembers.
+    expect(applyEvents(ticked, [event("2026-01-01")]).items[itemId]?.dueOn).toBe("2026-01-01");
+    // The room had no date to give back: the device keeps the item's date, even if it has a record.
+    expect(applyEvents(ticked, [event(null)]).items[itemId]?.dueOn).toBe(ticked.items[itemId]?.dueOn);
+    // An old event has no date, so the device's record is used as before.
+    expect(applyEvents(ticked, [event()]).items[itemId]?.dueOn).toBe(DAY);
+  });
+
+  it("puts the room's date in the untick, none for a date it no longer has, and never trusts the command", () => {
+    const { itemId, s } = make();
+    const ticked = tick(s, itemId, DAY).state;
+    const d = decide(
+      ticked,
+      cmd({ type: "item.reopen", payload: { itemId, on: DAY, dueOn: "2000-01-01" } as never }),
+      "maya",
+    );
+    expect(d.ok && d.events[0]).toMatchObject({ payload: { dueOn: DAY } });
+    // A late tick gave no date back (nothing was recorded), a one-off has none to give.
+    const { rolledFrom: _r, ...rest } = ticked;
+    const trimmed = { ...rest, rolledFrom: {} } as SpaceState;
+    const late = decide(trimmed, cmd({ type: "item.reopen", payload: { itemId, on: DAY } }), "maya");
+    expect(late.ok && late.events[0]).toMatchObject({ payload: { dueOn: null } });
+    const one = make({ repeat: false });
+    const done = tick(one.s, one.itemId, DAY).state;
+    const o = decide(done, cmd({ type: "item.reopen", payload: { itemId: one.itemId, on: DAY } }), "maya");
+    expect(o.ok && o.events[0]?.payload).not.toHaveProperty("dueOn");
   });
 
   it("drops what a removed person's items left behind, and what a person can't see", () => {
@@ -1560,6 +1656,7 @@ describe("undoing a skip, and tidying repeating to-do records", () => {
     expect(p.rolledFrom[own.itemId]).toBeDefined();
     const theirs = viewFor(p, "jordan");
     expect(theirs.skippedFrom[own.itemId]).toBeUndefined();
+    expect(theirs.tickLines[own.itemId]).toBeUndefined();
     expect(viewFor(p, "maya").rolledFrom[own.itemId]).toBeDefined();
   });
 

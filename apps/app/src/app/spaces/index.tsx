@@ -10,10 +10,11 @@ import { useBlocked } from "../../lib/blocks";
 import { ago } from "../../lib/format";
 import { signOut } from "../../lib/sign-out";
 import { addSpace, refreshSpaces, useSpaces, useSpaceViews } from "../../lib/spaces";
-import { colors, space } from "../../lib/theme";
+import { space, useColors } from "../../lib/theme";
 import { useUnread } from "../../lib/unread";
 
 export default function Spaces() {
+  const colors = useColors();
   const wide = useWide();
   const params = useLocalSearchParams<{ new?: string }>();
   const { data: session } = authClient.useSession();

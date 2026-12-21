@@ -3,7 +3,7 @@ import type { Change } from "@buildpair/sync";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useShortcuts } from "../lib/shortcuts";
-import { colors, radius, space } from "../lib/theme";
+import { radius, space, useColors } from "../lib/theme";
 import { deleteLater, isTicked, notify } from "../lib/ticks";
 import { Icon, Sheet } from "./kit";
 import { NO_SCHEDULE, type Schedule, SchedulePanel } from "./schedule";
@@ -49,6 +49,7 @@ export function SelectionBar(props: {
   onClear: () => void;
   apply: (spaceId: string, change: Change) => string | null;
 }) {
+  const colors = useColors();
   const { picked, today } = props;
   const [rescheduling, setRescheduling] = useState(false);
   const [problem, setProblem] = useState("");
@@ -226,6 +227,7 @@ function Reschedule(props: {
   onClose: () => void;
   onApply: (s: Schedule) => void;
 }) {
+  const colors = useColors();
   const [value, setValue] = useState<Schedule>(
     props.first ? { ...NO_SCHEDULE, dueOn: props.first.dueOn, dueTime: props.first.dueTime } : NO_SCHEDULE,
   );

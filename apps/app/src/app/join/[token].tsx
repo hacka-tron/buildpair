@@ -1,13 +1,15 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
-import { Button, Screen, styles } from "../../components/ui";
+import { Button, Screen, useStyles } from "../../components/ui";
 import { acceptInvite } from "../../lib/api";
 import { refreshSpaces } from "../../lib/spaces";
-import { colors, space } from "../../lib/theme";
+import { space, useColors } from "../../lib/theme";
 
 /** buildpair.app/join/<token>: asks to join the space, or opens it if you're already in. */
 export default function Join() {
+  const colors = useColors();
+  const styles = useStyles();
   const { token } = useLocalSearchParams<{ token: string }>();
   const [error, setError] = useState("");
   const [asked, setAsked] = useState("");

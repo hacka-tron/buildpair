@@ -87,10 +87,20 @@ export const ItemUnskipped = ev(
   z.object({ itemId: Ulid, on: LocalDate, dueOn: LocalDate.nullable(), messageId: Ulid.nullable() }),
 );
 export const ItemWontDo = ev("item.wont", z.object({ itemId: Ulid }));
-/** A tick or "won't do" taken back. `messageId` is the chat line it posted, which goes with it. */
+/**
+ * A tick or "won't do" taken back. `messageId` is the chat line it posted, which goes with it. For a repeating
+ * to-do, `dueOn` is the date it had before that tick, worked out by the room from its own record, never from a
+ * device. `null` means the room had no date to give back (the item keeps its date). Missing means an event from
+ * before this field, and a device then uses its own record.
+ */
 export const ItemReopened = ev(
   "item.reopened",
-  z.object({ itemId: Ulid, on: LocalDate, messageId: Ulid.nullable() }),
+  z.object({
+    itemId: Ulid,
+    on: LocalDate,
+    messageId: Ulid.nullable(),
+    dueOn: LocalDate.nullable().optional(),
+  }),
 );
 /**
  * Items deleted (a goal with its steps). Like a move, their earlier events are deleted from the log and

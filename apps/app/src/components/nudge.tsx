@@ -2,7 +2,7 @@ import { endingLength, NUDGE_ENDING_MAX } from "@buildpair/protocol";
 import { useRef, useState } from "react";
 import { Platform, Pressable, Text, TextInput, View } from "react-native";
 import { clipEnding, DOUBLE_TAP_MS, endingToSave } from "../lib/nudge";
-import { colors, radius, space } from "../lib/theme";
+import { radius, space, useColors } from "../lib/theme";
 import { stillMotion } from "./chat-fx";
 import { Avatar } from "./kit";
 import { Button } from "./ui";
@@ -44,6 +44,7 @@ export function NudgeAvatar(props: { id: string; name: string; onNudge: () => vo
 
 /** Your own ending for nudges to you in this space. Saving an empty one clears it. */
 export function EndingEditor(props: { ending: string; onSave: (text: string) => boolean }) {
+  const colors = useColors();
   const [text, setText] = useState(props.ending);
   const ending = endingToSave(text);
   const changed = ending !== props.ending;
