@@ -38,7 +38,7 @@ const listeners = new Set<() => void>();
 /** The hub takes this many spaces per message. */
 const CHUNK = 200;
 /** What is seen is gathered for this long and sent together, so a busy space doesn't send a message per event. */
-const SEND_AFTER_MS = 300;
+const SEND_AFTER_MS = 1000;
 
 function emit() {
   snapshot = { spaces: { ...spaces }, requests, ready, synced };
@@ -225,16 +225,18 @@ export function useSeen(userId: string): SeenSnapshot {
   return owner === userId ? s : { spaces: {}, requests: undefined, ready: false, synced: false };
 }
 
-/** The newest join request waiting in a space of yours, in server milliseconds (0 when none), and the sequence number each loaded space has reached. */
+/**
+ * The newest join request waiting in a space of yours, in server milliseconds (0 when none), and the last event
+ * number the room has confirmed in each space that has caught up (`confirmed`, from `useConfirmedSeqs`). Never a
+ * number from the view on screen: it counts this device's own waiting changes, which the room may number
+ * differently, so a reaction it gives one of those numbers would be taken as seen.
+ */
 export function positionsNow(
   list: readonly SpaceSummary[],
-  views: Record<string, SpaceState | undefined>,
+  confirmed: Record<string, number>,
 ): { positions: ReadPositions; requestsAt: number } {
   const positions: ReadPositions = {};
-  for (const s of list) {
-    const v = views[s.id];
-    if (v && v.seq > 0) positions[s.id] = v.seq;
-  }
+  for (const s of list) if ((confirmed[s.id] ?? 0) > 0) positions[s.id] = confirmed[s.id]!;
   let requestsAt = 0;
   for (const s of list)
     if (s.role === "owner" && (s.requests ?? 0) > 0)
@@ -257,6 +259,7 @@ export function isNewEntry(e: ActivityEntry, seen: Seen): boolean {
 export function useNewActivity(
   list: readonly SpaceSummary[] | null,
   views: Record<string, SpaceState | undefined>,
+  confirmed: Record<string, number>,
   userId: string,
   blocked: ReadonlySet<string>,
   known = true,
@@ -264,9 +267,9 @@ export function useNewActivity(
   const seen = useSeen(userId);
   useEffect(() => {
     if (!known || !list || !seen.ready || !seen.synced) return;
-    const { positions, requestsAt } = positionsNow(list, views);
+    const { positions, requestsAt } = positionsNow(list, confirmed);
     startFromNow(positions, requestsAt);
-  }, [known, list, views, seen.ready, seen.synced]);
+  }, [known, list, confirmed, seen.ready, seen.synced]);
   if (!known || !list || !seen.ready || !seen.synced) return false;
   return activity(list, views, userId, blocked).some((e) => isNewEntry(e, seen));
 }

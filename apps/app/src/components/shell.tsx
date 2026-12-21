@@ -7,7 +7,7 @@ import { authClient } from "../lib/auth";
 import { useBlockedState } from "../lib/blocks";
 import { useNewActivity } from "../lib/seen";
 import { signOut } from "../lib/sign-out";
-import { useSpaces } from "../lib/spaces";
+import { useConfirmedSeqs, useSpaces } from "../lib/spaces";
 import { space, useColors, WIDE } from "../lib/theme";
 import { dismiss, useNotice } from "../lib/ticks";
 import { useUnread } from "../lib/unread";
@@ -259,9 +259,10 @@ function Sidebar({ active }: { active: Section }) {
   const { data: session } = authClient.useSession();
   const ids = useMemo(() => (spaces ?? []).map((s) => s.id), [spaces]);
   const views = useVisibleViews(ids, session?.user.id ?? "");
+  const confirmed = useConfirmedSeqs(ids, session?.user.id ?? "");
   const { blocked, loaded: blocksKnown } = useBlockedState();
   const unread = useUnread(ids, views, session?.user.id ?? "", blocked, blocksKnown);
-  const newActivity = useNewActivity(spaces, views, session?.user.id ?? "", blocked, blocksKnown);
+  const newActivity = useNewActivity(spaces, views, confirmed, session?.user.id ?? "", blocked, blocksKnown);
   const activeSpace = typeof active === "object" ? active.spaceId : null;
   const name = session?.user.name || session?.user.email || "";
   return (

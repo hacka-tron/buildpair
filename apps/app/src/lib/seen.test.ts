@@ -42,7 +42,7 @@ describe("what has been seen in Activity, on this device", () => {
     seen.mergeSeen("me", { t: "seen", spaces: {}, all: true });
     sent.length = 0;
     seen.markSeen({ a: 5 }, 1000);
-    await vi.advanceTimersByTimeAsync(300);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(sent).toEqual([{ t: "seen", spaces: { a: 5 }, requests: 1000 }]);
     seen.markSeen({ a: 4 }, 900);
     await vi.advanceTimersByTimeAsync(1000);
@@ -60,7 +60,7 @@ describe("what has been seen in Activity, on this device", () => {
     first.close();
     seen.mergeSeen("me", { t: "seen", spaces: {}, all: true });
     seen.markSeen({ late: 7 }, 55);
-    await vi.advanceTimersByTimeAsync(300);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(JSON.parse(stored.get("seen-unsent:me") ?? "{}")).toEqual({ spaces: { late: 7 }, requests: 55 });
     expect(JSON.parse(stored.get("seen:me") ?? "{}")).toEqual({ spaces: { late: 7 }, requests: 55 });
 
@@ -100,19 +100,35 @@ describe("what has been seen in Activity, on this device", () => {
     const { sent } = await connect(seen);
     sent.length = 0;
     // Before the answer nothing counts and nothing starts.
-    expect(seen.useNewActivity(owned, views, "me", new Set())).toBe(false);
+    expect(seen.useNewActivity(owned, views, { a: 12 }, "me", new Set())).toBe(false);
     seen.mergeSeen("me", { t: "seen", spaces: {}, all: true });
     // Now the space and the waiting request start as seen: an old account isn't greeted by a wall of "New".
-    expect(seen.useNewActivity(owned, views, "me", new Set())).toBe(false);
+    expect(seen.useNewActivity(owned, views, { a: 12 }, "me", new Set())).toBe(false);
     expect(seen.useSeen("me")).toMatchObject({ spaces: { a: 12 }, requests: 700 });
+    // A space that hasn't caught up (not in `confirmed`) starts nothing, whatever its saved copy says.
+    const other = { b: { ...emptySpace(), seq: 40 } as SpaceState };
+    seen.useNewActivity(owned, { ...views, ...other }, { a: 12 }, "me", new Set());
+    expect(seen.useSeen("me").spaces.b).toBeUndefined();
     // A request that comes after that does count.
     expect(
-      seen.useNewActivity([{ ...owned[0]!, requests: 3, newestRequestAt: 701 }], views, "me", new Set()),
+      seen.useNewActivity(
+        [{ ...owned[0]!, requests: 3, newestRequestAt: 701 }],
+        views,
+        { a: 12 },
+        "me",
+        new Set(),
+      ),
     ).toBe(true);
     // And it clears once it has been seen.
     seen.markSeen({}, 701);
     expect(
-      seen.useNewActivity([{ ...owned[0]!, requests: 3, newestRequestAt: 701 }], views, "me", new Set()),
+      seen.useNewActivity(
+        [{ ...owned[0]!, requests: 3, newestRequestAt: 701 }],
+        views,
+        { a: 12 },
+        "me",
+        new Set(),
+      ),
     ).toBe(false);
     // Starting from now is not something they saw, so it isn't sent.
     await vi.advanceTimersByTimeAsync(2000);
@@ -131,9 +147,9 @@ describe("what has been seen in Activity, on this device", () => {
     const owned: SpaceSummary[] = [
       { id: "a", name: "A", purpose: "", role: "owner", requests: 1, newestRequestAt: 9 },
     ];
-    expect(seen.useNewActivity(owned, {}, "me", new Set(), false)).toBe(false);
-    expect(seen.useNewActivity(owned, {}, "me", new Set(), true)).toBe(true);
-    expect(seen.useNewActivity(null, {}, "me", new Set(), true)).toBe(false);
+    expect(seen.useNewActivity(owned, {}, {}, "me", new Set(), false)).toBe(false);
+    expect(seen.useNewActivity(owned, {}, {}, "me", new Set(), true)).toBe(true);
+    expect(seen.useNewActivity(null, {}, {}, "me", new Set(), true)).toBe(false);
   });
 
   it("forgets everything when someone signs out, and keeps each person's apart", async () => {
@@ -141,7 +157,7 @@ describe("what has been seen in Activity, on this device", () => {
     await connect(seen);
     seen.mergeSeen("me", { t: "seen", spaces: { a: 4 }, requests: 9, all: true });
     seen.markSeen({ a: 6 }, 10);
-    await vi.advanceTimersByTimeAsync(300);
+    await vi.advanceTimersByTimeAsync(1000);
     seen.resetSeen();
     const sent: Sent[] = [];
     seen.markSeen({ a: 99 }, 99);
@@ -194,7 +210,7 @@ describe("what puts a dot on the bell", () => {
     await vi.advanceTimersByTimeAsync(0);
     seen.mergeSeen("me", { t: "seen", spaces: { run: 10 }, requests: 0, all: true });
     const dot = (v: SpaceState, blocked: string[] = []) =>
-      seen.useNewActivity(run, { run: v }, "me", new Set(blocked));
+      seen.useNewActivity(run, { run: v }, { run: 20 }, "me", new Set(blocked));
     expect(dot(view({ [mine]: { "🔥": ["sam"] } }, { [mine]: { sam: 11 } }))).toBe(true);
     // Seen already.
     expect(dot(view({ [mine]: { "🔥": ["sam"] } }, { [mine]: { sam: 10 } }))).toBe(false);
@@ -204,6 +220,61 @@ describe("what puts a dot on the bell", () => {
     expect(dot(view({ [mine]: {} }, {}))).toBe(false);
     // An old copy that has the reaction but no position counts as seen.
     expect(dot(view({ [mine]: { "🔥": ["sam"] } }, {}))).toBe(false);
+  });
+});
+
+describe("positionsNow", () => {
+  it("takes the room's confirmed position, never a longer view, and nothing for a space not caught up", async () => {
+    const { positionsNow } = await start();
+    const list: SpaceSummary[] = [
+      { id: "a", name: "A", purpose: "", role: "supporter" },
+      { id: "b", name: "B", purpose: "", role: "owner", requests: 1, newestRequestAt: 9 },
+    ];
+    expect(positionsNow(list, { a: 4 })).toEqual({ positions: { a: 4 }, requestsAt: 9 });
+    expect(positionsNow(list, {})).toEqual({ positions: {}, requestsAt: 9 });
+  });
+
+  it("does not swallow a reaction numbered in the gap a waiting change leaves", async () => {
+    vi.useFakeTimers();
+    stored.clear();
+    const seen = await start();
+    const react = await import("react");
+    vi.mocked(react.useEffect).mockImplementation(() => undefined);
+    vi.mocked(react.useSyncExternalStore).mockImplementation(((_s: unknown, get: () => unknown) =>
+      get()) as never);
+    seen.connectSeen("me", () => true);
+    await vi.advanceTimersByTimeAsync(0);
+    seen.mergeSeen("me", { t: "seen", spaces: {}, all: true });
+    const note = "01JZ8Q2V9W3X4Y5Z6A7B8C9D50";
+    const list: SpaceSummary[] = [{ id: "run", name: "Run", purpose: "", role: "owner", requests: 0 }];
+    const base = {
+      ...emptySpace(),
+      name: "Run",
+      members: {
+        me: { userId: "me", role: "owner", name: "Me" },
+        sam: { userId: "sam", role: "supporter", name: "Sam" },
+      },
+      messages: [
+        {
+          id: note,
+          seq: 3,
+          authorId: "me",
+          kind: "text",
+          body: "hi",
+          itemId: null,
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    } as unknown as SpaceState;
+    // Confirmed up to 4, but the view on screen runs to 6 with two changes of mine waiting.
+    seen.markSeen(seen.positionsNow(list, { run: 4 }).positions, 0);
+    const view = {
+      ...base,
+      seq: 6,
+      reactions: { [note]: { "🔥": ["sam"] } },
+      reactedSeq: { [note]: { sam: 5 } },
+    } as SpaceState;
+    expect(seen.useNewActivity(list, { run: view }, { run: 4 }, "me", new Set())).toBe(true);
   });
 });
 

@@ -10,7 +10,7 @@ import { authClient } from "../lib/auth";
 import { useBlockedState } from "../lib/blocks";
 import { ago } from "../lib/format";
 import { isNewEntry, markSeen, positionsNow, type Seen, useSeen } from "../lib/seen";
-import { useSpaces } from "../lib/spaces";
+import { useConfirmedSeqs, useSpaces } from "../lib/spaces";
 import { activity, namesLine } from "../lib/supporting";
 import { space, useColors } from "../lib/theme";
 import { useVisibleViews } from "../lib/visible-spaces";
@@ -25,6 +25,7 @@ export default function Activity() {
   const { blocked, loaded: blocksKnown } = useBlockedState();
   const ids = useMemo(() => (spaces ?? []).map((s) => s.id), [spaces]);
   const views = useVisibleViews(ids, userId);
+  const confirmed = useConfirmedSeqs(ids, userId);
   const entries = activity(spaces ?? [], views, userId, blocked);
   // What was seen when this screen opened. "New" stays on until the person leaves, while what is seen moves on
   // with every change, so the dot clears everywhere at once.
@@ -35,9 +36,9 @@ export default function Activity() {
   else opened.current ??= { spaces: seen.spaces, requests: seen.requests };
   useEffect(() => {
     if (!lookable) return;
-    const { positions, requestsAt } = positionsNow(spaces ?? [], views);
+    const { positions, requestsAt } = positionsNow(spaces ?? [], confirmed);
     markSeen(positions, requestsAt);
-  }, [lookable, spaces, views]);
+  }, [lookable, spaces, confirmed]);
   const open = (id: string) => router.push({ pathname: "/spaces/[id]", params: { id } });
 
   return (

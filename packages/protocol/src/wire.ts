@@ -29,6 +29,8 @@ export const ServerMessage = z.discriminatedUnion("t", [
     after: z.number().int().nonnegative(),
     upTo: z.number().int().nonnegative(),
     events: z.array(SpaceEvent),
+    /** Set by the catch-up over HTTP when the room has more after `upTo`. Left out by the socket and older apps: nothing more is coming. */
+    more: z.boolean().optional(),
   }),
   z.object({ t: z.literal("ack"), id: Ulid, seq: z.number().int().nonnegative() }),
   z.object({ t: z.literal("reject"), id: Ulid, reason: z.string() }),

@@ -23,6 +23,13 @@ export interface SyncSnapshot {
    * every other change by its command ID, which is also the ID of any line that change posts.
    */
   pendingIds: ReadonlySet<string>;
+  /** The last event number this device has confirmed from the room. Never counts changes still waiting to be sent. */
+  confirmedSeq: number;
+  /**
+   * This connection has brought the copy up to what the room had when it answered, and nothing has been announced
+   * since that it hasn't fetched. False before the first answer (a saved copy may be old) and during a long catch-up.
+   */
+  caughtUp: boolean;
   connected: boolean;
   online: readonly string[];
   /** Other people typing right now (each shows for a few seconds after their last notice). */
@@ -49,6 +56,7 @@ export class SpaceSync {
   private connection: Connection | null = null;
   private generation = 0;
   private connected = false;
+  private caughtUp = false;
   private online: string[] = [];
   private typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** How long someone shows as typing after their last notice. Apps send one every 3 seconds while typing. */
@@ -125,6 +133,7 @@ export class SpaceSync {
     this.connection?.close();
     this.connection = null;
     this.connected = false;
+    this.caughtUp = false;
   }
 
   /** Apply a change now and queue it for the server. Returns the reason if the rules forbid it. */
@@ -146,6 +155,11 @@ export class SpaceSync {
    */
   catchUp(seq?: number): void {
     if (!this.connected || (seq !== undefined && seq <= this.confirmed.seq)) return;
+    // Told there is more than we have: not caught up until the answer arrives.
+    if (this.caughtUp) {
+      this.caughtUp = false;
+      this.emit();
+    }
     this.connection?.send({ t: "hello", v: PROTOCOL_VERSION, afterSeq: this.confirmed.seq });
   }
 
@@ -172,6 +186,7 @@ export class SpaceSync {
 
   private onOpen() {
     this.connected = true;
+    this.caughtUp = false;
     this.connection?.send({ t: "hello", v: PROTOCOL_VERSION, afterSeq: this.confirmed.seq });
     // Resend everything unconfirmed, in order. The server ignores commands it already applied.
     for (const cmd of this.pending) this.connection?.send({ t: "cmd", cmd });
@@ -192,6 +207,7 @@ export class SpaceSync {
         // Keep only what this person may see, so an item someone makes private leaves this device.
         const next = viewFor(applyEvents(this.confirmed, fresh), this.userId);
         this.confirmed = { ...next, seq: Math.max(next.seq, msg.upTo) };
+        if (!msg.more) this.caughtUp = true;
         const confirmedIds = new Set(fresh.map((e) => e.commandId).filter(Boolean));
         this.pending = this.pending.filter((c) => !confirmedIds.has(c.id));
         if (this.busyId && confirmedIds.has(this.busyId)) this.clearBusy();
@@ -202,6 +218,7 @@ export class SpaceSync {
       case "ack": {
         if (msg.seq > this.confirmed.seq) {
           // Confirmed on the server but we haven't seen the events yet: catch up first.
+          this.caughtUp = false;
           this.connection?.send({ t: "hello", v: PROTOCOL_VERSION, afterSeq: this.confirmed.seq });
           return;
         }
@@ -282,6 +299,8 @@ export class SpaceSync {
     return {
       view: this.view,
       pendingIds: new Set(this.pending.map(waitingId)),
+      confirmedSeq: this.confirmed.seq,
+      caughtUp: this.caughtUp && this.connected,
       connected: this.connected,
       online: this.online,
       typing: [...this.typingTimers.keys()],

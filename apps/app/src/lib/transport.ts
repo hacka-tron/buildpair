@@ -179,7 +179,13 @@ class SpaceConnection implements Connection {
             { as: this.userId },
           );
           if (generation !== this.generation) return;
-          this.deliver({ t: "events", after: batch.after, upTo: batch.upTo, events: batch.events });
+          this.deliver({
+            t: "events",
+            after: batch.after,
+            upTo: batch.upTo,
+            events: batch.events,
+            ...(batch.more ? { more: true } : {}),
+          });
           if (!batch.more || batch.upTo <= after) break;
           after = batch.upTo;
         }
