@@ -19,6 +19,8 @@ const SOON_MS = 1000;
 const CLOCK_SLACK_MS = 300_000;
 /** How long the time of the newest choice for an item is kept. */
 const MADE_KEPT_MS = 30 * 86_400_000;
+/** Records of choices kept per person, the oldest out. A person can't grow their hub by sending many. */
+export const MAX_MADE = 2000;
 /** After this many failed tries, about a day of them, a reminder is only checked once a day. */
 const MAX_TRIES = 150;
 /** The wait after failed try number `tries`: 15 seconds, doubling, at most ten minutes, and later a day. */
@@ -110,6 +112,8 @@ export class ReminderAgenda {
     sql.exec(
       "CREATE TABLE IF NOT EXISTS reminder_made (item_id TEXT PRIMARY KEY, made INTEGER NOT NULL, got INTEGER NOT NULL)",
     );
+    // For the cleanup by age and by count, which then reads only the oldest rows.
+    sql.exec("CREATE INDEX IF NOT EXISTS reminder_made_got ON reminder_made (got)");
   }
 
   /** False on a hub nobody has connected to since reminders exist, and on one that counts password tries. */
@@ -146,8 +150,10 @@ export class ReminderAgenda {
     let count = sql.exec<{ n: number }>("SELECT count(*) AS n FROM reminders").one().n;
     const saved: Reminders = {};
     const full: string[] = [];
-    // Old stamps go, so the table only holds what could still be overtaken.
+    const overruled: Record<string, string> = {};
+    // Old stamps go, so the table only holds what could still be overtaken. Uses the index on `got`.
     sql.exec("DELETE FROM reminder_made WHERE got < ?", now - MADE_KEPT_MS);
+    let stamped = false;
     for (const [itemId, s] of Object.entries(msg.set)) {
       const made = Date.parse(s.at);
       const newest = sql
@@ -159,16 +165,19 @@ export class ReminderAgenda {
           .exec<{ choice: ReminderChoice }>("SELECT choice FROM reminders WHERE item_id = ?", itemId)
           .toArray()[0]?.choice;
         saved[itemId] = stands ?? null;
+        overruled[itemId] = s.at;
         continue;
       }
       // A clock that is far ahead can't hold the stamp for long: it is kept as at most a few minutes ahead.
-      const stamp = () =>
+      const stamp = () => {
+        stamped = true;
         sql.exec(
           "INSERT OR REPLACE INTO reminder_made (item_id, made, got) VALUES (?, ?, ?)",
           itemId,
           Math.min(made, now + CLOCK_SLACK_MS),
           now,
         );
+      };
       const had = sql
         .exec<{ space_id: string; seen: number }>(
           "SELECT space_id, seen FROM reminders WHERE item_id = ?",
@@ -205,9 +214,23 @@ export class ReminderAgenda {
       );
       saved[itemId] = s.remind;
     }
+    // Only after new records, and only the oldest few rows are read, through the index.
+    if (stamped) {
+      const over = sql.exec<{ n: number }>("SELECT count(*) AS n FROM reminder_made").one().n - MAX_MADE;
+      if (over > 0)
+        sql.exec(
+          "DELETE FROM reminder_made WHERE item_id IN (SELECT item_id FROM reminder_made ORDER BY got, rowid LIMIT ?)",
+          over,
+        );
+    }
     await this.reschedule();
     if (Object.keys(saved).length || full.length)
-      this.tell({ t: "reminders", reminders: saved, ...(full.length ? { full } : {}) });
+      this.tell({
+        t: "reminders",
+        reminders: saved,
+        ...(full.length ? { full } : {}),
+        ...(Object.keys(overruled).length ? { overruled } : {}),
+      });
     return msg.all ? { t: "reminders", reminders: this.all(), all: true } : null;
   }
 
