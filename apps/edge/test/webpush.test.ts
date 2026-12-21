@@ -17,7 +17,7 @@ const text = (b: Uint8Array) => new TextDecoder().decode(b);
 // RFC 8291 appendix A (the keys, secret and salt of the example in section 5).
 const RFC = {
   plaintext: "When I grow up, I want to be a watermelon",
-  auth: "BTBZMqHH6r4Tts7J_aSIgg",
+  auth: "BTBZMqHH6r4Tts7J_aSIgg", // gitleaks:allow (the public example of RFC 8291)
   uaPublic: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
   uaPrivate: "q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94",
   asPublic: "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",

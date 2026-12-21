@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPush, LEAVE_WAIT_MS, type Permission, type PushEnv, type Subscription } from "./push-client";
 
-const KEY = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
+const KEY = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"; // gitleaks:allow (the public example of RFC 8291)
 
 /** A browser that does what the real one does, and notes every question put to it. */
 function browser(over: Partial<{ permission: Permission; supported: boolean; key: string | null }> = {}) {
