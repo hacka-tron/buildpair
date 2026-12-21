@@ -133,6 +133,32 @@ describe("an owner's removal landing in the middle of an approval", () => {
     expect((await pest.get(`/spaces/${spaceId}/events?after=0`)).status).toBe(404);
   });
 
+  it.each([
+    ["is over a week old", "UPDATE join_requests SET created_at = 0 WHERE user_id = ?", 200],
+    [
+      "is from an account being deleted",
+      "INSERT INTO account_erasures (user_id, started_at) VALUES (?, unixepoch() * 1000)",
+      409,
+    ],
+  ])("leaves no tie behind when the request %s", async (_, sql, status) => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const jordan = await signIn(`jordan-${newId()}@example.com`);
+    const pest = await signIn(`pest-${newId()}@example.com`);
+    const idOf = async (who: typeof maya) => ((await (await who.get("/me")).json()) as { id: string }).id;
+    const [jordanId, pestId] = [await idOf(jordan), await idOf(pest)];
+    const { id: spaceId } = (await (
+      await maya.post("/spaces", { name: "Life", purpose: "Family" })
+    ).json()) as { id: string };
+    const { token } = (await (await maya.post(`/spaces/${spaceId}/invites`)).json()) as { token: string };
+    await jordan.post(`/invites/${token}/accept`);
+    await maya.post(`/spaces/${spaceId}/requests/${jordanId}/approve`);
+    await pest.post(`/invites/${token}/accept`);
+    await env.DB.prepare(sql).bind(pestId).run();
+    expect((await maya.post(`/spaces/${spaceId}/requests/${pestId}/approve`)).status).toBe(status);
+    // They were never let in, so a supporter there can't block them or learn that they asked.
+    expect((await jordan.post("/me/blocks", { userId: pestId })).status).toBe(404);
+  });
+
   it("leaves no tie behind for someone whose request was declined", async () => {
     const maya = await signIn(`maya-${newId()}@example.com`);
     const pest = await signIn(`pest-${newId()}@example.com`);

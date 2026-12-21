@@ -966,12 +966,17 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
   // Read before taking the request, so a failed read can't cost the owner the request.
   const current = await db.select({ name: user.name }).from(user).where(eq(user.id, target)).get();
   // Approving: the person is noted as a past member first, so that in the moment between taking the request
-  // and writing their supporter row an owner's removal still finds them (and wins). Only when a request is
-  // really waiting, so the owner, who already may block them, is the only one this ties to. A row for an
-  // account that is gone is just skipped.
+  // and writing their supporter row an owner's removal still finds them (and wins). Only when the approval
+  // can go ahead, because the row lets everyone in the space block them. A row for an account that is gone is
+  // just skipped.
   if (
     c.req.param("answer") === "approve" &&
-    (await db.select({ id: joinRequests.userId }).from(joinRequests).where(who).get())
+    (await db
+      .select({ id: joinRequests.userId })
+      .from(joinRequests)
+      .where(and(who, gt(joinRequests.createdAt, weekAgo())))
+      .get()) &&
+    !(await deletingNow(c.env, target))
   )
     await db
       .insert(pastMemberships)
