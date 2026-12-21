@@ -1,6 +1,6 @@
 import type { Item } from "@buildpair/protocol";
 import { Pressable, View } from "react-native";
-import { goalDate } from "../lib/goal";
+import { goalDate, toDoLabel } from "../lib/goal";
 import { useColors } from "../lib/theme";
 import { Text } from "./text";
 
@@ -59,13 +59,18 @@ export function GoalCard(props: { goal: Item; progress: Progress; today: string;
 }
 
 /** The goal as a strip above the chat on a phone: its name, how many to-dos are left, and the bar. */
-export function GoalStrip(props: { goal: Item; progress: Progress; toDo: number; onOpen: () => void }) {
+export function GoalStrip(props: {
+  goal: Item;
+  progress: Progress;
+  toDo: number | null;
+  onOpen: () => void;
+}) {
   const colors = useColors();
   return (
     <Pressable
       onPress={props.onOpen}
       accessibilityRole="button"
-      accessibilityLabel={`Goal: ${props.goal.title}. ${props.progress.label}. ${props.toDo} to do. Open the goal.`}
+      accessibilityLabel={`Goal: ${props.goal.title}. ${[props.progress.label, toDoLabel(props.toDo)].filter(Boolean).join(". ")}. Open the goal.`}
       style={{
         backgroundColor: colors.tint,
         paddingTop: 9,
@@ -78,7 +83,7 @@ export function GoalStrip(props: { goal: Item; progress: Progress; toDo: number;
         <Text numberOfLines={1} style={{ flex: 1, fontSize: 15, fontWeight: "700", color: colors.noteInk }}>
           {props.goal.title}
         </Text>
-        <Text style={{ fontSize: 15, color: colors.noteInk }}>{props.toDo} to do</Text>
+        <Text style={{ fontSize: 15, color: colors.noteInk }}>{toDoLabel(props.toDo)}</Text>
       </View>
       <Bar fraction={props.progress.fraction} />
     </Pressable>

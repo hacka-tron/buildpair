@@ -3,6 +3,8 @@ import { router, useIsFocused } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Modal, Pressable, View } from "react-native";
 import { authClient } from "../lib/auth";
+import { useBlockedState } from "../lib/blocks";
+import { noMatches } from "../lib/hold-back";
 import { useSpaces } from "../lib/spaces";
 import { shownSymbol } from "../lib/symbols";
 import { space, useColors } from "../lib/theme";
@@ -34,6 +36,7 @@ export function CommandPalette() {
   const { spaces } = useSpaces();
   const ids = useMemo(() => (spaces ?? []).map((s) => s.id), [spaces]);
   const views = useVisibleViews(open ? ids : [], userId);
+  const { loaded: blocksKnown } = useBlockedState();
   // The router keeps earlier screens mounted under the one you are on, and each has its own Shell and so its
   // own palette. Only the screen in front may answer ⌘K, or two palettes open and the hidden one takes the focus.
   const focused = useIsFocused();
@@ -182,7 +185,9 @@ export function CommandPalette() {
           </View>
           <View style={{ padding: 6 }}>
             {shown.length === 0 ? (
-              <Text style={{ fontSize: 13, color: colors.faint, padding: space.md }}>Nothing matches.</Text>
+              <Text style={{ fontSize: 13, color: colors.faint, padding: space.md }}>
+                {noMatches(blocksKnown)}
+              </Text>
             ) : null}
             {shown.map((c, i) => (
               <View key={c.key}>

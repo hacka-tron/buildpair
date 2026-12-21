@@ -125,7 +125,10 @@ export function Chat(props: {
   const [draft, setDraft] = useState("");
   const [focused, setFocused] = useState(false);
   const [picker, setPicker] = useState<string | null>(null);
-  const nudge = useMemo(() => nudgeFor(props.view, props.userId), [props.view, props.userId]);
+  const nudge = useMemo(
+    () => nudgeFor(props.view, props.userId, Date.now(), props.blocked),
+    [props.view, props.userId, props.blocked],
+  );
   const [nudgeHidden, setNudgeHidden] = useState(false);
   const lastTyping = useRef(0);
   // Never yourself, never someone you blocked, and only people still in the space.
@@ -245,7 +248,8 @@ export function Chat(props: {
           }}
           ListFooterComponentStyle={{ zIndex: 0 }}
           ListEmptyComponent={
-            props.blocksKnown ? (
+            // Only when the space has no lines at all: lines from people you blocked are there, just not shown.
+            props.blocksKnown && props.view.messages.length === 0 ? (
               <Text style={{ fontSize: 14, color: colors.sub, textAlign: "center", padding: space.xl }}>
                 No messages yet. Say hello, or tick something off to post it here.
               </Text>

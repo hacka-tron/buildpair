@@ -1,4 +1,4 @@
-import { applyEvent, emptySpace, type SpaceState } from "@buildpair/domain";
+import { emptySpace, type SpaceState } from "@buildpair/domain";
 import type { Item, Message } from "@buildpair/protocol";
 import { expect, it } from "vitest";
 import { holdBack, openSummary, peopleLabel } from "./hold-back";
@@ -32,7 +32,6 @@ const line = (id: string, authorId: string, kind: Message["kind"] = "text"): Mes
   createdAt: "2026-12-20T09:00:00.000Z",
   ...(kind === "nudge" ? { targetId: THEM } : {}),
 });
-void applyEvent;
 
 const full: SpaceState = {
   ...emptySpace(),

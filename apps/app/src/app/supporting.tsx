@@ -1,7 +1,14 @@
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
-import { Avatar, BlockedNotice, type HoverState, SectionHeader, UnreadDot } from "../components/kit";
+import {
+  Avatar,
+  BlockedNotice,
+  type HoverState,
+  SectionHeader,
+  SpaceTile,
+  UnreadDot,
+} from "../components/kit";
 import { QuietCard } from "../components/people";
 import { PageHeader, pageStyle, Shell, useWide } from "../components/shell";
 import { Text } from "../components/text";
@@ -29,7 +36,7 @@ export default function Supporting() {
   const views = useVisibleViews(ids, userId);
   const unread = useUnread(ids, views, userId, blocked, blocksKnown);
   const [collapsed, setCollapsed] = useState(false);
-  const quiet = checkIns(theirs, views);
+  const quiet = checkIns(theirs, views, Date.now(), blocked);
   const rows = supportedRows(theirs, views, userId, blocked);
   const open = (id: string) => router.push({ pathname: "/spaces/[id]", params: { id } });
 
@@ -89,7 +96,11 @@ export default function Supporting() {
                     backgroundColor: hovered ? colors.hover : "transparent",
                   })}
                 >
-                  <Avatar id={r.ownerId || r.spaceId} name={person} size={44} />
+                  {r.ownerName ? (
+                    <Avatar id={r.ownerId} name={person} size={44} />
+                  ) : (
+                    <SpaceTile id={r.spaceId} symbol={r.symbol} size={44} />
+                  )}
                   <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
                       <Text style={{ flexShrink: 1, fontSize: 17, fontWeight: "700", color: colors.ink }}>
@@ -113,15 +124,15 @@ export default function Supporting() {
                         Quiet for {quietFor(days)}
                         <Text style={{ fontWeight: "500", color: colors.sub }}> · {r.spaceName}</Text>
                       </Text>
-                    ) : (
+                    ) : r.ownerName ? (
                       <Text style={{ fontSize: 15, fontWeight: "600", color: colors.ink }} numberOfLines={1}>
                         {r.spaceName}
                       </Text>
-                    )}
+                    ) : null}
                     <Text numberOfLines={1} style={{ fontSize: 14, color: colors.sub }}>
                       {r.last
                         ? lastLine(r.lastBy, r.last.kind, r.last.body)
-                        : blocksKnown
+                        : blocksKnown && r.empty
                           ? "Nothing here yet"
                           : ""}
                     </Text>
