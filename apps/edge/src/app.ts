@@ -813,7 +813,12 @@ app.post("/invites/:token/accept", async (c) => {
       });
     // A block may have landed between the check above and the insert, after the block's own sweep. The
     // block is written first, so looking again now always sees it.
-    if (!(await dropIfBlocked(c.env, invite.spaceId, userId))) await tellOwner(c.env, invite.spaceId);
+    if (!(await dropIfBlocked(c.env, invite.spaceId, userId))) {
+      // An approval may have let them in between the look at their role and the insert.
+      if (await dropIfMember(c.env, invite.spaceId, userId))
+        return c.json({ spaceId: invite.spaceId, spaceName: invite.name, status: "member" });
+      await tellOwner(c.env, invite.spaceId);
+    }
   }
   return c.json({ spaceId: invite.spaceId, spaceName: invite.name, status: "requested" });
 });
@@ -832,6 +837,32 @@ async function dropIfBlocked(env: Env, spaceId: string, userId: string): Promise
     .delete(joinRequests)
     .where(and(eq(joinRequests.spaceId, spaceId), eq(joinRequests.userId, userId)));
   return true;
+}
+
+/** Takes a person's waiting request for a space away, and tells the owner's devices if there was one. */
+async function clearRequest(env: Env, spaceId: string, userId: string) {
+  const gone = await drizzle(env.DB)
+    .delete(joinRequests)
+    .where(and(eq(joinRequests.spaceId, spaceId), eq(joinRequests.userId, userId)))
+    .returning();
+  if (gone.length) await tellOwner(env, spaceId);
+}
+
+/**
+ * Takes a person's request away when the room says they are in the space already (a request made while an
+ * approval ran). Only the room counts: a list row alone may be what an approval that failed left behind, and
+ * then the request is the owner's only way to go on. A room that can't be asked changes nothing.
+ */
+async function dropIfMember(env: Env, spaceId: string, userId: string): Promise<boolean> {
+  try {
+    if (!(await room(env, spaceId).isMember(userId))) return false;
+    // The list first: without its row the space wouldn't open for them, and the request would be gone.
+    await syncList(env, spaceId, userId);
+    await clearRequest(env, spaceId, userId);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Owner only: who's asking to join. */
@@ -1006,23 +1037,45 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
       .values({ spaceId, userId: target, leftAt: new Date() })
       .onConflictDoNothing()
       .catch(() => undefined);
-  // Taking the request is the claim: of two answers at once, only the one that gets it acts.
+  // Taking the request is the claim: of two answers at once, only the one that gets it acts. A later answer
+  // to a request that is already gone changes nothing, so a person approved a moment ago is never removed
+  // by a decline that crossed with it.
   const [request] = await db.delete(joinRequests).where(who).returning();
   if (request) await tellOwner(c.env, spaceId);
-  if (!request || c.req.param("answer") === "decline" || request.createdAt < weekAgo()) {
-    // A list row the room doesn't back (an approval that failed halfway) goes with the answer.
-    if (request) await syncList(c.env, spaceId, target).catch(() => undefined);
-    return c.json({ ok: true });
+  if (!request) {
+    if (c.req.param("answer") === "approve") return c.json({ ok: true });
+    // A decline of a request that is gone never removes anyone. If the person is in the space or has a list
+    // row, another answer may be under way (or was cut off), so say so instead of "OK".
+    const seen = await Promise.all([
+      room(c.env, spaceId).isMember(target),
+      db
+        .select({ id: memberships.userId })
+        .from(memberships)
+        .where(and(eq(memberships.spaceId, spaceId), eq(memberships.userId, target)))
+        .get(),
+    ]).catch(() => null);
+    if (!seen)
+      return c.json(err("unavailable", "Couldn't check the space just now. Try again in a moment."), 503);
+    if (!seen[0] && !seen[1]) return c.json({ ok: true });
+    // A row the room doesn't back goes, so trying again can settle it. An approval still running writes its own.
+    if (!seen[0]) await syncList(c.env, spaceId, target).catch(() => undefined);
+    await tellOwner(c.env, spaceId).catch(() => undefined);
+    return c.json(
+      err(
+        "conflict",
+        "They're already in the space, or another answer is still being saved. Look again in a moment, or remove them from the members list.",
+      ),
+      409,
+    );
   }
-  const userId = request.userId;
-  // Let in under the name they have now, which is what the owner was shown.
-  const name = shownName(current?.name, request.name);
   // The request goes back so the owner can answer again. A few quick tries, since this is the only copy.
+  // Someone the owner has blocked since is not brought back.
   const putBack = async () => {
     for (let i = 0; i < 3; i++) {
       try {
         await db.insert(joinRequests).values(request).onConflictDoNothing();
-        await tellOwner(c.env, spaceId);
+        if (!(await dropIfBlocked(c.env, spaceId, request.userId).catch(() => false)))
+          await tellOwner(c.env, spaceId);
         return true;
       } catch {
         // Try again.
@@ -1030,6 +1083,32 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
     }
     return false;
   };
+  if (request.createdAt < weekAgo() && c.req.param("answer") === "approve") {
+    // Too old to let in. A list row the room doesn't back goes, but nobody is taken out of the room.
+    await syncList(c.env, spaceId, target).catch(() => undefined);
+    return c.json({ ok: true });
+  }
+  if (c.req.param("answer") === "decline") {
+    // Answers OK only once the person is known to be out of the space. Whatever an earlier approval left
+    // behind (a list row, or a place in the room) is taken away now, or the request stays and the owner
+    // tries again.
+    if (await keepOut(c.env, spaceId, target, c.get("userId")).catch(() => false))
+      return c.json({ ok: true });
+    if (await putBack())
+      return c.json(err("unavailable", "Couldn't save your answer just now. Try again in a moment."), 503);
+    // Not back. If the account is known to be gone there is nothing to keep (the request needs it).
+    if (!(await accountExists(c.env, request.userId).catch(() => true))) return c.json({ ok: true });
+    return c.json(
+      err(
+        "unavailable",
+        "Couldn't save your answer just now, and this request may have been lost. Ask them to ask again.",
+      ),
+      503,
+    );
+  }
+  const userId = request.userId;
+  // Let in under the name they have now, which is what the owner was shown.
+  const name = shownName(current?.name, request.name);
   const deleting = err(
     "account_deleting",
     "They're deleting their account, so they can't be let in now. If they stay, try again in 15 minutes.",
@@ -1064,6 +1143,8 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
     if (await putBack()) return c.json(deleting, 409);
     return c.json(err("unavailable", "Couldn't keep this request just now. Ask them to ask again."), 503);
   }
+  // They're in. A request they made again while this ran has nothing left to ask for (unless they left since).
+  await dropIfMember(c.env, spaceId, userId);
   // "Support each other": they suggested one of their spaces, so the owner joins it as a supporter. Only
   // while they still own it, and not if either has blocked the other (sharing a space is a given here).
   // Not deliberate: if they removed the owner from it after offering, that removal stands. They are in
@@ -1077,7 +1158,9 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
     (await shareASpace(c.env, me, userId))
   ) {
     try {
-      await joinAsSupporter(c.env, back, me, c.get("userName"), { ownerId: userId });
+      // If it worked, the owner's own request to join that space has nothing left to ask for.
+      if (await joinAsSupporter(c.env, back, me, c.get("userName"), { ownerId: userId }))
+        await dropIfMember(c.env, back, me);
     } catch {
       // The list follows the room. If the room can't be asked, the row goes, so the owner isn't left with a
       // space that may not open. The room may have taken them in and only its answer got lost, so a past
@@ -1137,36 +1220,19 @@ async function knownToSpace(env: Env, spaceId: string, userId: string): Promise<
   return rows.some(Boolean);
 }
 
-/** Leave a space (your own ID), or as its owner remove someone from it. */
-app.post("/spaces/:id/members/:userId/remove", async (c) => {
-  const spaceId = c.req.param("id");
-  const target = c.req.param("userId");
-  if (!(await isMember(c.env, spaceId, c.get("userId"))))
-    return c.json(err("not_found", "Space not found."), 404);
-  const db = drizzle(c.env.DB);
-  // A supporter naming someone else gets the room's own answer (409 for a member, "ok" otherwise, the same
-  // for an ID with no account) and nothing is written, so it can't leave a tie behind.
-  if (target !== c.get("userId") && (await roleIn(c.env, spaceId, c.get("userId"))) !== "owner") {
-    const refused = await room(c.env, spaceId).removeMember(target, c.get("userId"));
-    return refused.ok ? c.json({ ok: true }) : c.json(err("rejected", refused.reason), 409);
-  }
-  // Someone with no tie to this space (not in it, never was, not waiting to join) is never written down,
-  // and the owner is told "not found".
-  if (!(await knownToSpace(c.env, spaceId, target)))
-    return c.json(err("not_found", "That person isn't in this space."), 404);
-  // Recorded first, so deleting their account later still reaches this room. It is never undone: a spare
-  // row only sends account deletion to a room that has nothing of theirs, which does nothing.
+/**
+ * Takes someone out of a space (they leave, or the owner removes them). Recorded first, so deleting their
+ * account later still reaches this room. The past-membership row is never undone: a spare one only sends
+ * account deletion to a room that has nothing of theirs, which does nothing.
+ */
+async function removeFromSpace(env: Env, spaceId: string, target: string, actorId: string) {
+  const db = drizzle(env.DB);
   await db
     .insert(pastMemberships)
     .values({ spaceId, userId: target, leftAt: new Date() })
     .onConflictDoNothing();
-  const result = await room(c.env, spaceId).removeMember(target, c.get("userId"));
-  if (!result.ok) {
-    // A refused Leave still gives a stale list row a way out. Never for an owner, who can't leave.
-    if (target === c.get("userId") && (await roleIn(c.env, spaceId, target)) === "supporter")
-      await syncList(c.env, spaceId, target).catch(() => undefined);
-    return c.json(err("rejected", result.reason), 409);
-  }
+  const result = await room(env, spaceId).removeMember(target, actorId);
+  if (!result.ok) return result;
   await db
     .delete(memberships)
     .where(
@@ -1177,10 +1243,57 @@ app.post("/spaces/:id/members/:userId/remove", async (c) => {
       ),
     );
   // An approval may have finished while this ran, or another removal: the list follows the room.
-  await syncList(c.env, spaceId, target);
+  await syncList(env, spaceId, target);
   // Their account may have been erased from this room already, so the removal just noted them again. Wipe
   // it, so nothing of a person who is going away stays in the space.
-  if (await accountGoing(c.env, target)) await room(c.env, spaceId).eraseMember(target);
+  if (await accountGoing(env, target)) await room(env, spaceId).eraseMember(target);
+  return result;
+}
+
+/**
+ * Makes sure someone whose request the owner just turned down is not in the space: not in the room, no list
+ * row. Someone in the room, or with a leftover list row, goes out through the owner's removal. True only
+ * when both are checked afterwards. Throws or returns false when that can't be
+ * made sure of (the room can't be reached, say), and the caller then keeps the request.
+ */
+async function keepOut(env: Env, spaceId: string, userId: string, ownerId: string): Promise<boolean> {
+  const hasRow = () =>
+    drizzle(env.DB)
+      .select({ id: memberships.userId })
+      .from(memberships)
+      .where(and(eq(memberships.spaceId, spaceId), eq(memberships.userId, userId)))
+      .get();
+  // In the room, or with a leftover list row: the owner's removal, so the room also refuses a join that is
+  // already on its way (a link repair) and only a later approval lets them back. Someone with neither is
+  // left alone, so an ordinary decline writes nothing.
+  if ((await room(env, spaceId).isMember(userId)) || (await hasRow()))
+    if (!(await removeFromSpace(env, spaceId, userId, ownerId)).ok) return false;
+  return !(await hasRow()) && !(await room(env, spaceId).isMember(userId));
+}
+
+/** Leave a space (your own ID), or as its owner remove someone from it. */
+app.post("/spaces/:id/members/:userId/remove", async (c) => {
+  const spaceId = c.req.param("id");
+  const target = c.req.param("userId");
+  if (!(await isMember(c.env, spaceId, c.get("userId"))))
+    return c.json(err("not_found", "Space not found."), 404);
+  // A supporter naming someone else gets the room's own answer (409 for a member, "ok" otherwise, the same
+  // for an ID with no account) and nothing is written, so it can't leave a tie behind.
+  if (target !== c.get("userId") && (await roleIn(c.env, spaceId, c.get("userId"))) !== "owner") {
+    const refused = await room(c.env, spaceId).removeMember(target, c.get("userId"));
+    return refused.ok ? c.json({ ok: true }) : c.json(err("rejected", refused.reason), 409);
+  }
+  // Someone with no tie to this space (not in it, never was, not waiting to join) is never written down,
+  // and the owner is told "not found".
+  if (!(await knownToSpace(c.env, spaceId, target)))
+    return c.json(err("not_found", "That person isn't in this space."), 404);
+  const result = await removeFromSpace(c.env, spaceId, target, c.get("userId"));
+  if (!result.ok) {
+    // A refused Leave still gives a stale list row a way out. Never for an owner, who can't leave.
+    if (target === c.get("userId") && (await roleIn(c.env, spaceId, target)) === "supporter")
+      await syncList(c.env, spaceId, target).catch(() => undefined);
+    return c.json(err("rejected", result.reason), 409);
+  }
   return c.json({ ok: true });
 });
 
@@ -1331,7 +1444,10 @@ app.post("/discover/:spaceId/offer", async (c) => {
         target: [joinRequests.spaceId, joinRequests.userId],
         set: { note: row.note, mutualSpaceId: row.mutualSpaceId, createdAt: row.createdAt },
       });
-    if (!(await dropIfBlocked(c.env, spaceId, me))) await tellOwner(c.env, spaceId);
+    if (!(await dropIfBlocked(c.env, spaceId, me))) {
+      if (await dropIfMember(c.env, spaceId, me)) return c.json({ status: "member" });
+      await tellOwner(c.env, spaceId);
+    }
   }
   return c.json({ status: "requested" });
 });
