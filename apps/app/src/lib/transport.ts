@@ -47,6 +47,7 @@ class SpaceConnection implements Connection {
   constructor(
     private readonly spaceId: string,
     private readonly handlers: ConnectionHandlers,
+    private readonly userId: string,
   ) {
     this.update();
   }
@@ -106,6 +107,7 @@ class SpaceConnection implements Connection {
     const url = async () => {
       const { ticket } = await api<{ ticket: string }>(`/spaces/${this.spaceId}/ticket`, {
         method: "POST",
+        as: this.userId,
       }).catch((e: unknown) => {
         // The space was deleted, or you're no longer in it. Stop trying and take it off the list.
         if (e instanceof ApiError && e.status === 404) this.gone();
@@ -173,6 +175,7 @@ class SpaceConnection implements Connection {
         while (generation === this.generation) {
           const batch = await api<{ after: number; upTo: number; more?: boolean; events: SpaceEvent[] }>(
             `/spaces/${this.spaceId}/events?after=${after}`,
+            { as: this.userId },
           );
           if (generation !== this.generation) return;
           this.deliver({ t: "events", after: batch.after, upTo: batch.upTo, events: batch.events });
@@ -182,7 +185,11 @@ class SpaceConnection implements Connection {
       } else if (msg.t === "cmd") {
         const { results } = await api<{
           results: ({ ok: true; seq: number } | { ok: false; reason: string })[];
-        }>(`/spaces/${this.spaceId}/commands`, { method: "POST", body: { commands: [msg.cmd] } });
+        }>(`/spaces/${this.spaceId}/commands`, {
+          method: "POST",
+          body: { commands: [msg.cmd] },
+          as: this.userId,
+        });
         if (generation !== this.generation) return;
         const r = results[0];
         if (r?.ok) this.deliver({ t: "ack", id: msg.cmd.id, seq: r.seq });
@@ -205,8 +212,8 @@ class SpaceConnection implements Connection {
 }
 
 export const spaceTransport: Transport = {
-  connect(spaceId: string, handlers: ConnectionHandlers): Connection {
-    const c = new SpaceConnection(spaceId, handlers);
+  connect(spaceId: string, handlers: ConnectionHandlers, userId: string): Connection {
+    const c = new SpaceConnection(spaceId, handlers, userId);
     const set = connections.get(spaceId) ?? new Set();
     set.add(c);
     connections.set(spaceId, set);
@@ -218,13 +225,16 @@ export const spaceTransport: Transport = {
  * The person's inbox: one socket per device. Spaces poke it when they have news; `onPoke` then catches
  * that space up. `onOpen` runs on every (re)connect, since pokes may have been missed while away.
  */
-export function connectInbox(handlers: {
-  onPoke: (spaceId: string, seq: number) => void;
-  onReads: (reads: ReadPositions, all: boolean) => void;
-  onOpen: (send: (msg: InboxClientMessage) => boolean) => void;
-}) {
+export function connectInbox(
+  userId: string,
+  handlers: {
+    onPoke: (spaceId: string, seq: number) => void;
+    onReads: (reads: ReadPositions, all: boolean) => void;
+    onOpen: (send: (msg: InboxClientMessage) => boolean) => void;
+  },
+) {
   const url = async () => {
-    const { ticket } = await api<{ ticket: string }>("/me/ticket", { method: "POST" });
+    const { ticket } = await api<{ ticket: string }>("/me/ticket", { method: "POST", as: userId });
     return `${wsBase}/me/ws?ticket=${encodeURIComponent(ticket)}`;
   };
   const ws = new ReconnectingWebSocket(url, [], {

@@ -73,20 +73,24 @@ export class SpaceSync {
       this.pending = saved.pending;
       this.recompute();
     }
-    this.connection = this.transport.connect(this.spaceId, {
-      onOpen: () => {
-        if (generation === this.generation) this.onOpen();
+    this.connection = this.transport.connect(
+      this.spaceId,
+      {
+        onOpen: () => {
+          if (generation === this.generation) this.onOpen();
+        },
+        onMessage: (m) => {
+          if (generation === this.generation) this.onMessage(m);
+        },
+        onClose: () => {
+          if (generation !== this.generation) return;
+          this.connected = false;
+          this.online = [];
+          this.emit();
+        },
       },
-      onMessage: (m) => {
-        if (generation === this.generation) this.onMessage(m);
-      },
-      onClose: () => {
-        if (generation !== this.generation) return;
-        this.connected = false;
-        this.online = [];
-        this.emit();
-      },
-    });
+      this.userId,
+    );
   }
 
   private stopTyping(userId: string, notify = true) {

@@ -3,11 +3,11 @@ import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Avatar, Card, Icon } from "../components/kit";
 import { ProfileSummary } from "../components/profile-summary";
-import { PageHeader, Shell, signOut, useWide } from "../components/shell";
+import { PageHeader, Shell, useWide } from "../components/shell";
 import { Button, ErrorText, Field, LegalLinks } from "../components/ui";
 import { authClient } from "../lib/auth";
+import { signOut, signOutDeleted } from "../lib/sign-out";
 import { useSpaces } from "../lib/spaces";
-import { forgetPerson } from "../lib/storage";
 import { colors, space } from "../lib/theme";
 
 const deviceZone = () => {
@@ -223,7 +223,7 @@ function ChangePassword() {
 /** Deleting your account, with what it removes spelled out and your password to confirm. */
 function DeleteAccount() {
   const { data: session } = authClient.useSession();
-  const userId = session?.user.id;
+  const userId = session?.user.id ?? "";
   const { spaces } = useSpaces();
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState("");
@@ -244,8 +244,7 @@ function DeleteAccount() {
             : (error.message ?? "Couldn't delete your account. Try again in a moment."),
       );
     // The account is gone on the server. Clear this device the same way signing out does.
-    await signOut();
-    if (userId) await forgetPerson(userId);
+    await signOutDeleted(userId);
   };
   return (
     <Card style={{ gap: space.md }}>

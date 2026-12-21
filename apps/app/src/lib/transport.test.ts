@@ -1,7 +1,7 @@
 import type { ServerMessage } from "@buildpair/protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const calls: { path: string; body?: unknown }[] = [];
+const calls: { path: string; body?: unknown; as?: string }[] = [];
 let respond: (path: string, body?: unknown) => unknown = () => ({});
 
 vi.mock("./config", () => ({ API_URL: "http://api.test" }));
@@ -23,8 +23,8 @@ vi.mock("./api", () => {
   }
   return {
     ApiError,
-    api: async (path: string, init?: { body?: unknown }) => {
-      calls.push({ path, body: init?.body });
+    api: async (path: string, init?: { body?: unknown; as?: string }) => {
+      calls.push({ path, body: init?.body, as: init?.as });
       await new Promise((r) => setTimeout(r, Math.random() * 5));
       const out = respond(path, init?.body);
       if (out instanceof Error) throw out;
@@ -48,7 +48,7 @@ const flush = () => new Promise((r) => setTimeout(r, 60));
 function open() {
   const got: ServerMessage[] = [];
   const handlers = { onOpen: vi.fn(), onClose: vi.fn(), onMessage: (m: ServerMessage) => got.push(m) };
-  const c = spaceTransport.connect("s1", handlers);
+  const c = spaceTransport.connect("s1", handlers, "maya");
   return { c, got, handlers };
 }
 
@@ -75,6 +75,18 @@ describe("syncing a space that isn't on screen", () => {
       [1, 2, 3, 4].map(ID),
     );
     expect(got.map((m) => m.t === "ack" && m.seq)).toEqual([1, 2, 3, 4]);
+    c.close();
+  });
+
+  it("says whose changes it carries, and keeps them when someone else is signed in", async () => {
+    respond = () => new ApiError(401, "other_person", "Someone else is signed in here now.");
+    const { c, got } = open();
+    await flush();
+    c.send({ t: "hello", v: 12, afterSeq: 0 });
+    c.send({ t: "cmd", cmd: cmd(1) });
+    await flush();
+    expect(calls.map((x) => x.as)).toEqual(["maya", "maya"]);
+    expect(got).toEqual([]);
     c.close();
   });
 

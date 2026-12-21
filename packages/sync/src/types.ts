@@ -31,5 +31,6 @@ export interface Connection {
 }
 
 export interface Transport {
-  connect(spaceId: string, handlers: ConnectionHandlers): Connection;
+  /** Sync a space as this person, and only as them. */
+  connect(spaceId: string, handlers: ConnectionHandlers, userId: string): Connection;
 }
