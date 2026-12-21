@@ -33,7 +33,16 @@ export function statsLine(s: PersonProfile["stats"]): string {
  * What someone's building, their numbers, badges and compliments. On someone else's profile you can give
  * or take back your own compliments.
  */
-export function ProfileSummary({ userId, self }: { userId: string; self: boolean }) {
+export function ProfileSummary({
+  userId,
+  self,
+  showBuilding = true,
+}: {
+  userId: string;
+  self: boolean;
+  /** Your own profile page already shows what you're building under your name, so it leaves it out here. */
+  showBuilding?: boolean;
+}) {
   const colors = useColors();
   const [profile, setProfile] = useState<PersonProfile | null>(null);
   const [error, setError] = useState("");
@@ -78,7 +87,7 @@ export function ProfileSummary({ userId, self }: { userId: string; self: boolean
   };
   return (
     <View style={{ gap: space.sm }}>
-      {profile.building ? (
+      {showBuilding && profile.building ? (
         <Text style={{ fontSize: 14, color: colors.ink, lineHeight: 20 }}>Building {profile.building}</Text>
       ) : null}
       <Text style={{ fontSize: 13, color: colors.sub }}>{statsLine(profile.stats)}</Text>

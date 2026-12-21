@@ -359,6 +359,21 @@ function NavRow({ icon, label, href, on }: { icon: IconName; label: string; href
   );
 }
 
+/**
+ * The page around a screen's content, the same on every screen that has no side column: Today's padding
+ * (56 and 36 on a wide screen, 18 and 22 on a phone) and a 760 wide column. Spread it into a ScrollView's
+ * `contentContainerStyle`.
+ */
+export const pageStyle = (wide: boolean, bottom = 48) =>
+  ({
+    paddingHorizontal: wide ? 56 : 18,
+    paddingTop: wide ? 36 : 22,
+    paddingBottom: bottom,
+    maxWidth: wide ? 872 : 760,
+    width: "100%",
+    alignSelf: wide ? "flex-start" : "center",
+  }) as const;
+
 /** A screen's big title row, with optional actions on the right. */
 export function PageHeader({
   title,

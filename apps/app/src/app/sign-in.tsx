@@ -180,8 +180,10 @@ export default function SignIn() {
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             flexGrow: 1,
-            justifyContent: wide ? "center" : "flex-end",
+            justifyContent: wide ? "center" : "flex-start",
             padding: space.xl,
+            // On a phone the page starts at the top like every other screen, so its steps do not jump.
+            paddingTop: wide ? space.xl : 22,
             paddingBottom: wide ? space.xl : space.xxl,
           }}
         >

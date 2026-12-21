@@ -85,35 +85,7 @@ export function PeopleColumn(props: {
             </Pressable>
           ))}
           {showQuiet
-            ? quiet.map((q) => (
-                <Panel key={q.spaceId} row>
-                  <Avatar id={q.ownerId} name={q.ownerName} size={36} />
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <NoteText text={`${q.spaceName} has been quiet for ${quietFor(q.quietDays)}.`} />
-                    <Text style={{ marginTop: 5, fontSize: 14, color: colors.sub }}>
-                      You support {firstName(q.ownerName)}
-                    </Text>
-                    <View style={{ marginTop: 12, alignSelf: "flex-start" }}>
-                      <Pressable
-                        onPress={() => props.onSayHi(q.spaceId)}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Say hi to ${firstName(q.ownerName)} in ${q.spaceName}`}
-                        style={({ pressed }) => ({
-                          minHeight: 44,
-                          paddingHorizontal: 18,
-                          borderRadius: radius.control,
-                          backgroundColor: colors.solid,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          opacity: pressed ? 0.8 : 1,
-                        })}
-                      >
-                        <Text style={{ fontSize: 15, fontWeight: "700", color: "#fff" }}>Say hi</Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                </Panel>
-              ))
+            ? quiet.map((q) => <QuietCard key={q.spaceId} person={q} onSayHi={props.onSayHi} />)
             : null}
           {empty && settled ? (
             <Text style={{ fontSize: 15, lineHeight: 21, color: colors.sub }}>
@@ -183,17 +155,90 @@ export function QuietLine({
   );
 }
 
-function NoteText({ text }: { text: string }) {
+/**
+ * Someone you support who has gone quiet: their square, the space's quiet spell in the note typeface, and
+ * Say hi. The column beside Today and the Supporting page both show it, so it is one part. With `onOpen`
+ * the words also open the space.
+ */
+export function QuietCard({
+  person: q,
+  onSayHi,
+  onOpen,
+  tone = "column",
+}: {
+  person: QuietPerson;
+  onSayHi: (spaceId: string) => void;
+  onOpen?: (spaceId: string) => void;
+  tone?: "column" | "page";
+}) {
+  const colors = useColors();
+  const words = (
+    <>
+      <NoteText text={`${q.spaceName} has been quiet for ${quietFor(q.quietDays)}.`} />
+      <Text style={{ marginTop: 5, fontSize: 14, color: colors.sub }}>
+        You support {firstName(q.ownerName)}
+      </Text>
+    </>
+  );
+  return (
+    <Panel row tone={tone}>
+      <Avatar id={q.ownerId} name={q.ownerName} size={36} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        {onOpen ? (
+          <Pressable
+            onPress={() => onOpen(q.spaceId)}
+            accessibilityRole="link"
+            accessibilityLabel={`${q.spaceName}, quiet for ${quietFor(q.quietDays)}, supporting ${firstName(q.ownerName)}`}
+            accessibilityHint="Opens the space"
+          >
+            {words}
+          </Pressable>
+        ) : (
+          words
+        )}
+        <View style={{ marginTop: 12, alignSelf: "flex-start" }}>
+          <Pressable
+            onPress={() => onSayHi(q.spaceId)}
+            accessibilityRole="button"
+            accessibilityLabel={`Say hi to ${firstName(q.ownerName)} in ${q.spaceName}`}
+            style={({ pressed }) => ({
+              minHeight: 44,
+              paddingHorizontal: 18,
+              borderRadius: radius.control,
+              backgroundColor: colors.solid,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: pressed ? 0.8 : 1,
+            })}
+          >
+            <Text style={{ fontSize: 15, fontWeight: "700", color: "#fff" }}>Say hi</Text>
+          </Pressable>
+        </View>
+      </View>
+    </Panel>
+  );
+}
+
+export function NoteText({ text }: { text: string }) {
   const colors = useColors();
   return <Text style={{ ...noteStyle(), fontSize: 18, lineHeight: 24, color: colors.noteInk }}>{text}</Text>;
 }
 
-function Panel({ children, row = false }: { children: ReactNode; row?: boolean }) {
+/** A card. In the column it is white on the tint, and on a page (white) it is the tint. */
+export function Panel({
+  children,
+  row = false,
+  tone = "column",
+}: {
+  children: ReactNode;
+  row?: boolean;
+  tone?: "column" | "page";
+}) {
   const colors = useColors();
   return (
     <View
       style={{
-        backgroundColor: colors.card,
+        backgroundColor: tone === "page" ? colors.block : colors.card,
         borderRadius: radius.block,
         paddingVertical: 16,
         paddingHorizontal: 18,
