@@ -268,11 +268,14 @@ describe("deleting your account: leftovers", () => {
       const stub = env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(spaceId));
       await stub.removeMember(jordanId, await meId(maya));
       const before = gone.received.length;
+      const ownerBefore = owner.received.length;
       // Another connection opening makes the room announce who is online.
       const third = await openSocket(maya, spaceId);
       try {
         await owner.waitFor((m) => m.t === "presence" && m.online.length === 1);
-        expect(owner.received.some((m) => m.t === "presence" && m.online.includes(jordanId))).toBe(false);
+        expect(
+          owner.received.slice(ownerBefore).some((m) => m.t === "presence" && m.online.includes(jordanId)),
+        ).toBe(false);
         expect(gone.received.slice(before).some((m) => m.t === "presence")).toBe(false);
       } finally {
         third.ws.close();
