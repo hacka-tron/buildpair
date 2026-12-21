@@ -159,6 +159,7 @@ export default function SpaceScreen() {
         dueOn: p.dueOn,
         dueTime: p.dueTime,
         timesPerWeek: p.timesPerWeek,
+        repeat: p.repeat,
       },
     });
   };
