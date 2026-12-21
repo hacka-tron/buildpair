@@ -4,7 +4,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError } from "better-auth/api";
 import { emailOTP } from "better-auth/plugins";
 import { drizzle } from "drizzle-orm/d1";
-import { eraseAccount } from "./account";
+import { eraseAccount, eraseCodes } from "./account";
 import * as schema from "./db/schema";
 import { sendEmail } from "./email";
 import { type Env, isEmailAllowed, testLogin } from "./env";
@@ -53,6 +53,10 @@ export function createAuth(env: Env) {
         enabled: true,
         async beforeDelete(user) {
           await eraseAccount(env, user.id);
+        },
+        // A code asked for during the last part of the delete would otherwise outlive the account.
+        async afterDelete(user) {
+          await eraseCodes(env, user.id, user.email);
         },
       },
     },

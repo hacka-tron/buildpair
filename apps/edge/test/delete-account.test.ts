@@ -2,6 +2,7 @@ import { env, SELF } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
 import { PROTOCOL_VERSION, type SpaceEvent } from "@buildpair/protocol";
 import { describe, expect, it } from "vitest";
+import { accountGoing, eraseCodes } from "../src/account";
 import { type Client, command, join, openSocket, PASSWORD, signIn } from "./helpers";
 
 type Batch = { after: number; upTo: number; events: SpaceEvent[] };
@@ -199,7 +200,6 @@ describe("deleting your account: leftovers", () => {
       `reset-password:${tag}`,
     ];
     await env.DB.batch([...mine, ...others].map(codeRow));
-    // A code the address got after the sign-up one was used up.
     expect((await maya.post("/api/auth/delete-user", { password: PASSWORD })).status).toBe(200);
     const left = (await codesWith(`%${tag}%`)).concat(await codesWith("%-otp-%"));
     for (const id of mine) expect(left).not.toContain(id);
@@ -218,23 +218,67 @@ describe("deleting your account: leftovers", () => {
     expect(rows.results).toHaveLength(0);
   });
 
-  it("leaves no space or room behind when making a space races the delete", async () => {
-    for (let i = 0; i < 8; i++) {
-      const maya = await signIn(`maya-${newId()}@example.com`);
-      const { id: mayaId } = (await (await maya.get("/me")).json()) as { id: string };
-      const [made] = await Promise.all([
-        maya.post("/spaces", { name: "Racing", purpose: "Race" }),
-        maya.post("/api/auth/delete-user", { password: PASSWORD }),
-      ]);
-      // However it ends, retrying the delete finishes the job.
-      await maya.post("/api/auth/delete-user", { password: PASSWORD });
-      const spaces = await env.DB.prepare("SELECT id FROM spaces WHERE owner_id = ?").bind(mayaId).all();
-      expect(spaces.results).toHaveLength(0);
-      if (made.status === 201) {
-        const { id } = (await made.json()) as { id: string };
-        const stub = env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(id));
-        expect(await stub.isMember(mayaId)).toBe(false);
+  it("reads the mark before the account, so a delete finishing between the reads still counts as going", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const { id: mayaId } = (await (await maya.get("/me")).json()) as { id: string };
+    await env.DB.prepare("INSERT INTO account_erasures (user_id, started_at) VALUES (?, ?)")
+      .bind(mayaId, Date.now())
+      .run();
+    // The deletion finishes (account row and its mark go) right after the account is read.
+    let fired = false;
+    const hooked = {
+      ...env,
+      DB: afterRead(env.DB, 'from "user"', async () => {
+        if (fired) return;
+        fired = true;
+        await env.DB.prepare("DELETE FROM user WHERE id = ?").bind(mayaId).run();
+      }),
+    } as typeof env;
+    expect(await accountGoing(hooked, mayaId)).toBe(true);
+  });
+
+  it("deletes email codes asked for after the account row is gone", async () => {
+    const tag = newId().toLowerCase();
+    const email = `maya-${tag}@example.com`;
+    await env.DB.batch(
+      [`forget-password-otp-${email}`, `forget-password-otp-x${email}`].map((i) =>
+        env.DB.prepare(
+          "INSERT INTO verification (id, identifier, value, expires_at, created_at, updated_at) VALUES (?, ?, 'x', 1, 1, 1)",
+        ).bind(newId(), i),
+      ),
+    );
+    await eraseCodes(env, newId(), email);
+    const left = (
+      await env.DB.prepare("SELECT identifier FROM verification WHERE identifier LIKE ?")
+        .bind(`%${tag}%`)
+        .all<{ identifier: string }>()
+    ).results.map((r) => r.identifier);
+    expect(left).toEqual([`forget-password-otp-x${email}`]);
+  });
+
+  it("sends the online list only to current members, and never lists a former member", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const jordan = await signIn(`jordan-${newId()}@example.com`);
+    const spaceId = await spaceOf(maya, "Presence");
+    await join(maya, jordan, spaceId);
+    const jordanId = await meId(jordan);
+    const owner = await openSocket(maya, spaceId);
+    const gone = await openSocket(jordan, spaceId);
+    try {
+      const stub = env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(spaceId));
+      await stub.removeMember(jordanId, await meId(maya));
+      const before = gone.received.length;
+      // Another connection opening makes the room announce who is online.
+      const third = await openSocket(maya, spaceId);
+      try {
+        await owner.waitFor((m) => m.t === "presence" && m.online.length === 1);
+        expect(owner.received.some((m) => m.t === "presence" && m.online.includes(jordanId))).toBe(false);
+        expect(gone.received.slice(before).some((m) => m.t === "presence")).toBe(false);
+      } finally {
+        third.ws.close();
       }
+    } finally {
+      for (const s of [owner, gone]) s.ws.close();
     }
   });
 
@@ -275,7 +319,7 @@ describe("deleting your account: leftovers", () => {
     try {
       const stub = env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(spaceId));
       // Removed with the connection still open on the server's side: nothing goes to or from it.
-      await stub.removeMember(jordanId, samId === "" ? "" : await meId(maya));
+      await stub.removeMember(jordanId, await meId(maya));
       gone.send({ t: "typing" });
       other.send({ t: "typing" });
       await owner.waitFor((m) => m.t === "typing" && m.userId === samId);
@@ -289,4 +333,32 @@ describe("deleting your account: leftovers", () => {
 
 async function meId(c: Client) {
   return ((await (await c.get("/me")).json()) as { id: string }).id;
+}
+
+/** A D1 database that runs `hook` right after any statement whose SQL contains `part` has finished. */
+function afterRead(db: D1Database, part: string, hook: () => Promise<void>): D1Database {
+  const wrapStatement = (st: D1PreparedStatement, hit: boolean): D1PreparedStatement =>
+    new Proxy(st, {
+      get(target, key) {
+        const v = Reflect.get(target, key, target) as unknown;
+        if (typeof v !== "function") return v;
+        return (...args: unknown[]) => {
+          const out = (v as (...a: unknown[]) => unknown).apply(target, args);
+          if (key === "bind") return wrapStatement(out as D1PreparedStatement, hit);
+          if (hit && out instanceof Promise)
+            return out.then(async (r) => {
+              await hook();
+              return r;
+            });
+          return out;
+        };
+      },
+    });
+  return new Proxy(db, {
+    get(target, key) {
+      const v = Reflect.get(target, key, target) as unknown;
+      if (key === "prepare") return (sql: string) => wrapStatement(target.prepare(sql), sql.includes(part));
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
 }

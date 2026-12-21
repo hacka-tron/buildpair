@@ -34,7 +34,10 @@ export async function tellOwner(env: Env, spaceId: string) {
  * every reader of the mark. An older mark is a deletion that was cut off or failed, and counts for nothing.
  */
 export async function accountGoing(env: Env, id: string) {
-  return !(await accountExists(env, id)) || (await deletionMarked(env, id));
+  // The mark first, then the account. The mark goes with the account row, so the other order can see the
+  // account, lose it to a finished deletion, and then find no mark: "not going" for an account that is gone.
+  // This order cannot miss: no mark means the row is read after, and a row deleted by then reads as gone.
+  return (await deletionMarked(env, id)) || !(await accountExists(env, id));
 }
 
 /** The account is there but a deletion is under way: it can't be let in anywhere now. */
@@ -106,24 +109,30 @@ export async function eraseAccount(env: Env, userId: string): Promise<void> {
     // Its memberships and invites go with it.
     await db.delete(spaces).where(eq(spaces.id, id));
   }
-  // Email codes still waiting for their address. Whole identifiers only (Better Auth writes
-  // "<kind>-otp-<address>"), compared in lower case, so another address is never matched by a pattern.
-  if (who) {
-    const address = who.email.trim().toLowerCase();
-    await db.delete(verification).where(
-      inArray(
-        sql`lower(${verification.identifier})`,
-        ["sign-in", "email-verification", "forget-password"].map((kind) => `${kind}-otp-${address}`),
-      ),
-    );
-    // A code to change the address is keyed by the account's ID and the new address.
-    const prefix = `change-email-otp-${userId}:`;
-    await db
-      .delete(verification)
-      .where(sql`substr(${verification.identifier}, 1, ${prefix.length}) = ${prefix}`);
-  }
+  if (who) await eraseCodes(env, userId, who.email);
   // Invite links they made for other people's spaces stop working too.
   await db.delete(invites).where(eq(invites.createdBy, userId));
   // How far they'd read each space.
   await env.USER_HUB.get(env.USER_HUB.idFromName(userId)).erase();
+}
+
+/**
+ * Deletes the email codes still waiting for an address. Whole identifiers only (Better Auth writes
+ * "<kind>-otp-<address>"), compared in lower case, so another address is never matched by a pattern. Safe to
+ * repeat. Also run after the account row is gone, to catch a code asked for during the last part of the delete.
+ */
+export async function eraseCodes(env: Env, userId: string, email: string) {
+  const db = drizzle(env.DB);
+  const address = email.trim().toLowerCase();
+  await db.delete(verification).where(
+    inArray(
+      sql`lower(${verification.identifier})`,
+      ["sign-in", "email-verification", "forget-password"].map((kind) => `${kind}-otp-${address}`),
+    ),
+  );
+  // A code to change the address is keyed by the account's ID and the new address.
+  const prefix = `change-email-otp-${userId}:`;
+  await db
+    .delete(verification)
+    .where(sql`substr(${verification.identifier}, 1, ${prefix.length}) = ${prefix}`);
 }
