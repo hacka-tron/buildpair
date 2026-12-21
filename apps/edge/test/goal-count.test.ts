@@ -170,7 +170,7 @@ describe("counting finished goals", () => {
     await evictDurableObject(stub);
     await runInDurableObject(stub, (_r, state) => {
       expect(state.storage.sql.exec("SELECT value FROM meta WHERE key = 'schema_version'").one()).toEqual({
-        value: "8",
+        value: "9",
       });
     });
     await finish(maya, spaceId);
