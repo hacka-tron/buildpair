@@ -293,7 +293,6 @@ const jsonBody = (c: { req: { raw: Request } }): Promise<Record<string, unknown>
 // of the three routes that ask for, check and use one, and the plugin's own versions are switched off in auth.ts.
 const resetDeps: ResetDeps = {
   keyed,
-  trusted: async (c, email) => (await readDevice(c as Context<App>, email)) !== null,
   cookie: (env) => ({
     path: "/",
     httpOnly: true,

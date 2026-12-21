@@ -135,7 +135,6 @@ describe("a reset code belongs to the device that asked for it", () => {
     expect(second.cookie.split("; ").filter((c) => c.startsWith("better-auth.reset_"))).toHaveLength(1);
     for (let i = 0; i < 4; i++) expect((await reset(to, WRONG, second.cookie)).status).toBe(400);
     expect((await reset(to, TEST_OTP, second.cookie)).status).toBe(200);
-    expect(await codeRows("reset-code-%")).toBeDefined();
   });
 
   it("counts tries sent at the same moment, so only five get through", async () => {
@@ -243,22 +242,12 @@ describe("a reset code belongs to the device that asked for it", () => {
     expect([x.status, await x.text()]).toEqual([y.status, await y.text()]);
   });
 
-  it("keeps only a few open requests, and the oldest goes", async () => {
+  it("is not pushed out by a stranger asking many times", async () => {
     const to = address();
     await signIn(to);
-    const devices = [];
-    for (let i = 0; i < 6; i++) devices.push(await ask(to));
-    expect((await reset(to, TEST_OTP, devices[0]!.cookie)).status).toBe(400);
-    expect((await codeRows("reset-code-%")).length).toBeGreaterThan(0);
-    expect((await reset(to, TEST_OTP, devices[5]!.cookie)).status).toBe(200);
-  });
-
-  it("always gives a device that has been in the account a request, whatever strangers do", async () => {
-    const to = address();
-    const owner = await signIn(to);
-    const mine = await ask(to, owner.cookie);
+    const owner = await ask(to);
     for (let i = 0; i < 12; i++) await ask(to);
-    expect((await reset(to, TEST_OTP, mine.cookie)).status).toBe(200);
+    expect((await reset(to, TEST_OTP, owner.cookie)).status).toBe(200);
   });
 
   it("emails the code to a known address only, saying it works on the device that asked", async () => {
@@ -341,5 +330,219 @@ describe("a reset code belongs to the device that asked for it", () => {
       otp: TEST_OTP,
     });
     expect(checked.ok).toBe(false);
+  });
+});
+
+const ASK_PATH = "/api/auth/email-otp/request-password-reset";
+const RESET_PATH = "/api/auth/email-otp/reset-password";
+const asApp = (
+  path: string,
+  body: unknown,
+  headers: Record<string, string>,
+  overrides: Partial<typeof env> = {},
+) =>
+  app.fetch(
+    new Request(`${BASE}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    }),
+    { ...env, ...overrides },
+  );
+
+describe("the origin check Better Auth does on its own routes", () => {
+  it("refuses an untrusted or missing origin when cookies are sent, on all three routes", async () => {
+    const to = address();
+    await signIn(to);
+    const { cookie } = await ask(to);
+    const calls: Array<[string, unknown]> = [
+      [ASK_PATH, { email: to }],
+      [RESET_PATH, { email: to, otp: TEST_OTP, password: FRESH }],
+      ["/api/auth/email-otp/send-verification-otp", { email: to, type: "forget-password" }],
+    ];
+    for (const [path, body] of calls) {
+      for (const headers of [{ origin: "https://evil.example" }, {}] as Array<Record<string, string>>) {
+        const res = await asApp(path, body, { cookie, ...headers });
+        expect(res.status).toBe(403);
+        expect(res.headers.getSetCookie()).toEqual([]);
+      }
+    }
+    expect((await signInWith(to, PASSWORD)).status).toBe(200);
+  });
+
+  it("passes a trusted origin, the phone app's expo-origin, and a call with no cookies", async () => {
+    const to = address();
+    await signIn(to);
+    const a = await asApp(ASK_PATH, { email: to }, { cookie: "x=1", origin: ORIGIN });
+    expect(a.status).toBe(200);
+    const b = await asApp(ASK_PATH, { email: to }, { cookie: "x=1", "expo-origin": "buildpair://" });
+    expect(b.status).toBe(200);
+    const c = await asApp(ASK_PATH, { email: to }, {});
+    expect(c.status).toBe(200);
+  });
+});
+
+/** A D1 database that runs `hook` before each statement runs, with its SQL and the values bound to it. */
+function watched(db: D1Database, hook: (sql: string, args: unknown[]) => Promise<void> | void): D1Database {
+  const wrap = (st: D1PreparedStatement, sql: string, args: unknown[]): D1PreparedStatement =>
+    new Proxy(st, {
+      get(target, key) {
+        const v = Reflect.get(target, key, target) as unknown;
+        if (typeof v !== "function") return v;
+        if (key === "bind") return (...a: unknown[]) => wrap(target.bind(...(a as [])), sql, a);
+        if (key === "run" || key === "first" || key === "all" || key === "raw")
+          return async (...x: unknown[]) => {
+            await hook(sql, args);
+            return (v as (...a: unknown[]) => unknown).apply(target, x);
+          };
+        return (v as (...a: unknown[]) => unknown).bind(target);
+      },
+    });
+  return new Proxy(db, {
+    get(target, key) {
+      const v = Reflect.get(target, key, target) as unknown;
+      if (key === "prepare") return (sql: string) => wrap(target.prepare(sql), sql, []);
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+}
+
+/** Fails the Nth statement with an error that carries its values, as a real database error does. */
+const failing = (n: number) => {
+  let seen = 0;
+  return watched(env.DB, (sql, args) => {
+    if (++seen === n) throw new Error(`D1_ERROR: ${sql} with ${JSON.stringify(args)}`);
+  });
+};
+const logged = () => {
+  const spies = (["error", "warn", "log", "info", "debug"] as const).map((k) => vi.spyOn(console, k));
+  return () => JSON.stringify(spies.flatMap((s) => s.mock.calls.map((c) => c.map(String))));
+};
+
+describe("a failing database", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("is answered plainly and logs nothing about the person, whichever statement fails while asking", async () => {
+    const to = address();
+    const known = (await signIn(to), to);
+    const unknown = address();
+    const seenBodies: string[] = [];
+    for (const addr of [known, unknown]) {
+      for (let n = 1; n < 40; n++) {
+        const log = logged();
+        const res = await asApp(ASK_PATH, { email: addr }, { origin: ORIGIN }, { DB: failing(n) });
+        const text = await res.clone().text();
+        const out = log();
+        expect(out).not.toContain(addr.toLowerCase());
+        expect(out).not.toContain("D1_ERROR");
+        expect(text).not.toContain("D1_ERROR");
+        vi.restoreAllMocks();
+        if (res.status === 200) break;
+        expect(res.status).toBe(500);
+        const body = JSON.parse(text) as Record<string, string>;
+        expect(body.code && body.error && body.message).toBeTruthy();
+        seenBodies.push(`${addr === known ? "k" : "u"}${n}:${text}`);
+      }
+    }
+    // The same statement failing gives the same words for a known and an unknown address.
+    const strip = (k: string) =>
+      seenBodies.filter((b) => b.startsWith(k)).map((b) => b.slice(b.indexOf(":") + 1));
+    expect(new Set(strip("k"))).toEqual(new Set(strip("u")));
+  });
+
+  it("says to try again, and keeps the code, when it fails before the code is used up", async () => {
+    const to = address();
+    await signIn(to);
+    let failedBeforeClaim = 0;
+    for (let n = 1; n < 40; n++) {
+      const { cookie } = await ask(to);
+      const log = logged();
+      const res = await asApp(
+        RESET_PATH,
+        { email: to, otp: TEST_OTP, password: FRESH },
+        { origin: ORIGIN, cookie },
+        { DB: failing(n) },
+      );
+      const out = log();
+      vi.restoreAllMocks();
+      const text = await res.text();
+      for (const secret of [to.toLowerCase(), cookie.split("=")[1] ?? "?", FRESH])
+        expect(out).not.toContain(secret);
+      expect(out + text).not.toContain("D1_ERROR");
+      if (res.status === 200) break;
+      expect(res.status).toBe(500);
+      const body = JSON.parse(text) as { code: string; error: string; message: string };
+      expect(body.code && body.error).toBeTruthy();
+      if (/couldn't save your password/.test(body.message)) {
+        expect(body.message).toBe("We couldn't save your password. Ask for a new code and try again.");
+        // The code is used up.
+        expect((await reset(to, TEST_OTP, cookie)).status).toBe(400);
+      } else {
+        failedBeforeClaim++;
+        expect(body.message).toMatch(/didn't work just now.*try again/i);
+        // The code still works.
+        expect((await reset(to, TEST_OTP, cookie)).status).toBe(200);
+        // Put the old password back for the next round.
+        const ctx = await (await import("../src/auth")).createAuth(env).$context;
+        const found = await ctx.internalAdapter.findUserByEmail(to);
+        await ctx.internalAdapter.updatePassword(found!.user.id, await ctx.password.hash(PASSWORD));
+      }
+    }
+    expect(failedBeforeClaim).toBeGreaterThan(0);
+  });
+});
+
+describe("sessions after a reset", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("ends a session made with the old password while the reset was saving", async () => {
+    const to = address();
+    await signIn(to);
+    const { cookie } = await ask(to);
+    let late = "";
+    let done = false;
+    const db = watched(env.DB, async (sql) => {
+      // Just before the new password is saved, someone signs in with the old one.
+      if (!done && /update "account"/i.test(sql)) {
+        done = true;
+        late = allCookies(await signInWith(to, PASSWORD));
+      }
+    });
+    const res = await asApp(
+      RESET_PATH,
+      { email: to, otp: TEST_OTP, password: FRESH },
+      { origin: ORIGIN, cookie },
+      { DB: db },
+    );
+    expect(res.status).toBe(200);
+    expect(late).toContain("better-auth.session_token");
+    const session = await SELF.fetch(`${BASE}/api/auth/get-session`, {
+      headers: { cookie: late, origin: ORIGIN },
+    });
+    expect(await session.text()).toBe("null");
+  });
+
+  it("still answers that the password was set when ending the sessions again fails", async () => {
+    const to = address();
+    await signIn(to);
+    const { cookie } = await ask(to);
+    let sessionDeletes = 0;
+    const db = watched(env.DB, (sql, args) => {
+      if (/delete from "session"/i.test(sql) && ++sessionDeletes === 2)
+        throw new Error(`D1_ERROR ${JSON.stringify(args)}`);
+    });
+    const log = logged();
+    const res = await asApp(
+      RESET_PATH,
+      { email: to, otp: TEST_OTP, password: FRESH },
+      { origin: ORIGIN, cookie },
+      { DB: db },
+    );
+    const out = log();
+    expect(sessionDeletes).toBeGreaterThanOrEqual(2);
+    expect(res.status).toBe(200);
+    expect(out).not.toContain("D1_ERROR");
+    expect(out).not.toContain(to.toLowerCase());
+    expect((await signInWith(to, FRESH)).status).toBe(200);
   });
 });
