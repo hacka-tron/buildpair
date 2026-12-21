@@ -22,6 +22,11 @@ export function drawnFor(userId: string | undefined) {
   drawnForPerson = userId;
 }
 
+/** The same name for calls that don't go through `api()` (Better Auth's profile update), as fetch options. */
+export function asQuery(): { query: { as: string } } | undefined {
+  return drawnForPerson === undefined ? undefined : { query: { as: drawnForPerson } };
+}
+
 /** The one way feature code talks to the API: JSON in, JSON out, errors with a readable message. */
 export async function api<T>(
   path: string,

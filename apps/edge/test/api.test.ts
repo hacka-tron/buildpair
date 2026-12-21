@@ -239,7 +239,12 @@ describe("API", () => {
       await maya.post(`/spaces/${id}/ticket?as=`),
     ];
     expect(refused.map((r) => r.status)).toEqual(refused.map(() => 401));
-    expect(((await refused[0]!.json()) as { code: string }).code).toBe("other_person");
+    expect(await refused[0]!.json()).toEqual({
+      code: "other_person",
+      error: "Someone else is signed in here now. Copy anything you typed, then reload or reopen Buildpair.",
+      message:
+        "Someone else is signed in here now. Copy anything you typed, then reload or reopen Buildpair.",
+    });
     const spaces = (await (await maya.get("/spaces")).json()) as { spaces: { name: string }[] };
     expect(spaces.spaces.map((s) => s.name)).toEqual(["Life"]);
     // An app from before this names nobody and keeps working, as does the right name.

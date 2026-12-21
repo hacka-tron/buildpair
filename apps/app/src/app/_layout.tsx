@@ -4,8 +4,8 @@ import { useEffect, useRef } from "react";
 import { ActivityIndicator, type GestureResponderEvent, Platform, useColorScheme, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { drawnFor } from "../lib/api";
 import { authClient } from "../lib/auth";
+import { usePerson } from "../lib/person";
 import { pointerSeen, touchEnded, touchMoved, touchStarted } from "../lib/swipe";
 import { PALETTES, PaletteProvider, pickScheme } from "../lib/theme";
 import { useInbox } from "../lib/use-space";
@@ -53,9 +53,9 @@ export default function RootLayout() {
     };
   }, []);
   const { data: session, isPending } = authClient.useSession();
+  // Requests name the person this screen is drawn for, and the screens start again when it changes to someone else.
+  const person = usePerson(session?.user.id ?? "", !isPending);
   useInbox(session?.user.id ?? "");
-  // Requests name the person this screen is drawn for, which is not always who the session is by then.
-  if (!isPending) drawnFor(session?.user.id ?? "");
   // Only the first check shows the spinner. Later checks (after signing up, say) keep the screen and its state.
   const loaded = useRef(false);
   if (!isPending) loaded.current = true;
@@ -75,7 +75,10 @@ export default function RootLayout() {
       <GestureHandlerRootView style={{ flex: 1 }} {...(Platform.OS === "web" ? {} : nativeTouches)}>
         <SafeAreaProvider>
           <StatusBar style={scheme === "dark" ? "light" : "dark"} />
-          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
+          <Stack
+            key={person}
+            screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}
+          >
             <Stack.Protected guard={signedIn}>
               <Stack.Screen name="index" options={{ animation: "none" }} />
               <Stack.Screen name="spaces/index" options={{ animation: "none" }} />

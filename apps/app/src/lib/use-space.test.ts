@@ -52,7 +52,7 @@ vi.mock("./transport", () => ({
 vi.mock("./unread", () => ({ connectReads: vi.fn(), mergeReads: vi.fn() }));
 vi.mock("./request-notices", () => ({ requestsChanged: vi.fn() }));
 
-const { getSync, stopSpaceSyncs, useInbox } = await import("./use-space");
+const { getSync, stopAllSyncs, stopSpaceSyncs, useInbox } = await import("./use-space");
 const settle = () => new Promise((r) => setTimeout(r, 0));
 const session = (userId: string) => {
   useInbox(userId);
@@ -123,4 +123,33 @@ it("keeps whoever is signed in when the clearing runs, not whoever was when it w
   session("jordan");
   await vi.advanceTimersByTimeAsync(10_000);
   expect(log).toEqual(["clear keeping jordan"]);
+});
+
+it("doesn't make a sign-out wait for another person's save that never settles", async () => {
+  vi.useFakeTimers();
+  session("maya");
+  await vi.advanceTimersByTimeAsync(1);
+  await change("maya");
+  void stopSpaceSyncs("maya");
+  let done = false;
+  void stopAllSyncs().then(() => {
+    done = true;
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(done).toBe(true);
+});
+
+it("gives up on the signing-out person's own hanging save after the limit", async () => {
+  vi.useFakeTimers();
+  session("maya");
+  await vi.advanceTimersByTimeAsync(1);
+  await change("maya");
+  let done = false;
+  void stopAllSyncs().then(() => {
+    done = true;
+  });
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(done).toBe(false);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(done).toBe(true);
 });

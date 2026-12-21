@@ -11,7 +11,7 @@ vi.stubGlobal("fetch", async (url: string) => {
   return { ok: status < 400, status, json: async () => reply };
 });
 
-const { api, drawnFor, listSpaces } = await import("./api");
+const { api, asQuery, drawnFor, listSpaces } = await import("./api");
 
 beforeEach(() => {
   urls.length = 0;
@@ -43,11 +43,22 @@ it("names nobody before the first screen is drawn, and an explicit person wins",
 
 it("says what happened and what to do when someone else is signed in now", async () => {
   status = 401;
-  reply = { code: "other_person", error: "Someone else is signed in here now. Reload the page." };
+  reply = {
+    code: "other_person",
+    error: "Someone else is signed in here now. Copy anything you typed, then reload or reopen Buildpair.",
+  };
   drawnFor("maya");
   await expect(api("/me/blocks")).rejects.toMatchObject({
     status: 401,
     code: "other_person",
-    message: "Someone else is signed in here now. Reload the page.",
+    message: "Someone else is signed in here now. Copy anything you typed, then reload or reopen Buildpair.",
   });
+});
+
+it("hands the same person to requests that don't go through api()", () => {
+  expect(asQuery()).toBeUndefined();
+  drawnFor("maya");
+  expect(asQuery()).toEqual({ query: { as: "maya" } });
+  drawnFor("");
+  expect(asQuery()).toEqual({ query: { as: "" } });
 });

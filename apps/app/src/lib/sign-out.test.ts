@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const log: string[] = [];
+const kept: string[] = [];
 const signOutRequest = vi.fn(async () => {
   log.push("request");
 });
@@ -11,7 +12,10 @@ vi.mock("./auth", () => ({ authClient: { signOut: signOutRequest, useSession: vi
 vi.mock("./blocks", () => ({ resetBlocks: vi.fn() }));
 vi.mock("./storage", () => ({
   spaceStorage: new MemoryStorage(),
-  clearCopies: async () => void log.push("clear"),
+  clearCopies: async (keep?: string) => {
+    log.push("clear");
+    kept.push(keep ?? "");
+  },
   forgetPerson: async (id: string) => void log.push(`forget ${id}`),
 }));
 vi.mock("./transport", () => ({
@@ -29,6 +33,7 @@ const session = (userId: string) => {
 };
 
 beforeEach(async () => {
+  kept.length = 0;
   getSync("life", "maya");
   await settle();
   log.length = 0;
@@ -59,4 +64,25 @@ it("does the same when the session ends somewhere else, but not at the first che
   session("");
   await settle();
   expect(log).toEqual(["stop", "clear"]);
+});
+
+it("leaves alone the copies of someone who signed in while the sign-out was under way", async () => {
+  session("maya");
+  signOutRequest.mockImplementationOnce(async () => {
+    session("");
+    session("jordan");
+  });
+  await signOut();
+  await settle();
+  expect(kept.length).toBeGreaterThan(0);
+  expect(kept.every((k) => k === "jordan")).toBe(true);
+  session("");
+});
+
+it("clears everything when the sign-out request fails and the person here is still the one leaving", async () => {
+  session("maya");
+  signOutRequest.mockRejectedValueOnce(new TypeError("Network request failed"));
+  await expect(signOut()).rejects.toThrow();
+  expect(kept).toEqual([""]);
+  session("");
 });
