@@ -78,7 +78,7 @@ describe("keeping the spaces list in step", () => {
       const before = Date.now();
       await runInDurableObject(stub, async (_room, state) => {
         const sql = state.storage.sql;
-        expect(sql.exec("SELECT value FROM meta WHERE key = 'schema_version'").one()).toEqual({ value: "8" });
+        expect(sql.exec("SELECT value FROM meta WHERE key = 'schema_version'").one()).toEqual({ value: "9" });
         const move = sql
           .exec<{ tries: number; retry_at: number }>("SELECT tries, retry_at FROM outbox")
           .one();
