@@ -2,3 +2,8 @@ packages:
   - apps/*
   - packages/*
   - e2e
+
+overrides:
+  # drizzle-kit 0.31.11 (latest stable) still pulls esbuild 0.18.20 through
+  # @esbuild-kit/core-utils (Dependabot alert 6). Only that path is changed.
+  "@esbuild-kit/core-utils>esbuild": 0.25.12
