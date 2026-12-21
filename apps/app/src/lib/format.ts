@@ -81,3 +81,9 @@ export function repeatLabel(repeat: Repeat): string {
     .map((d) => DAY_SHORT[d])
     .join(", ")}`;
 }
+
+/** What to call someone in a space: their name, or the one they had when they left, or "Someone". */
+export const personName = (
+  view: { members: Record<string, { name: string }>; former: Record<string, string> },
+  userId: string,
+) => view.members[userId]?.name ?? view.former[userId] ?? "Someone";

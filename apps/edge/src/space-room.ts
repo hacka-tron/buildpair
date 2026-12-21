@@ -31,7 +31,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { listings, profileStats, spaces, user } from "./db/schema";
 import { type Env, SLOW_DOWN, withinLimit } from "./env";
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 /** A move whose space can't be reached is tried this many times (about a day in all), then comes back. */
 export const MOVE_MAX_TRIES = 30;
 /** What a refused or closed move ID is stored as on the receiving side (no item set can match it). */
@@ -47,7 +47,7 @@ export const moveRetryDelay = (tries: number) => Math.min(30_000 * 2 ** (tries -
  * What a saved snapshot was built with. Bump the last part whenever applyEvent's results change for the same
  * events, so rooms rebuild from their log instead of trusting an old snapshot.
  */
-const SNAPSHOT_VERSION = PROTOCOL_VERSION * 100 + 3;
+const SNAPSHOT_VERSION = PROTOCOL_VERSION * 100 + 4;
 const SNAPSHOT_MAX_BYTES = 1_500_000;
 const MAX_EVENTS_PER_BATCH = 500;
 /** The app sends a typing notice about every three seconds. */
@@ -196,6 +196,16 @@ export class SpaceRoom extends DurableObject<Env> {
       if (!has("moves", "refused"))
         sql.exec("ALTER TABLE moves ADD COLUMN refused INTEGER NOT NULL DEFAULT 0");
     }
+    if (version < 8) {
+      // Finished shared goals not yet counted on their owner's profile, one row per finishing event. No titles.
+      sql.exec(`CREATE TABLE IF NOT EXISTS pending_counts (
+        seq INTEGER PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        tries INTEGER NOT NULL DEFAULT 0,
+        retry_at INTEGER NOT NULL
+      )`);
+    }
     sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)", String(SCHEMA_VERSION));
   }
 
@@ -292,7 +302,20 @@ export class SpaceRoom extends DurableObject<Env> {
     const events = sequence(unsequenced, current.seq);
     const sql = this.ctx.storage.sql;
     let rewritten = false;
+    const next = applyEvents(current, events);
     this.ctx.storage.transactionSync(() => {
+      // Only shared goals count: a count that moves for a private one would tell others it exists.
+      for (const e of events) {
+        const item = e.type === "item.completed" ? next.items[e.payload.itemId] : undefined;
+        if (item?.kind === "goal" && item.status === "done" && item.visibility === "space")
+          sql.exec(
+            "INSERT OR IGNORE INTO pending_counts (seq, item_id, user_id, retry_at) VALUES (?, ?, ?, ?)",
+            e.seq,
+            item.id,
+            item.ownerId,
+            Date.now(),
+          );
+      }
       for (const e of events) {
         sql.exec(
           "INSERT INTO events (seq, type, actor_id, command_id, at, payload) VALUES (?, ?, ?, ?, ?, ?)",
@@ -318,7 +341,7 @@ export class SpaceRoom extends DurableObject<Env> {
       this.state = null;
       return events;
     }
-    this.state = applyEvents(current, events);
+    this.state = next;
     this.maybeSnapshot();
     return events;
   }
@@ -455,6 +478,7 @@ export class SpaceRoom extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       sql.exec("DELETE FROM outbox WHERE actor_id = ?", userId);
       sql.exec("DELETE FROM moves WHERE actor_id = ?", userId);
+      sql.exec("DELETE FROM pending_counts WHERE user_id = ?", userId);
       const rows = sql
         .exec<{ move_id: string; lines: string }>(
           "SELECT move_id, lines FROM outbox WHERE lines IS NOT NULL AND lines LIKE ?",
@@ -888,6 +912,7 @@ export class SpaceRoom extends DurableObject<Env> {
     const pending = this.pendingIndex();
     await Promise.all([
       this.deliver(dueBy),
+      this.countGoals(dueBy),
       pending && pending.retryAt <= dueBy ? this.updateIndex(pending.seq, dueBy) : undefined,
     ]);
     await this.scheduleAlarm();
@@ -898,7 +923,10 @@ export class SpaceRoom extends DurableObject<Env> {
     const move = this.ctx.storage.sql
       .exec<{ at: number | null }>("SELECT MIN(retry_at) AS at FROM outbox")
       .toArray()[0]?.at;
-    const at = Math.min(move ?? Infinity, this.pendingIndex()?.retryAt ?? Infinity);
+    const count = this.ctx.storage.sql
+      .exec<{ at: number | null }>("SELECT MIN(retry_at) AS at FROM pending_counts")
+      .toArray()[0]?.at;
+    const at = Math.min(move ?? Infinity, count ?? Infinity, this.pendingIndex()?.retryAt ?? Infinity);
     return at < Infinity ? this.ctx.storage.setAlarm(at) : this.ctx.storage.deleteAlarm();
   }
 
@@ -1112,18 +1140,71 @@ export class SpaceRoom extends DurableObject<Env> {
     return { ok: true };
   }
 
-  private async countGoal(userId: string) {
-    try {
-      await drizzle(this.env.DB)
-        .insert(profileStats)
-        .values({ userId, goalsFinished: 1 })
-        .onConflictDoUpdate({
-          target: profileStats.userId,
-          set: { goalsFinished: sql`${profileStats.goalsFinished} + 1` },
-        });
-    } catch {
-      console.error("goal count failed", { spaceId: this.spaceId() });
+  private countQueue: Promise<unknown> = Promise.resolve();
+
+  /** Count the finished goals still waiting, one batch at a time. Never throws. */
+  private countGoals(dueBy = Date.now()): Promise<void> {
+    const run = this.countQueue.then(() => this.writeCounts(dueBy));
+    this.countQueue = run.catch(() => undefined);
+    return run.catch(() => console.error("goal count failed", { spaceId: this.spaceId() }));
+  }
+
+  /**
+   * Each waiting goal is counted once its try comes up. The next try is saved before the write, so a room that
+   * stops mid-write tries again by alarm, later each time. If D1 applies a count and the answer is lost (or the room stops right then), the
+   * retry counts that goal once more (one too many, rare; there is no place to keep a "counted" mark without a
+   * D1 migration). Goals that went private, were deleted or reopened, and owners who no longer exist, are dropped.
+   */
+  private async writeCounts(dueBy: number) {
+    const store = this.ctx.storage.sql;
+    const due = store
+      .exec<{ seq: number }>("SELECT seq FROM pending_counts WHERE retry_at <= ? ORDER BY seq", dueBy)
+      .toArray();
+    for (const { seq } of due) {
+      const row = store
+        .exec<{ item_id: string; user_id: string; tries: number; retry_at: number }>(
+          "SELECT item_id, user_id, tries, retry_at FROM pending_counts WHERE seq = ?",
+          seq,
+        )
+        .toArray()[0];
+      if (!row || row.retry_at > dueBy) continue;
+      const drop = () => store.exec("DELETE FROM pending_counts WHERE seq = ?", seq);
+      const item = this.load().items[row.item_id];
+      if (
+        !item ||
+        item.ownerId !== row.user_id ||
+        item.kind !== "goal" ||
+        item.status !== "done" ||
+        item.visibility !== "space"
+      ) {
+        drop();
+        continue;
+      }
+      const tries = row.tries + 1;
+      store.exec(
+        "UPDATE pending_counts SET tries = ?, retry_at = ? WHERE seq = ?",
+        tries,
+        Date.now() + moveRetryDelay(tries),
+        seq,
+      );
+      await this.scheduleAlarm();
+      try {
+        const db = drizzle(this.env.DB);
+        const owner = await db.select({ id: user.id }).from(user).where(eq(user.id, row.user_id)).get();
+        if (owner)
+          await db
+            .insert(profileStats)
+            .values({ userId: row.user_id, goalsFinished: 1 })
+            .onConflictDoUpdate({
+              target: profileStats.userId,
+              set: { goalsFinished: sql`${profileStats.goalsFinished} + 1` },
+            });
+        drop();
+      } catch {
+        console.error("goal count failed", { spaceId: this.spaceId() });
+      }
     }
+    await this.scheduleAlarm();
   }
 
   private listingQueue: Promise<unknown> = Promise.resolve();
@@ -1206,13 +1287,8 @@ export class SpaceRoom extends DurableObject<Env> {
     const state = this.load();
     // A listed space's Discover card follows its changes.
     if (this.listed()) this.ctx.waitUntil(this.syncListing());
-    // Finished shared goals count toward the owner's profile.
-    for (const e of events) {
-      const item = e.type === "item.completed" ? state.items[e.payload.itemId] : undefined;
-      // Only shared goals: a count that moves for a private one would tell others it exists.
-      if (item?.kind === "goal" && item.status === "done" && item.visibility === "space")
-        this.ctx.waitUntil(this.countGoal(item.ownerId));
-    }
+    // Finished shared goals (saved in `commit`) count toward the owner's profile.
+    if (events.some((e) => e.type === "item.completed")) this.ctx.waitUntil(this.countGoals());
     const after = events[0]!.seq - 1;
     for (const ws of this.ctx.getWebSockets()) {
       const { userId, refused } = ws.deserializeAttachment() as SocketInfo;
