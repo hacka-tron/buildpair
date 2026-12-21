@@ -1,6 +1,6 @@
 import type { SpaceEvent } from "@buildpair/protocol";
 import { describe, expect, it } from "vitest";
-import { newId, privateLines } from "../src";
+import { forgetPlan, newId, privateLines } from "../src";
 
 const at = "2026-12-20T10:00:00.000Z";
 let seq = 0;
@@ -54,5 +54,76 @@ describe("privateLines", () => {
 
   it("returns nothing for items with no lines", () => {
     expect(privateLines([line(newId())], new Set([newId()]))).toEqual([]);
+  });
+});
+
+describe("forgetPlan keeps who-went-private notices", () => {
+  const vis = (itemIds: string[], visibility: "owner" | "space", extra: object = {}) =>
+    ({
+      ...base,
+      seq: ++seq,
+      type: "item.visibility",
+      actorId: "maya",
+      payload: { itemIds, visibility, items: [], messages: [], reactions: {}, ...extra },
+    }) as SpaceEvent;
+  const created = (id: string) =>
+    ({
+      ...base,
+      seq: ++seq,
+      type: "item.created",
+      actorId: "maya",
+      payload: { item: { id } },
+    }) as unknown as SpaceEvent;
+  const rewritten = (plan: ReturnType<typeof forgetPlan>, e: SpaceEvent) =>
+    plan.rewrite.find((r) => r.seq === e.seq);
+
+  it("keeps the latest 'went private' notice with only IDs, and drops the rest", () => {
+    const [goal, step] = [newId(), newId()];
+    const first = vis([goal, step], "owner");
+    const shared = vis([goal, step], "space", { items: [{ id: goal }, { id: step }] });
+    const latest = vis([goal, step], "owner");
+    const plan = forgetPlan([created(goal), first, shared, latest], new Set([goal, step]), false);
+    expect(plan.drop).toContain(first.seq);
+    expect(plan.drop).toContain(shared.seq);
+    expect(plan.drop).not.toContain(latest.seq);
+    expect(rewritten(plan, latest)?.payload).toEqual({
+      itemIds: [goal, step],
+      visibility: "owner",
+      items: [],
+      messages: [],
+      reactions: {},
+    });
+  });
+
+  it("empties content an older notice might carry", () => {
+    const id = newId();
+    const old = vis([id], "owner", {
+      items: [{ id, title: "T" }],
+      messages: [{ id: "m" }],
+      reactions: { m: {} },
+    });
+    const plan = forgetPlan([old], new Set([id]), false);
+    expect(rewritten(plan, old)?.payload).toMatchObject({
+      itemIds: [id],
+      items: [],
+      messages: [],
+      reactions: {},
+    });
+  });
+
+  it("keeps nothing for an item that was private from the start, or last went shared", () => {
+    const [a, b] = [newId(), newId()];
+    const toShared = vis([b], "owner");
+    const back = vis([b], "space", { items: [{ id: b }] });
+    const plan = forgetPlan([created(a), toShared, back], new Set([a, b]), true);
+    expect(plan.rewrite).toEqual([]);
+    expect(plan.drop).toEqual(expect.arrayContaining([toShared.seq, back.seq]));
+  });
+
+  it("names a step alone next to the goal that stays", () => {
+    const [goal, step] = [newId(), newId()];
+    const e = vis([goal, step], "owner");
+    const plan = forgetPlan([e], new Set([step]), false);
+    expect(rewritten(plan, e)?.payload).toMatchObject({ itemIds: [goal, step] });
   });
 });
