@@ -39,7 +39,14 @@ export function createAuth(env: Env) {
     database: drizzleAdapter(drizzle(env.DB, { schema }), { provider: "sqlite", schema }),
     // Better Auth serves this to anyone signed in, whatever its metadata says, and it answers wrong passwords
     // without limit. Nothing of ours uses it.
-    disabledPaths: ["/verify-password"],
+    disabledPaths: [
+      "/verify-password",
+      // Resetting a password by code is handled in reset-codes.ts: a code belongs to the device that asked for it.
+      "/email-otp/request-password-reset",
+      "/email-otp/reset-password",
+      "/email-otp/check-verification-otp",
+      "/forget-password/email-otp",
+    ],
     trustedOrigins: [...origins, "buildpair://"],
     socialProviders: google,
     // Profile fields people set themselves. app.ts checks their length and shape before Better Auth sees them.
@@ -106,6 +113,7 @@ export function createAuth(env: Env) {
         ...(env.EMAIL_PROVIDER === "test" ? { generateOTP: () => TEST_OTP } : {}),
         async sendVerificationOTP({ email, otp, type }, ctx) {
           if (type === "sign-in") throw new APIError("BAD_REQUEST", USE_PASSWORD);
+          if (type === "forget-password") throw new APIError("BAD_REQUEST", USE_PASSWORD);
           // A confirmation code also signs you in, so only accounts still waiting to be confirmed get one.
           if (type === "email-verification") {
             const adapter = ctx?.context.internalAdapter;
@@ -120,13 +128,10 @@ export function createAuth(env: Env) {
           if (!isEmailAllowed(env, email)) throw new APIError("FORBIDDEN", NOT_INVITED);
           // The shared test account has no inbox.
           if (email === testLogin(env)?.email) return;
-          const reset = type === "forget-password";
           await sendEmail(env, {
             to: email,
             subject: `${otp} is your Buildpair code`,
-            text: reset
-              ? `Use ${otp} to set a new Buildpair password. It expires in 10 minutes.\n\nIf you didn't ask for it, you can ignore this email. Your password hasn't changed.`
-              : `Your Buildpair code is ${otp}. Enter it to finish making your account. It expires in 10 minutes.\n\nIf you didn't sign up, you can ignore this email.`,
+            text: `Your Buildpair code is ${otp}. Enter it to finish making your account. It expires in 10 minutes.\n\nIf you didn't sign up, you can ignore this email.`,
           });
         },
       }),

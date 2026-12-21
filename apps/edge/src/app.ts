@@ -26,6 +26,7 @@ import {
 } from "./db/schema";
 import { sendEmail } from "./email";
 import { assertConfig, type Env, isEmailAllowed, SLOW_DOWN, testLogin, withinLimit } from "./env";
+import { type ResetDeps, requestReset, resetWithCode } from "./reset-codes";
 import { USER_HEADER } from "./space-room";
 import { signTicket, verifyTicket } from "./tickets";
 
@@ -287,6 +288,28 @@ const jsonBody = (c: { req: { raw: Request } }): Promise<Record<string, unknown>
     .json()
     .then((b) => (b && typeof b === "object" ? (b as Record<string, unknown>) : null))
     .catch(() => null);
+
+// A password reset code belongs to the device that asked for it (see reset-codes.ts). These are the only handlers
+// of the three routes that ask for, check and use one, and the plugin's own versions are switched off in auth.ts.
+const resetDeps: ResetDeps = {
+  keyed,
+  trusted: async (c, email) => (await readDevice(c as Context<App>, email)) !== null,
+  cookie: (env) => ({
+    path: "/",
+    httpOnly: true,
+    sameSite: "Lax",
+    secure: env.BETTER_AUTH_URL.startsWith("https:"),
+    ...(new URL(env.BETTER_AUTH_URL).hostname.endsWith("buildpair.app") ? { domain: "buildpair.app" } : {}),
+  }),
+};
+app.post("/api/auth/email-otp/request-password-reset", async (c) =>
+  requestReset(c, resetDeps, await jsonBody(c)),
+);
+app.post("/api/auth/email-otp/reset-password", async (c) => resetWithCode(c, resetDeps, await jsonBody(c)));
+app.post("/api/auth/email-otp/send-verification-otp", async (c, next) => {
+  const body = await jsonBody(c);
+  return body?.type === "forget-password" ? requestReset(c, resetDeps, body) : next();
+});
 
 // Says plainly why no code is coming. Better Auth hides errors from sendVerificationOTP (so no one can probe
 // which emails have accounts), and the checks in auth.ts are what actually stop the codes.
