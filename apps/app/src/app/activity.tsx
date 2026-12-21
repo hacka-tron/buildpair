@@ -1,8 +1,9 @@
 import { router } from "expo-router";
 import { useMemo } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
-import { type HoverState, SpaceTile } from "../components/kit";
+import { Pressable, ScrollView, View } from "react-native";
+import { BackLink, type HoverState, SpaceTile } from "../components/kit";
 import { PageHeader, Shell, useWide } from "../components/shell";
+import { Text } from "../components/text";
 import { ErrorText } from "../components/ui";
 import { authClient } from "../lib/auth";
 import { useBlocked } from "../lib/blocks";
@@ -36,11 +37,7 @@ export default function Activity() {
           gap: space.xs,
         }}
       >
-        {!wide ? (
-          <Pressable onPress={() => router.back()} accessibilityRole="button" hitSlop={8}>
-            <Text style={{ fontSize: 14, color: colors.blue, paddingBottom: space.sm }}>‹ Back</Text>
-          </Pressable>
-        ) : null}
+        {!wide ? <BackLink /> : null}
         <PageHeader title="Activity" sub="Requests and reactions aimed at you" />
         <ErrorText>{error}</ErrorText>
         {spaces && entries.length === 0 ? (
@@ -63,7 +60,7 @@ export default function Activity() {
               backgroundColor: hovered ? colors.hover : "transparent",
             })}
           >
-            <SpaceTile id={e.spaceId} name={e.spaceName} size={36} />
+            <SpaceTile name={e.spaceName} size={36} />
             <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
               {e.kind === "requests" ? (
                 <Text style={{ fontSize: 14, color: colors.ink }}>

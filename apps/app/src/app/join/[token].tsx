@@ -1,6 +1,7 @@
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Text, View } from "react-native";
+import { ActivityIndicator, View } from "react-native";
+import { Text } from "../../components/text";
 import { Button, Screen, useStyles } from "../../components/ui";
 import { acceptInvite } from "../../lib/api";
 import { inviteOpened } from "../../lib/invite";
@@ -57,7 +58,7 @@ export default function Join() {
           </>
         ) : (
           <>
-            <ActivityIndicator color={colors.blue} />
+            <ActivityIndicator color={colors.blueText} />
             <Text style={styles.sub}>Joining the space…</Text>
           </>
         )}

@@ -1,11 +1,12 @@
 import { firstRepeat, parseTime } from "@buildpair/domain";
 import type { Repeat } from "@buildpair/protocol";
 import { useState } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { pressedState } from "../lib/accessibility";
 import { daysBetween, dueLabel, localToday, repeatLabel, timeLabel } from "../lib/format";
 import { radius, space, useColors } from "../lib/theme";
 import { Chip, ChipRow, Icon } from "./kit";
+import { Text, TextInput } from "./text";
 
 /**
  * When something is due or how often it repeats. Times a week makes a habit, a deadline makes a goal,
@@ -154,7 +155,7 @@ export function SchedulePanel(props: {
                   fontSize: 16,
                   minWidth: 150,
                   color: colors.ink,
-                  outlineColor: colors.royal,
+                  outlineColor: colors.outline,
                 }}
               />
             </ChipRow>
@@ -217,7 +218,7 @@ export function SchedulePanel(props: {
                   borderRadius: 5,
                   borderWidth: value.deadline ? 0 : 1.5,
                   borderColor: colors.control,
-                  backgroundColor: value.deadline ? colors.blue : "transparent",
+                  backgroundColor: value.deadline ? colors.solid : "transparent",
                   alignItems: "center",
                   justifyContent: "center",
                 }}
@@ -337,9 +338,9 @@ function Calendar(props: {
                   borderRadius: 15,
                   alignItems: "center",
                   justifyContent: "center",
-                  backgroundColor: on ? colors.blue : "transparent",
+                  backgroundColor: on ? colors.solid : "transparent",
                   borderWidth: isToday && !on ? 1 : 0,
-                  borderColor: colors.royal,
+                  borderColor: colors.outline,
                 }}
               >
                 <Text

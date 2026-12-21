@@ -6,7 +6,7 @@
 
 adaptive
 
-One Expo (React Native) codebase ships to iOS, Android and the web. Each OS follows its own conventions (iOS Human Interface Guidelines, Material 3 on Android); the web gets its own responsive layout. The brand is shared; navigation, controls and system fonts follow the platform.
+One Expo (React Native) codebase ships to iOS, Android and the web. Each OS follows its own conventions (iOS Human Interface Guidelines, Material 3 on Android); the web gets its own responsive layout. The brand is shared; navigation and controls follow the platform, and the typeface is Schibsted Grotesk everywhere.
 
 ## Users
 
@@ -27,7 +27,7 @@ Plenty of apps track to-dos; Buildpair is about the people supporting them. It i
 ## Operating Context
 
 - **Goals and to-dos.** Goals are the center: business or personal. Each goal holds milestones and light to-dos; ticking them moves the goal's progress. Templates help builders start ("Launch v1", "First 10 users", "Raise a round", "Train 4x a week").
-- **Updates come from items, not a separate button.** Ticking an item's circle marks it done in one tap. Long-pressing an item selects it (like TickTick); tapping more items selects several. While selected, the bottom bar becomes an action bar: Skip today, Won't do, Update (post a note to the space's chat) and Move, with ••• at the far right opening the full menu (edit, change schedule, reminder, move to another space, only visible to me, duplicate, delete). Skip and Won't do apply instantly, followed by a small dismissible "Add a reason" prompt.
+- **Updates come from items, not a separate button.** Ticking an item's box (a soft square) marks it done in one tap. Long-pressing an item selects it (like TickTick); tapping more items selects several. While selected, the bottom bar becomes an action bar: Skip today, Won't do, Update (post a note to the space's chat) and Move, with ••• at the far right opening the full menu (edit, change schedule, reminder, move to another space, only visible to me, duplicate, delete). Skip and Won't do apply instantly, followed by a small dismissible "Add a reason" prompt.
 - **Reactions stack** like Teams or Slack: identical emoji collapse into one chip with a count ("🔥 5"); tap to add yours, press and hold to see who reacted. Notifications group the same way ("Alex and 4 others reacted 🔥").
 - **Collapsible sections.** Each space's section on Today, a space's list and chat, and the "Check in on" strip on Supporting collapse with an arrow.
 - **Profile and settings** have no tabs: the member's photo in the corner of Today opens the profile (photo, name, time zone, what they're building, a plain line of supporting stats, earned badges, compliment counts, spaces posted to Discover, public finished goals); a gear on the profile opens settings (notifications, privacy, connected tools, appearance, account).
@@ -58,7 +58,7 @@ Plenty of apps track to-dos; Buildpair is about the people supporting them. It i
 ## Brand Commitments
 
 - Name: Buildpair. Audience word: "builders".
-- Brand color: royal blue.
+- Brand color: a deep ink blue, `#1C34B8` (`#3346DA` as a fill on black in dark mode). The app is blue, white and grey, and black in dark mode, with no color for each person or space. Typeface: Schibsted Grotesk in the app and on the landing page. **Solid is you, outline is the people in your corner**: you are a solid square with soft corners, everyone else an outlined one, and your messages are solid where theirs are outlined.
 - Mark (draft): two rounded shapes side by side, one filled royal blue and one outlined, "you and the person in your corner"; white on royal blue for the app icon. Wordmark: "Buildpair" in Schibsted Grotesk Bold with tight tracking. Draft only: a trademark search and a designer's refinement are pending.
 - Brand placement: app icon (iOS, Android adaptive), web favicon, launch screen (mark only), welcome/sign-in screen (wordmark and a short promise), notifications (app icon; text about people), invite-link preview cards (mark on royal blue, space name and purpose), web sidebar, landing page and emails. Not in the headers of in-app screens.
 - Tone: serious at the core, warm at the edges. Calm, precise screens; warmth through what the copy says and through real people, with small celebration moments for real progress. Earned badges and positive compliments are welcome as reputation; no star ratings of people, no like counts or leaderboards, no confetti-heavy gamification, no guilt in reminders.

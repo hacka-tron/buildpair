@@ -2,7 +2,7 @@ import { newId, type SpaceState, weekProgress } from "@buildpair/domain";
 import type { Item } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { ApiError, moveItem } from "../lib/api";
 import { dueLabel, personName } from "../lib/format";
 import { leaveStep, NOTES_MAX, type NotesState, settleNotes, startNotes, startSave } from "../lib/notes";
@@ -12,6 +12,7 @@ import { deleteItem, skipItem, toggle } from "../lib/ticks";
 import { usePendingIds } from "../lib/use-space";
 import { ItemRow, Sheet, Tag } from "./kit";
 import { type Schedule, SchedulePanel } from "./schedule";
+import { Text, TextInput } from "./text";
 import { Button, ErrorText } from "./ui";
 
 const CHOOSE_NOTES =
@@ -259,7 +260,7 @@ export function ItemSheet(props: {
             hitSlop={8}
             style={{ marginLeft: "auto" }}
           >
-            <Text style={{ fontSize: 14, fontWeight: "600", color: colors.blue }}>Edit</Text>
+            <Text style={{ fontSize: 14, fontWeight: "600", color: colors.deep }}>Edit</Text>
           </Pressable>
         ) : null}
       </View>
@@ -281,7 +282,7 @@ export function ItemSheet(props: {
             accessibilityRole="button"
             hitSlop={8}
           >
-            <Text style={{ fontSize: 14, fontWeight: "600", color: colors.blue }}>
+            <Text style={{ fontSize: 14, fontWeight: "600", color: colors.deep }}>
               {shared ? "Make private" : "Share with the space"}
             </Text>
           </Pressable>
@@ -306,7 +307,7 @@ export function ItemSheet(props: {
               minHeight: 44,
               paddingVertical: space.sm,
               textAlignVertical: "top",
-              outlineColor: colors.royal,
+              outlineColor: colors.outline,
             }}
           />
           {settled.state.notSaved && choice === "save" ? <ErrorText>{NOT_SAVED_NOTES}</ErrorText> : null}
@@ -349,12 +350,11 @@ export function ItemSheet(props: {
               No steps yet. Break the goal into a few things you can tick off.
             </Text>
           ) : null}
-          {steps.map((s, i) => (
+          {steps.map((s) => (
             <ItemRow
               key={s.id}
               item={s}
               today={props.today}
-              last={i === steps.length - 1 && !(mine && open)}
               readOnly={!mine || !open}
               onToggle={() => setError(toggle(s, props.today, props.apply) ?? "")}
             />
@@ -384,9 +384,9 @@ export function ItemSheet(props: {
               // The web only reads this one; without it the box loses focus after each add.
               blurOnSubmit={false}
               placeholder="+ Add a step"
-              placeholderTextColor={colors.blue}
+              placeholderTextColor={colors.deep}
               accessibilityLabel="Add a step"
-              style={{ paddingVertical: 12, fontSize: 16, color: colors.ink, outlineColor: colors.royal }}
+              style={{ paddingVertical: 12, fontSize: 16, color: colors.ink, outlineColor: colors.outline }}
             />
           ) : null}
         </View>
@@ -403,7 +403,7 @@ export function ItemSheet(props: {
             multiline={mode === "update"}
             style={{
               borderWidth: 1,
-              borderColor: colors.line,
+              borderColor: colors.control,
               borderRadius: radius.control,
               paddingHorizontal: space.md,
               paddingVertical: 12,
@@ -411,7 +411,7 @@ export function ItemSheet(props: {
               minHeight: mode === "update" ? 90 : undefined,
               textAlignVertical: "top",
               color: colors.ink,
-              outlineColor: colors.royal,
+              outlineColor: colors.outline,
             }}
           />
           {mode !== "update" && shared ? (
@@ -516,7 +516,7 @@ function LinkButton(props: { label: string; onPress: () => void; danger?: boolea
       hitSlop={8}
       style={{ alignSelf: "center", paddingVertical: space.sm }}
     >
-      <Text style={{ fontSize: 14, fontWeight: "600", color: props.danger ? colors.danger : colors.blue }}>
+      <Text style={{ fontSize: 14, fontWeight: "600", color: props.danger ? colors.danger : colors.deep }}>
         {props.label}
       </Text>
     </Pressable>
@@ -582,11 +582,11 @@ function EditItem(props: { item: Item; onCancel: () => void; apply: (change: Cha
           fontSize: 17,
           color: colors.ink,
           borderWidth: 1,
-          borderColor: colors.line,
+          borderColor: colors.control,
           borderRadius: radius.control,
           paddingHorizontal: space.md,
           paddingVertical: 12,
-          outlineColor: colors.royal,
+          outlineColor: colors.outline,
         }}
       />
       <SchedulePanel

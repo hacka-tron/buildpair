@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 import { Card, SpaceTile, Tag } from "../components/kit";
 import { PageHeader, Shell, useWide } from "../components/shell";
+import { Text, TextInput } from "../components/text";
 import { Button, ErrorText } from "../components/ui";
 import { pressedState } from "../lib/accessibility";
 import { type Listing, listDiscover, offerSupport } from "../lib/api";
@@ -61,14 +62,14 @@ export default function Discover() {
           accessibilityLabel="Search Discover"
           style={{
             borderWidth: 1,
-            borderColor: colors.line,
+            borderColor: colors.control,
             borderRadius: radius.control,
             paddingHorizontal: space.md,
             paddingVertical: 11,
             fontSize: 16,
             color: colors.ink,
             backgroundColor: colors.card,
-            outlineColor: colors.royal,
+            outlineColor: colors.outline,
           }}
         />
         <ErrorText>{error}</ErrorText>
@@ -121,11 +122,9 @@ function ListingCard({ listing: l, onOffered }: { listing: Listing; onOffered: (
     <Card>
       <View style={{ gap: space.sm }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
-          <SpaceTile id={l.spaceId} name={l.name} size={40} color={null} />
+          <SpaceTile name={l.name} size={40} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: "700", color: colors.ink }}>
-              {l.name}
-            </Text>
+            <Text style={{ fontSize: 16, fontWeight: "700", color: colors.ink }}>{l.name}</Text>
             <Text style={{ fontSize: 13, color: colors.sub }}>
               {l.ownerName}
               {l.people > 1 ? ` + ${l.people - 1} ${l.people === 2 ? "supporter" : "supporters"}` : ""}
@@ -160,7 +159,7 @@ function ListingCard({ listing: l, onOffered }: { listing: Listing; onOffered: (
               maxLength={280}
               style={{
                 borderWidth: 1,
-                borderColor: colors.line,
+                borderColor: colors.control,
                 borderRadius: radius.control,
                 paddingHorizontal: space.md,
                 paddingVertical: 10,
@@ -168,7 +167,7 @@ function ListingCard({ listing: l, onOffered }: { listing: Listing; onOffered: (
                 minHeight: 64,
                 textAlignVertical: "top",
                 color: colors.ink,
-                outlineColor: colors.royal,
+                outlineColor: colors.outline,
               }}
             />
             {mine.length ? (
@@ -193,16 +192,16 @@ function ListingCard({ listing: l, onOffered }: { listing: Listing; onOffered: (
                           alignItems: "center",
                           gap: 6,
                           borderWidth: 1,
-                          borderColor: on ? colors.royal : colors.line,
+                          borderColor: on ? colors.outline : colors.line,
                           backgroundColor: on ? colors.tint : colors.card,
                           borderRadius: 999,
                           paddingHorizontal: 10,
                           paddingVertical: 5,
                         }}
                       >
-                        <SpaceTile id={s.id} name={s.name} size={14} />
+                        <SpaceTile name={s.name} size={14} />
                         <Text
-                          style={{ fontSize: 12, fontWeight: "600", color: on ? colors.blue : colors.sub }}
+                          style={{ fontSize: 12, fontWeight: "600", color: on ? colors.deep : colors.sub }}
                         >
                           {s.name}
                         </Text>

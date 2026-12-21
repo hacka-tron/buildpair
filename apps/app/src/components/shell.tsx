@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import { type ReactNode, useMemo } from "react";
-import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
+import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { currentPageState } from "../lib/accessibility";
 import { authClient } from "../lib/auth";
@@ -13,6 +13,7 @@ import { useUnread } from "../lib/unread";
 import { CommandPalette } from "./command-palette";
 import type { HoverState } from "./kit";
 import { Avatar, Icon, type IconName, SpaceTile, UnreadDot, Wordmark } from "./kit";
+import { Text } from "./text";
 
 export type Section =
   "today" | "upcoming" | "spaces" | "supporting" | "activity" | "discover" | "profile" | { spaceId: string };
@@ -89,7 +90,7 @@ function UndoNotice({ wide, bottom }: { wide: boolean; bottom: number }) {
           paddingLeft: space.lg,
           paddingRight: notice.undo ? space.md : space.lg,
           borderRadius: 12,
-          backgroundColor: colors.ink,
+          backgroundColor: colors.bar,
           shadowColor: "#000",
           shadowOpacity: 0.2,
           shadowRadius: 12,
@@ -97,7 +98,7 @@ function UndoNotice({ wide, bottom }: { wide: boolean; bottom: number }) {
           elevation: 6,
         }}
       >
-        <Text style={{ fontSize: 14, color: colors.bg }}>{notice.text}</Text>
+        <Text style={{ fontSize: 14, color: "#fff" }}>{notice.text}</Text>
         {notice.undo ? (
           <Pressable
             onPress={() => {
@@ -109,7 +110,7 @@ function UndoNotice({ wide, bottom }: { wide: boolean; bottom: number }) {
             hitSlop={10}
             style={{ paddingHorizontal: space.sm, paddingVertical: 2 }}
           >
-            <Text style={{ fontSize: 14, fontWeight: "700", color: colors.royal }}>Undo</Text>
+            <Text style={{ fontSize: 14, fontWeight: "700", color: colors.onBar }}>Undo</Text>
           </Pressable>
         ) : null}
       </View>
@@ -164,9 +165,9 @@ function TabBar({ active }: { active: Section }) {
               gap: 3,
             }}
           >
-            <Icon name={t.icon} size={20} color={on ? colors.blue : colors.faint} />
+            <Icon name={t.icon} size={22} color={on ? colors.blueText : colors.faint} />
             <Text
-              style={{ fontSize: 11, fontWeight: on ? "600" : "500", color: on ? colors.blue : colors.faint }}
+              style={{ fontSize: 12, fontWeight: on ? "700" : "500", color: on ? colors.deep : colors.faint }}
             >
               {t.label}
             </Text>
@@ -191,13 +192,13 @@ function Sidebar({ active }: { active: Section }) {
       style={{
         width: SIDEBAR_WIDTH,
         backgroundColor: colors.sidebar,
-        borderRightWidth: 1,
-        borderColor: colors.line,
       }}
     >
-      <ScrollView contentContainerStyle={{ padding: space.lg, gap: 2 }}>
-        <View style={{ paddingHorizontal: 6, paddingTop: 4, paddingBottom: space.lg }}>
-          <Wordmark size={19} />
+      <ScrollView
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 24, paddingBottom: 18, gap: 2 }}
+      >
+        <View style={{ paddingHorizontal: 10, paddingBottom: 18 }}>
+          <Wordmark size={20} />
         </View>
         <NavRow icon="check" label="Today" href="/" on={active === "today"} />
         <NavRow icon="calendar" label="Upcoming" href="/upcoming" on={active === "upcoming"} />
@@ -210,12 +211,12 @@ function Sidebar({ active }: { active: Section }) {
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
-            paddingHorizontal: 8,
-            marginTop: space.xl,
-            marginBottom: space.xs,
+            paddingHorizontal: 12,
+            marginTop: 22,
+            marginBottom: 6,
           }}
         >
-          <Text style={{ fontSize: 12, fontWeight: "600", color: colors.faint }}>Your spaces</Text>
+          <Text style={{ fontSize: 14, fontWeight: "600", color: colors.sub }}>Your spaces</Text>
           <Pressable
             onPress={() => router.push({ pathname: "/spaces", params: { new: "1" } })}
             accessibilityRole="button"
@@ -234,17 +235,22 @@ function Sidebar({ active }: { active: Section }) {
             style={({ hovered }: HoverState) => ({
               flexDirection: "row",
               alignItems: "center",
-              gap: 10,
-              paddingVertical: 7,
-              paddingHorizontal: 8,
-              borderRadius: 8,
-              backgroundColor: activeSpace === s.id ? colors.card : hovered ? colors.hover : "transparent",
-              borderWidth: 1,
-              borderColor: activeSpace === s.id ? colors.line : "transparent",
+              gap: 12,
+              minHeight: 40,
+              paddingHorizontal: 12,
+              borderRadius: 10,
+              backgroundColor: activeSpace === s.id ? colors.navOn : hovered ? colors.hover : "transparent",
             })}
           >
-            <SpaceTile id={s.id} name={s.name} size={20} />
-            <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, color: colors.ink }}>
+            <SpaceTile name={s.name} size={24} />
+            <Text
+              style={{
+                flex: 1,
+                fontSize: 16,
+                fontWeight: activeSpace === s.id ? "700" : "500",
+                color: activeSpace === s.id ? colors.ink : colors.sub,
+              }}
+            >
               {s.name}
             </Text>
             {unread.has(s.id) && activeSpace !== s.id ? <UnreadDot /> : null}
@@ -257,9 +263,9 @@ function Sidebar({ active }: { active: Section }) {
           flexDirection: "row",
           alignItems: "center",
           gap: 10,
-          padding: space.lg,
-          borderTopWidth: 1,
-          borderColor: colors.line,
+          paddingHorizontal: 24,
+          paddingVertical: space.md,
+          minHeight: 64,
         }}
       >
         <Pressable
@@ -269,14 +275,13 @@ function Sidebar({ active }: { active: Section }) {
           accessibilityLabel="Your profile"
           style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10 }}
         >
-          <Avatar id={session?.user.id ?? "me"} name={name} size={28} />
+          <Avatar id={session?.user.id ?? "me"} name={name} size={34} />
           <Text
-            numberOfLines={1}
             style={{
               flex: 1,
-              fontSize: 14,
-              fontWeight: active === "profile" ? "700" : "600",
-              color: active === "profile" ? colors.blue : colors.ink,
+              fontSize: 16,
+              fontWeight: active === "profile" ? "800" : "600",
+              color: colors.ink,
             }}
           >
             {session?.user.name || "You"}
@@ -300,17 +305,15 @@ function NavRow({ icon, label, href, on }: { icon: IconName; label: string; href
       style={({ hovered }: HoverState) => ({
         flexDirection: "row",
         alignItems: "center",
-        gap: 10,
-        paddingVertical: 8,
-        paddingHorizontal: 8,
-        borderRadius: 8,
-        backgroundColor: on ? colors.card : hovered ? colors.hover : "transparent",
-        borderWidth: 1,
-        borderColor: on ? colors.line : "transparent",
+        gap: 12,
+        minHeight: 40,
+        paddingHorizontal: 12,
+        borderRadius: 10,
+        backgroundColor: on ? colors.navOn : hovered ? colors.hover : "transparent",
       })}
     >
-      <Icon name={icon} size={16} color={on ? colors.ink : colors.sub} />
-      <Text style={{ fontSize: 14, fontWeight: on ? "600" : "500", color: on ? colors.ink : colors.sub }}>
+      <Icon name={icon} size={19} color={on ? colors.ink : colors.sub} />
+      <Text style={{ fontSize: 16, fontWeight: on ? "700" : "500", color: on ? colors.ink : colors.sub }}>
         {label}
       </Text>
     </Pressable>
@@ -320,15 +323,30 @@ function NavRow({ icon, label, href, on }: { icon: IconName; label: string; href
 /** A screen's big title row, with optional actions on the right. */
 export function PageHeader({ title, sub, right }: { title: string; sub?: string; right?: ReactNode }) {
   const colors = useColors();
+  const wide = useWide();
+  // The canvas's sizes: 46 on a wide screen, 40 on a phone, tight and heavy.
+  const size = wide ? 46 : 40;
+  const subtitle = sub ? <Text style={{ fontSize: 15, color: colors.sub, marginTop: 4 }}>{sub}</Text> : null;
   return (
-    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.md, paddingBottom: space.md }}>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={{ fontSize: 28, fontWeight: "800", letterSpacing: -0.6, color: colors.ink }}>
-          {title}
-        </Text>
-        {sub ? <Text style={{ fontSize: 13, color: colors.sub, marginTop: 2 }}>{sub}</Text> : null}
+    <View style={{ paddingBottom: space.md }}>
+      <View style={{ flexDirection: "row", alignItems: wide ? "flex-start" : "center", gap: space.md }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text
+            style={{
+              fontSize: size,
+              lineHeight: size * 1.1,
+              fontWeight: "800",
+              letterSpacing: -size * 0.04,
+              color: colors.ink,
+            }}
+          >
+            {title}
+          </Text>
+          {wide ? subtitle : null}
+        </View>
+        {right}
       </View>
-      {right}
+      {wide ? null : subtitle}
     </View>
   );
 }

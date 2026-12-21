@@ -2,9 +2,10 @@ import { weekProgress } from "@buildpair/domain";
 import type { Item } from "@buildpair/protocol";
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
-import { ItemRow } from "../components/kit";
+import { ScrollView, View } from "react-native";
+import { BackLink, ItemRow } from "../components/kit";
 import { PageHeader, Shell, useWide } from "../components/shell";
+import { Text } from "../components/text";
 import { ErrorText } from "../components/ui";
 import { authClient } from "../lib/auth";
 import { localToday } from "../lib/format";
@@ -53,12 +54,11 @@ export default function Upcoming() {
     onDelete: () => deleteItem(item, views[spaceId]?.items, userId, (c) => applyChange(spaceId, userId, c)),
   });
 
-  const row = (e: DayEntry, last: boolean) => (
+  const row = (e: DayEntry) => (
     <ItemRow
       key={e.item.id}
       item={e.item}
       today={today}
-      last={last}
       quietToday
       meta={e.spaceName}
       swipe={swipeFor(e.item, e.spaceId)}
@@ -83,21 +83,14 @@ export default function Upcoming() {
           alignSelf: wide ? "flex-start" : "center",
         }}
       >
-        {!wide ? (
-          <Text
-            onPress={() => router.back()}
-            style={{ fontSize: 14, color: colors.blue, marginBottom: space.sm }}
-          >
-            ‹ Back
-          </Text>
-        ) : null}
+        {!wide ? <BackLink /> : null}
         <PageHeader title="Upcoming" sub="The next seven days, across your spaces" />
         <ErrorText>{error || problem}</ErrorText>
 
         {late.length ? (
           <View style={{ marginTop: space.lg }}>
-            <Text style={{ fontSize: 15, fontWeight: "700", color: colors.danger }}>Overdue</Text>
-            {late.map((e, i) => row(e, i === late.length - 1))}
+            <Text style={{ fontSize: 15, fontWeight: "700", color: colors.ink }}>Overdue</Text>
+            {late.map((e) => row(e))}
           </View>
         ) : null}
 
@@ -119,7 +112,7 @@ export default function Upcoming() {
                   style={{
                     fontSize: 15,
                     fontWeight: "700",
-                    color: d.date === today ? colors.blue : colors.ink,
+                    color: d.date === today ? colors.deep : colors.ink,
                   }}
                 >
                   {title}
@@ -130,7 +123,7 @@ export default function Upcoming() {
                   <Text style={{ fontSize: 13, color: colors.faint }}>Nothing planned</Text>
                 )}
               </View>
-              {entries.map((e, i) => row(e, i === entries.length - 1))}
+              {entries.map((e) => row(e))}
             </View>
           );
         })}
@@ -138,14 +131,13 @@ export default function Upcoming() {
         {habits.length ? (
           <View style={{ marginTop: space.xl }}>
             <Text style={{ fontSize: 15, fontWeight: "700", color: colors.ink }}>Habits this week</Text>
-            {habits.map((h, i) => {
+            {habits.map((h) => {
               const p = weekProgress(h.item, today);
               return (
                 <ItemRow
                   key={h.item.id}
                   item={h.item}
                   today={today}
-                  last={i === habits.length - 1}
                   meta={`${h.spaceName} · ${p.done} of ${p.target} this week`}
                   swipe={swipeFor(h.item, h.spaceId)}
                   onOpen={() =>

@@ -1,10 +1,11 @@
 import { router, useIsFocused } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Modal, Pressable, Text, TextInput, View } from "react-native";
+import { Modal, Pressable, View } from "react-native";
 import { authClient } from "../lib/auth";
 import { useSpaces, useSpaceViews } from "../lib/spaces";
 import { space, useColors } from "../lib/theme";
 import { Icon, type IconName, SpaceTile } from "./kit";
+import { Text, TextInput } from "./text";
 
 interface Command {
   key: string;
@@ -210,7 +211,7 @@ export function CommandPalette() {
                   {c.icon ? (
                     <Icon name={c.icon} size={16} color={colors.sub} />
                   ) : (
-                    <SpaceTile id={c.spaceId!} name={c.spaceName ?? c.label} size={16} />
+                    <SpaceTile name={c.spaceName ?? c.label} size={16} />
                   )}
                   <Text
                     numberOfLines={1}

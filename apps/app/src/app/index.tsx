@@ -2,7 +2,7 @@ import { newId, parseQuickAdd, type SpaceState, weekProgress } from "@buildpair/
 import type { Item, Repeat } from "@buildpair/protocol";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { ItemSheet } from "../components/item-sheet";
 import {
   Avatar,
@@ -20,6 +20,7 @@ import {
 import { kindOf, NO_SCHEDULE, type Schedule, SchedulePanel, scheduleLabel } from "../components/schedule";
 import { SelectionBar, useSelection } from "../components/selection";
 import { PageHeader, Shell, useWide } from "../components/shell";
+import { Text, TextInput } from "../components/text";
 import { Button, ErrorText } from "../components/ui";
 import type { SpaceSummary } from "../lib/api";
 import { authClient } from "../lib/auth";
@@ -160,14 +161,12 @@ function Today() {
   const [showAnytime, setShowAnytime] = useState(false);
   const row = (
     { item, space: s, view }: { item: Item; space: SpaceSummary; view: SpaceState | undefined },
-    last: boolean,
     withSpace: boolean,
   ) => (
     <ItemRow
       key={item.id}
       item={item}
       today={today}
-      last={last}
       meta={(withSpace ? [s.name, metaFor(item, today, view)] : [metaFor(item, today, view)])
         .filter(Boolean)
         .join(" · ")}
@@ -208,9 +207,10 @@ function Today() {
     <Shell active="today">
       <ScrollView
         contentContainerStyle={{
-          padding: wide ? space.xxl : space.lg,
+          paddingHorizontal: wide ? 56 : 18,
+          paddingTop: wide ? 36 : 22,
           paddingBottom: 120,
-          maxWidth: 760,
+          maxWidth: wide ? 872 : 760,
           width: "100%",
           alignSelf: wide ? "flex-start" : "center",
         }}
@@ -252,7 +252,7 @@ function Today() {
                         width: 9,
                         height: 9,
                         borderRadius: 5,
-                        backgroundColor: colors.blue,
+                        backgroundColor: colors.solid,
                       }}
                     />
                   ) : null}
@@ -278,7 +278,7 @@ function Today() {
               onToggle={() => setCollapsed((c) => ({ ...c, late: !c.late }))}
               right={
                 <Pressable onPress={moveLateToToday} accessibilityRole="button" hitSlop={8}>
-                  <Text style={{ fontSize: 13, fontWeight: "600", color: colors.blue }}>Move to today</Text>
+                  <Text style={{ fontSize: 13, fontWeight: "600", color: colors.deep }}>Move to today</Text>
                 </Pressable>
               }
             >
@@ -286,9 +286,7 @@ function Today() {
               <Text style={{ fontSize: 12, color: colors.faint }}>{late.length}</Text>
             </SectionHeader>
             {!collapsed.late ? (
-              <View style={{ paddingLeft: wide ? 22 : 0 }}>
-                {late.map((l, i) => row(l, i === late.length - 1, true))}
-              </View>
+              <View style={{ paddingLeft: wide ? 22 : 0 }}>{late.map((l) => row(l, true))}</View>
             ) : null}
           </View>
         ) : null}
@@ -324,29 +322,38 @@ function Today() {
                     style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
                   >
                     {people.length ? (
-                      <Faces people={people} size={20} />
+                      <Faces people={people} size={28} />
                     ) : (
-                      <Text style={{ fontSize: 12, color: colors.faint }}>Only you</Text>
+                      <Text style={{ fontSize: 15, color: colors.sub }}>Only you</Text>
                     )}
                     <Icon name="chevron-right" size={16} color={colors.faint} />
                   </Pressable>
                 }
               >
-                <SpaceTile id={s.id} name={s.name} size={20} />
-                <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: "700", color: colors.ink }}>
+                <SpaceTile name={s.name} size={28} />
+                <Text
+                  style={{
+                    flexShrink: 1,
+                    fontSize: 19,
+                    fontWeight: "800",
+                    letterSpacing: -0.4,
+                    color: colors.ink,
+                  }}
+                >
                   {s.name}
                 </Text>
                 {open.length + doneToday.length > 0 ? (
-                  <Text style={{ fontSize: 12, color: colors.faint }}>
-                    {doneToday.length} of {open.length + doneToday.length} done
+                  <Text
+                    accessibilityLabel={`${doneToday.length} of ${open.length + doneToday.length} done`}
+                    style={{ fontSize: 15, color: colors.sub, flexShrink: 0 }}
+                  >
+                    {doneToday.length} of {open.length + doneToday.length}
                   </Text>
                 ) : null}
               </SectionHeader>
               {isOpen ? (
                 <View style={{ paddingLeft: wide ? 22 : 0 }}>
-                  {[...open, ...doneToday].map((item, i, list) =>
-                    row({ item, space: s, view }, i === list.length - 1, false),
-                  )}
+                  {[...open, ...doneToday].map((item) => row({ item, space: s, view }, false))}
                 </View>
               ) : null}
             </View>
@@ -360,12 +367,11 @@ function Today() {
             </SectionHeader>
             {showUpcoming ? (
               <View style={{ paddingLeft: wide ? 22 : 0 }}>
-                {upcoming.map(({ item, space: s, view }, i) => (
+                {upcoming.map(({ item, space: s, view }) => (
                   <ItemRow
                     key={item.id}
                     item={item}
                     today={today}
-                    last={i === upcoming.length - 1}
                     meta={[s.name, metaFor(item, today, view)].filter(Boolean).join(" · ")}
                     selection={selection.rowProps(item, s.id, userId)}
                     swipe={swipeFor(item, s.id, view)}
@@ -386,9 +392,7 @@ function Today() {
               <Text style={{ fontSize: 12, color: colors.faint }}>No date · {anytime.length}</Text>
             </SectionHeader>
             {showAnytime ? (
-              <View style={{ paddingLeft: wide ? 22 : 0 }}>
-                {anytime.map((a, i) => row(a, i === anytime.length - 1, true))}
-              </View>
+              <View style={{ paddingLeft: wide ? 22 : 0 }}>{anytime.map((a) => row(a, true))}</View>
             ) : null}
           </View>
         ) : null}
@@ -594,11 +598,11 @@ function QuickAdd(props: {
               fontSize: 17,
               color: colors.ink,
               borderWidth: 1,
-              borderColor: colors.line,
+              borderColor: colors.control,
               borderRadius: radius.control,
               paddingHorizontal: space.md,
               paddingVertical: 12,
-              outlineColor: colors.royal,
+              outlineColor: colors.outline,
             }}
           />
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm, alignItems: "center" }}>
@@ -606,7 +610,7 @@ function QuickAdd(props: {
               on={panel === "when" || schedule !== NO_SCHEDULE}
               onPress={() => setPanel(panel === "when" ? null : "when")}
               leading={
-                <Icon name={schedule.timesPerWeek ? "repeat" : "calendar"} size={14} color={colors.blue} />
+                <Icon name={schedule.timesPerWeek ? "repeat" : "calendar"} size={14} color={colors.deep} />
               }
             >
               {scheduleLabel(schedule, today)}
@@ -614,7 +618,7 @@ function QuickAdd(props: {
             <Chip
               on={panel === "space"}
               onPress={() => setPanel(panel === "space" ? null : "space")}
-              leading={space_ ? <SpaceTile id={space_.id} name={space_.name} size={16} /> : undefined}
+              leading={space_ ? <SpaceTile name={space_.name} size={16} /> : undefined}
             >
               {space_?.name ?? "Space"}
             </Chip>
@@ -647,7 +651,7 @@ function QuickAdd(props: {
                     setSpaceId(s.id);
                     setPanel(null);
                   }}
-                  leading={<SpaceTile id={s.id} name={s.name} size={16} />}
+                  leading={<SpaceTile name={s.name} size={16} />}
                 >
                   {s.name}
                 </Chip>

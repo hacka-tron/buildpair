@@ -1,8 +1,9 @@
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { type HoverState, SectionHeader, SpaceTile, UnreadDot } from "../components/kit";
 import { PageHeader, Shell, useWide } from "../components/shell";
+import { Text } from "../components/text";
 import { ErrorText } from "../components/ui";
 import { authClient } from "../lib/auth";
 import { useBlocked } from "../lib/blocks";
@@ -69,13 +70,13 @@ export default function Supporting() {
                       backgroundColor: colors.tint,
                     }}
                   >
-                    <SpaceTile id={q.spaceId} name={q.spaceName} size={36} />
+                    <SpaceTile name={q.spaceName} size={36} />
                     <Text style={{ flex: 1, fontSize: 14, color: colors.ink, lineHeight: 20 }}>
                       <Text style={{ fontWeight: "700" }}>{q.ownerName}</Text> · {q.spaceName} has been quiet
                       for {q.quietDays} days
                     </Text>
                     <Pressable onPress={() => open(q.spaceId)} accessibilityRole="button" hitSlop={8}>
-                      <Text style={{ fontSize: 14, fontWeight: "700", color: colors.blue }}>Check in</Text>
+                      <Text style={{ fontSize: 14, fontWeight: "700", color: colors.deep }}>Check in</Text>
                     </Pressable>
                   </View>
                 ))
@@ -97,13 +98,10 @@ export default function Supporting() {
               backgroundColor: hovered ? colors.hover : "transparent",
             })}
           >
-            <SpaceTile id={r.spaceId} name={r.spaceName} size={44} />
+            <SpaceTile name={r.spaceName} size={44} />
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-                <Text
-                  numberOfLines={1}
-                  style={{ flexShrink: 1, fontSize: 16, fontWeight: "700", color: colors.ink }}
-                >
+                <Text style={{ flexShrink: 1, fontSize: 16, fontWeight: "700", color: colors.ink }}>
                   {r.spaceName}
                   {r.ownerName ? (
                     <Text style={{ fontWeight: "500", color: colors.sub }}>
@@ -115,7 +113,7 @@ export default function Supporting() {
                 </Text>
                 <View style={{ flex: 1 }} />
                 {r.last ? (
-                  <Text style={{ fontSize: 12, color: unread.has(r.spaceId) ? colors.blue : colors.faint }}>
+                  <Text style={{ fontSize: 12, color: unread.has(r.spaceId) ? colors.deep : colors.faint }}>
                     {ago(r.last.createdAt)}
                   </Text>
                 ) : null}
