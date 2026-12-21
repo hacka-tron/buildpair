@@ -58,8 +58,10 @@ export default function Profile() {
   return (
     <Shell active="profile">
       <ScrollView contentContainerStyle={{ ...pageStyle(wide), gap: space.lg }}>
-        {!wide ? <BackLink /> : null}
-        <PageHeader title="Profile" />
+        <View>
+          {!wide ? <BackLink /> : null}
+          <PageHeader title="Profile" />
+        </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.lg }}>
           <Avatar id={user?.id ?? "me"} name={user?.name || "?"} size={64} />
           <View style={{ flex: 1, minWidth: 0 }}>

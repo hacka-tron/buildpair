@@ -29,8 +29,10 @@ export default function Activity() {
   return (
     <Shell active="activity" tabs={false}>
       <ScrollView contentContainerStyle={{ ...pageStyle(wide), gap: space.sm }}>
-        {!wide ? <BackLink /> : null}
-        <PageHeader title="Activity" sub="Requests and reactions aimed at you" />
+        <View>
+          {!wide ? <BackLink /> : null}
+          <PageHeader title="Activity" sub="Requests and reactions aimed at you" />
+        </View>
         <ErrorText>{error}</ErrorText>
         {spaces && entries.length === 0 ? (
           <Text style={{ fontSize: 15, color: colors.sub, lineHeight: 21 }}>

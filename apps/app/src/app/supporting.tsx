@@ -75,7 +75,6 @@ export default function Supporting() {
                 <Pressable
                   key={r.spaceId}
                   accessibilityRole="link"
-                  accessibilityLabel={`${person}, ${r.spaceName}${days ? `, quiet for ${quietFor(days)}` : ""}`}
                   onPress={() => open(r.spaceId)}
                   style={({ hovered }: HoverState) => ({
                     flexDirection: "row",
