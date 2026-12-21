@@ -60,7 +60,7 @@ export default function Profile() {
       <ScrollView
         contentContainerStyle={{
           padding: wide ? space.xxl : space.lg,
-          paddingBottom: 120,
+          paddingBottom: 32,
           maxWidth: 640,
           width: "100%",
           alignSelf: wide ? "flex-start" : "center",

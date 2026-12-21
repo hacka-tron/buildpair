@@ -9,7 +9,6 @@ import {
   Card,
   Chip,
   ChipRow,
-  Fab,
   Faces,
   Icon,
   ItemRow,
@@ -17,6 +16,7 @@ import {
   Sheet,
   SpaceTile,
 } from "../components/kit";
+import { PeopleColumn, type PeopleView, QuietLine, usePeopleWidth } from "../components/people";
 import { kindOf, NO_SCHEDULE, type Schedule, SchedulePanel, scheduleLabel } from "../components/schedule";
 import { SelectionBar, useSelection } from "../components/selection";
 import { PageHeader, Shell, useWide } from "../components/shell";
@@ -24,8 +24,11 @@ import { Text, TextInput } from "../components/text";
 import { Button, ErrorText } from "../components/ui";
 import type { SpaceSummary } from "../lib/api";
 import { authClient } from "../lib/auth";
-import { localToday, longDate } from "../lib/format";
+import { useBlockedState } from "../lib/blocks";
+import { cheersByItem } from "../lib/cheers";
+import { localToday, longDate, personName, repeatsLine } from "../lib/format";
 import { inviteToFollow, useDropOpenedInvite } from "../lib/invite";
+import { othersIn, quietPeople, recentWords } from "../lib/people";
 import { useShortcuts } from "../lib/shortcuts";
 import { applyChange, useSpaces, useSpaceViews } from "../lib/spaces";
 import { TEMPLATES, type Template } from "../lib/templates";
@@ -92,11 +95,64 @@ function Today() {
   const waiting = (spaces ?? []).reduce((n, s) => n + (s.role === "owner" ? (s.requests ?? 0) : 0), 0);
   const ids = useMemo(() => (spaces ?? []).map((s) => s.id), [spaces]);
   const views = useSpaceViews(ids, userId);
+  // Until the blocked list has arrived nothing of anyone else shows: not a note, a face, a cheer or a name.
+  const { blocked, loaded: blocksLoaded } = useBlockedState();
+  const peopleWidth = usePeopleWidth();
+  const yourPeople = useMemo<PeopleView>(() => {
+    const list = spaces ?? [];
+    const allLoaded = spaces !== null && list.every((s) => (views[s.id]?.seq ?? 0) > 0);
+    if (!blocksLoaded)
+      return { notes: [], quiet: [], alone: false, noSpaces: false, loading: true, settled: false };
+    const others = othersIn(list, views, userId, blocked);
+    const loading = spaces === null || (others === 0 && !allLoaded);
+    return {
+      notes: recentWords(list, views, userId, blocked),
+      quiet: quietPeople(list, views, userId, blocked),
+      alone: !loading && others === 0,
+      noSpaces: spaces !== null && list.length === 0,
+      loading,
+      // Only now may the column say there is nothing new: every space has loaded.
+      settled: !loading && allLoaded,
+    };
+  }, [spaces, views, userId, blocked, blocksLoaded]);
+  // Who high fived a finished item shows beside its tick, as in the space.
+  const cheersIn = useMemo(
+    () =>
+      blocksLoaded
+        ? Object.fromEntries(
+            Object.entries(views).map(([id, v]) => [id, cheersByItem(v.messages, v.reactions, blocked)]),
+          )
+        : {},
+    [views, blocked, blocksLoaded],
+  );
+  const sayHi = (spaceId: string) =>
+    router.push({ pathname: "/spaces/[id]", params: { id: spaceId, hi: "1" } });
+  const openSpace = (spaceId: string) => router.push({ pathname: "/spaces/[id]", params: { id: spaceId } });
+  // Invite someone: into the first space you own, with its invite sheet open, or make a space first.
+  const invite = () => {
+    const mine = (spaces ?? []).find((s) => s.role === "owner");
+    if (mine) router.push({ pathname: "/spaces/[id]", params: { id: mine.id, invite: "1" } });
+    else router.push({ pathname: "/spaces", params: { new: "1" } });
+  };
+  const peopleColumn = (inline: boolean) => (
+    <PeopleColumn
+      people={yourPeople}
+      withQuiet={!inline}
+      onOpenSpace={openSpace}
+      onSayHi={sayHi}
+      onInvite={invite}
+      onActivity={() => router.push("/activity")}
+    />
+  );
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const params = useLocalSearchParams<{ add?: string }>();
   const [adding, setAdding] = useState(params.add === "1");
   useEffect(() => {
-    if (params.add === "1") setAdding(true);
+    // Used once: taken out of the address, so a reload or Back does not open the sheet again.
+    if (params.add === "1") {
+      setAdding(true);
+      router.setParams({ add: undefined });
+    }
   }, [params.add]);
   const [showUpcoming, setShowUpcoming] = useState(true);
   const selection = useSelection();
@@ -162,16 +218,18 @@ function Today() {
   const row = (
     { item, space: s, view }: { item: Item; space: SpaceSummary; view: SpaceState | undefined },
     withSpace: boolean,
+    background?: string,
+    overdue = false,
   ) => (
     <ItemRow
       key={item.id}
       item={item}
       today={today}
-      meta={(withSpace ? [s.name, metaFor(item, today, view)] : [metaFor(item, today, view)])
-        .filter(Boolean)
-        .join(" · ")}
+      {...metaProps(item, today, view, withSpace ? s.name : undefined)}
+      pastWeekday={overdue}
       selection={selection.rowProps(item, s.id, userId)}
-      swipe={swipeFor(item, s.id, view)}
+      swipe={{ ...swipeFor(item, s.id, view), background }}
+      cheers={isTicked(item, today) ? cheerPeople(cheersIn[s.id]?.get(item.id), view) : undefined}
       onOpen={() => setOpened({ spaceId: s.id, item })}
       onToggle={() => setProblem(toggle(item, today, (c) => applyChange(s.id, userId, c)) ?? "")}
       quietToday
@@ -203,200 +261,244 @@ function Today() {
       `${a.item.dueOn}${a.item.dueTime ?? "99"}`.localeCompare(`${b.item.dueOn}${b.item.dueTime ?? "99"}`),
     );
 
+  const header = (
+    <PageHeader
+      title="Today"
+      alignBottom
+      sub={`${longDate()}. ${left} left${done ? `, ${done} done` : ""}.`}
+      right={
+        wide ? (
+          <View style={{ flexDirection: "row", gap: space.sm }}>
+            {!selection.active && left + done > 0 ? (
+              <Button label="Select" kind="secondary" onPress={selection.start} />
+            ) : null}
+            <Button label="Add" onPress={() => setAdding(true)} />
+          </View>
+        ) : (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+            <Pressable
+              onPress={() => router.push("/upcoming")}
+              accessibilityRole="link"
+              accessibilityLabel="Upcoming"
+              style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+            >
+              <Icon name="calendar" size={21} color={colors.ink} />
+            </Pressable>
+            <Pressable
+              onPress={() => router.push("/activity")}
+              accessibilityRole="link"
+              accessibilityLabel={waiting ? `Activity, ${waiting} asking to join` : "Activity"}
+              style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+            >
+              <Icon name="bell" size={22} color={colors.ink} />
+              {waiting ? (
+                <View
+                  style={{
+                    position: "absolute",
+                    top: 8,
+                    right: 9,
+                    width: 9,
+                    height: 9,
+                    borderRadius: 5,
+                    backgroundColor: colors.solid,
+                  }}
+                />
+              ) : null}
+            </Pressable>
+            <Pressable
+              onPress={() => router.push("/profile")}
+              accessibilityRole="link"
+              accessibilityLabel="Your profile"
+              style={{ minHeight: 44, justifyContent: "center", paddingLeft: 4 }}
+            >
+              <Avatar id={userId || "me"} name={session?.user.name || "?"} size={38} />
+            </Pressable>
+          </View>
+        )
+      }
+    />
+  );
+  // Narrower wide screens have no column. The quiet notice goes on top, as on a phone, and what people said
+  // goes under the list.
+  const inlinePeople = wide && !peopleWidth;
   return (
-    <Shell active="today">
-      <ScrollView
-        contentContainerStyle={{
-          paddingHorizontal: wide ? 56 : 18,
-          paddingTop: wide ? 36 : 22,
-          paddingBottom: 120,
-          maxWidth: wide ? 872 : 760,
-          width: "100%",
-          alignSelf: wide ? "flex-start" : "center",
-        }}
-      >
-        <PageHeader
-          title="Today"
-          sub={`${longDate()} · ${left} left${done ? ` · ${done} done` : ""}`}
-          right={
-            wide ? (
-              <View style={{ flexDirection: "row", gap: space.sm }}>
-                {!selection.active && left + done > 0 ? (
-                  <Button label="Select" kind="secondary" onPress={selection.start} />
-                ) : null}
-                <Button label="Add" onPress={() => setAdding(true)} />
-              </View>
-            ) : (
+    <Shell active="today" add={{ label: "Add", onPress: () => setAdding(true) }}>
+      <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
+        <ScrollView
+          style={{ flex: 1, minWidth: 0 }}
+          contentContainerStyle={{
+            paddingHorizontal: wide ? (peopleWidth && peopleWidth < 340 ? 36 : 56) : 18,
+            paddingTop: wide ? 36 : 22,
+            // Room for the selection bar, so the last row is not under it.
+            paddingBottom: (wide ? 48 : 32) + (selection.active ? (wide ? 72 : 128) : 0),
+            maxWidth: wide ? 872 : 760,
+            width: "100%",
+            alignSelf: wide ? "flex-start" : "center",
+          }}
+        >
+          {header}
+          <ErrorText>{error || problem}</ErrorText>
+          {!peopleWidth ? <QuietLine person={yourPeople.quiet[0]} onSayHi={sayHi} /> : null}
+          {spaces && spaces.length === 0 ? <FirstRun /> : null}
+          {late.length ? (
+            <View
+              style={{
+                marginTop: space.lg,
+                backgroundColor: colors.block,
+                borderRadius: radius.block,
+                paddingTop: 4,
+                paddingHorizontal: 18,
+                paddingBottom: 8,
+              }}
+            >
               <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
                 <Pressable
-                  onPress={() => router.push("/upcoming")}
-                  accessibilityRole="link"
-                  accessibilityLabel="Upcoming"
-                  hitSlop={8}
+                  onPress={() => setCollapsed((c) => ({ ...c, late: !c.late }))}
+                  accessibilityRole="button"
+                  aria-expanded={!collapsed.late}
+                  accessibilityLabel={`${late.length} overdue`}
+                  style={{ flex: 1, minHeight: 44, justifyContent: "center" }}
                 >
-                  <Icon name="calendar" size={21} color={colors.ink} />
+                  <Text style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>
+                    {late.length} overdue
+                  </Text>
                 </Pressable>
                 <Pressable
-                  onPress={() => router.push("/activity")}
-                  accessibilityRole="link"
-                  accessibilityLabel={waiting ? `Activity, ${waiting} asking to join` : "Activity"}
-                  hitSlop={8}
+                  onPress={moveLateToToday}
+                  accessibilityRole="button"
+                  style={{ minHeight: 44, justifyContent: "center" }}
                 >
-                  <Icon name="bell" size={22} color={colors.ink} />
-                  {waiting ? (
-                    <View
-                      style={{
-                        position: "absolute",
-                        top: -2,
-                        right: -2,
-                        width: 9,
-                        height: 9,
-                        borderRadius: 5,
-                        backgroundColor: colors.solid,
-                      }}
-                    />
-                  ) : null}
-                </Pressable>
-                <Pressable
-                  onPress={() => router.push("/profile")}
-                  accessibilityRole="link"
-                  accessibilityLabel="Your profile"
-                  hitSlop={8}
-                >
-                  <Avatar id={userId || "me"} name={session?.user.name || "?"} size={34} />
+                  <Text style={{ fontSize: 15, fontWeight: "700", color: colors.deep }}>Move to today</Text>
                 </Pressable>
               </View>
-            )
-          }
-        />
-        <ErrorText>{error || problem}</ErrorText>
-        {spaces && spaces.length === 0 ? <FirstRun /> : null}
-        {late.length ? (
-          <View style={{ marginTop: space.md }}>
-            <SectionHeader
-              open={!collapsed.late}
-              onToggle={() => setCollapsed((c) => ({ ...c, late: !c.late }))}
-              right={
-                <Pressable onPress={moveLateToToday} accessibilityRole="button" hitSlop={8}>
-                  <Text style={{ fontSize: 13, fontWeight: "600", color: colors.deep }}>Move to today</Text>
-                </Pressable>
-              }
-            >
-              <Text style={{ fontSize: 15, fontWeight: "700", color: colors.ink }}>Overdue</Text>
-              <Text style={{ fontSize: 12, color: colors.faint }}>{late.length}</Text>
-            </SectionHeader>
-            {!collapsed.late ? (
-              <View style={{ paddingLeft: wide ? 22 : 0 }}>{late.map((l) => row(l, true))}</View>
-            ) : null}
-          </View>
-        ) : null}
-        {spaces?.length && shown.length === 0 && late.length === 0 ? (
-          <View style={{ paddingVertical: space.xl, alignItems: "center", gap: 4 }}>
-            <Icon name="sun" size={22} color={colors.faint} />
-            <Text style={{ fontSize: 15, fontWeight: "600", color: colors.ink }}>
-              {done ? "All done for today" : "Nothing planned for today"}
-            </Text>
-            <Text style={{ fontSize: 13, color: colors.faint }}>
-              {anytime.length
-                ? "Pick something from Anytime below, or add with the +."
-                : "Add something with the +."}
-            </Text>
-          </View>
-        ) : null}
-        {shown.map(({ space: s, view, open, doneToday }) => {
-          const isOpen = !collapsed[s.id];
-          const people = Object.values(view?.members ?? {})
-            .filter((m) => m.userId !== userId)
-            .map((m) => ({ id: m.userId, name: m.name }));
-          return (
-            <View key={s.id} style={{ marginTop: space.md }}>
-              <SectionHeader
-                open={isOpen}
-                onToggle={() => setCollapsed((c) => ({ ...c, [s.id]: !c[s.id] }))}
-                right={
-                  <Pressable
-                    onPress={() => router.push({ pathname: "/spaces/[id]", params: { id: s.id } })}
-                    accessibilityRole="link"
-                    accessibilityLabel={`Open ${s.name}`}
-                    hitSlop={8}
-                    style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
-                  >
-                    {people.length ? (
-                      <Faces people={people} size={28} />
-                    ) : (
-                      <Text style={{ fontSize: 15, color: colors.sub }}>Only you</Text>
-                    )}
-                    <Icon name="chevron-right" size={16} color={colors.faint} />
-                  </Pressable>
-                }
-              >
-                <SpaceTile id={s.id} symbol={s.symbol} size={28} />
-                <Text
-                  style={{
-                    flexShrink: 1,
-                    fontSize: 19,
-                    fontWeight: "800",
-                    letterSpacing: -0.4,
-                    color: colors.ink,
-                  }}
+              {!collapsed.late ? <View>{late.map((l) => row(l, true, colors.block, true))}</View> : null}
+            </View>
+          ) : null}
+          {spaces?.length && shown.length === 0 && late.length === 0 ? (
+            <View style={{ paddingVertical: space.xl, alignItems: "center", gap: 4 }}>
+              <Icon name="sun" size={22} color={colors.faint} />
+              <Text style={{ fontSize: 15, fontWeight: "600", color: colors.ink }}>
+                {done ? "All done for today" : "Nothing planned for today"}
+              </Text>
+              <Text style={{ fontSize: 13, color: colors.faint }}>
+                {anytime.length
+                  ? "Pick something from Anytime below, or add with the +."
+                  : "Add something with the +."}
+              </Text>
+            </View>
+          ) : null}
+          {shown.map(({ space: s, view, open, doneToday }) => {
+            const isOpen = !collapsed[s.id];
+            // Never a blocked person's face, and never counted.
+            const others = Object.values(view?.members ?? {})
+              .filter((m) => m.userId !== userId && !blocked.has(m.userId))
+              .map((m) => ({ id: m.userId, name: m.name }));
+            const total = open.length + doneToday.length;
+            return (
+              <View key={s.id} style={{ marginTop: 28 }}>
+                {/* The name folds the section. The faces and the count open the space. One tap each, as before. */}
+                <SectionHeader
+                  arrow={false}
+                  open={isOpen}
+                  onToggle={() => setCollapsed((c) => ({ ...c, [s.id]: !c[s.id] }))}
+                  right={
+                    <Pressable
+                      onPress={() => openSpace(s.id)}
+                      accessibilityRole="link"
+                      accessibilityLabel={`Open ${s.name}, ${doneToday.length} of ${total} done`}
+                      style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44 }}
+                    >
+                      {!blocksLoaded ? null : others.length ? (
+                        <Faces people={others} size={28} />
+                      ) : (
+                        <Text style={{ fontSize: 15, color: colors.sub }}>Only you</Text>
+                      )}
+                      {total > 0 && blocksLoaded && others.length > 0 ? (
+                        <Text style={{ fontSize: 15, color: colors.sub }}>
+                          {doneToday.length} of {total}
+                        </Text>
+                      ) : null}
+                    </Pressable>
+                  }
                 >
-                  {s.name}
-                </Text>
-                {open.length + doneToday.length > 0 ? (
+                  <SpaceTile id={s.id} symbol={s.symbol} size={28} />
                   <Text
-                    accessibilityLabel={`${doneToday.length} of ${open.length + doneToday.length} done`}
-                    style={{ fontSize: 15, color: colors.sub, flexShrink: 0 }}
+                    style={{
+                      flexShrink: 1,
+                      fontSize: 19,
+                      fontWeight: "800",
+                      letterSpacing: -0.4,
+                      color: colors.ink,
+                    }}
                   >
-                    {doneToday.length} of {open.length + doneToday.length}
+                    {s.name}
                   </Text>
+                </SectionHeader>
+                {isOpen ? (
+                  <View>{[...open, ...doneToday].map((item) => row({ item, space: s, view }, false))}</View>
                 ) : null}
+              </View>
+            );
+          })}
+          {upcoming.length ? (
+            <View style={{ marginTop: space.xl }}>
+              <SectionHeader open={showUpcoming} onToggle={() => setShowUpcoming((v) => !v)}>
+                <Text style={{ fontSize: 15, fontWeight: "700", color: colors.ink }}>Coming up</Text>
+                <Text style={{ fontSize: 12, color: colors.faint }}>Next two weeks, and goals</Text>
               </SectionHeader>
-              {isOpen ? (
+              {showUpcoming ? (
                 <View style={{ paddingLeft: wide ? 22 : 0 }}>
-                  {[...open, ...doneToday].map((item) => row({ item, space: s, view }, false))}
+                  {upcoming.map(({ item, space: s, view }) => (
+                    <ItemRow
+                      key={item.id}
+                      item={item}
+                      today={today}
+                      {...metaProps(item, today, view, s.name)}
+                      selection={selection.rowProps(item, s.id, userId)}
+                      swipe={swipeFor(item, s.id, view)}
+                      onOpen={() => setOpened({ spaceId: s.id, item })}
+                      onToggle={() =>
+                        setProblem(toggle(item, today, (c) => applyChange(s.id, userId, c)) ?? "")
+                      }
+                    />
+                  ))}
                 </View>
               ) : null}
             </View>
-          );
-        })}
-        {upcoming.length ? (
-          <View style={{ marginTop: space.xl }}>
-            <SectionHeader open={showUpcoming} onToggle={() => setShowUpcoming((v) => !v)}>
-              <Text style={{ fontSize: 15, fontWeight: "700", color: colors.ink }}>Coming up</Text>
-              <Text style={{ fontSize: 12, color: colors.faint }}>Next two weeks, and goals</Text>
-            </SectionHeader>
-            {showUpcoming ? (
-              <View style={{ paddingLeft: wide ? 22 : 0 }}>
-                {upcoming.map(({ item, space: s, view }) => (
-                  <ItemRow
-                    key={item.id}
-                    item={item}
-                    today={today}
-                    meta={[s.name, metaFor(item, today, view)].filter(Boolean).join(" · ")}
-                    selection={selection.rowProps(item, s.id, userId)}
-                    swipe={swipeFor(item, s.id, view)}
-                    onOpen={() => setOpened({ spaceId: s.id, item })}
-                    onToggle={() =>
-                      setProblem(toggle(item, today, (c) => applyChange(s.id, userId, c)) ?? "")
-                    }
-                  />
-                ))}
-              </View>
-            ) : null}
-          </View>
+          ) : null}
+          {anytime.length ? (
+            <View style={{ marginTop: space.xl }}>
+              <SectionHeader open={showAnytime} onToggle={() => setShowAnytime((v) => !v)}>
+                <Text style={{ fontSize: 15, fontWeight: "700", color: colors.ink }}>Anytime</Text>
+                <Text style={{ fontSize: 12, color: colors.faint }}>No date · {anytime.length}</Text>
+              </SectionHeader>
+              {showAnytime ? (
+                <View style={{ paddingLeft: wide ? 22 : 0 }}>{anytime.map((a) => row(a, true))}</View>
+              ) : null}
+            </View>
+          ) : null}
+          {inlinePeople ? (
+            <View
+              style={{
+                marginTop: space.xxl,
+                backgroundColor: colors.tint,
+                borderRadius: radius.block,
+                padding: space.xl,
+              }}
+            >
+              {peopleColumn(true)}
+            </View>
+          ) : null}
+        </ScrollView>
+        {peopleWidth ? (
+          <ScrollView
+            style={{ width: peopleWidth, flexGrow: 0, flexShrink: 0, backgroundColor: colors.tint }}
+            contentContainerStyle={{ paddingTop: 44, paddingHorizontal: 28, paddingBottom: 32 }}
+          >
+            {peopleColumn(false)}
+          </ScrollView>
         ) : null}
-        {anytime.length ? (
-          <View style={{ marginTop: space.xl }}>
-            <SectionHeader open={showAnytime} onToggle={() => setShowAnytime((v) => !v)}>
-              <Text style={{ fontSize: 15, fontWeight: "700", color: colors.ink }}>Anytime</Text>
-              <Text style={{ fontSize: 12, color: colors.faint }}>No date · {anytime.length}</Text>
-            </SectionHeader>
-            {showAnytime ? (
-              <View style={{ paddingLeft: wide ? 22 : 0 }}>{anytime.map((a) => row(a, true))}</View>
-            ) : null}
-          </View>
-        ) : null}
-      </ScrollView>
+      </View>
       {selection.active ? (
         <SelectionBar
           picked={selection.picked}
@@ -405,8 +507,6 @@ function Today() {
           onClear={selection.clear}
           apply={(spaceId, change) => applyChange(spaceId, userId, change)}
         />
-      ) : !wide ? (
-        <Fab label="Add" onPress={() => setAdding(true)} />
       ) : null}
       <QuickAdd
         visible={adding}
@@ -457,10 +557,28 @@ function Today() {
   );
 }
 
+/** The people who high fived an item, with their names in this space. */
+function cheerPeople(uids: readonly string[] | undefined, view: SpaceState | undefined) {
+  return uids && view ? uids.map((id) => ({ id, name: personName(view, id) })) : undefined;
+}
+
+/**
+ * A row's line under its title, and which of its signs that line already says (a habit's "Habit, ..." and a
+ * repeating to-do's "Repeats ..."), so the row leaves out the tag or icon that would say it twice.
+ */
+function metaProps(item: Item, today: string, view: SpaceState | undefined, spaceName?: string) {
+  const own = metaFor(item, today, view);
+  return {
+    meta: [spaceName, own].filter(Boolean).join(" · "),
+    noHabitTag: item.kind === "habit",
+    noRepeatIcon: Boolean(item.repeat) && item.kind !== "habit" && !item.parentId && item.kind !== "goal",
+  };
+}
+
 function metaFor(item: Item, today: string, view: SpaceState | undefined) {
   if (item.kind === "habit") {
     const p = weekProgress(item, today);
-    return `${p.done} of ${p.target} this week`;
+    return `Habit, ${p.done} of ${p.target} this week`;
   }
   const parent = item.parentId ? view?.items[item.parentId]?.title : undefined;
   if (parent) return `Step of ${parent}`;
@@ -468,6 +586,7 @@ function metaFor(item: Item, today: string, view: SpaceState | undefined) {
     const steps = Object.values(view?.items ?? {}).filter((i) => i.parentId === item.id);
     return `${steps.filter((i) => i.status === "done").length} of ${steps.length} steps`;
   }
+  if (item.repeat) return repeatsLine(item.repeat);
   return undefined;
 }
 

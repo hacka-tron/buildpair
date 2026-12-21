@@ -96,6 +96,8 @@ export function Chat(props: {
   wide: boolean;
   /** The to-do list above the chat on a phone. */
   header?: React.ReactElement;
+  /** Put the cursor in the message box when the chat opens (from "Say hi"). */
+  focusOnOpen?: boolean;
   /** Shown in place of the chat while it has no lines (just you in the space). */
   empty?: ReactNode;
   /** The last line read when the space was opened, for the "new messages" line (undefined: none). */
@@ -119,6 +121,7 @@ export function Chat(props: {
 }) {
   const colors = useColors();
   const [draft, setDraft] = useState("");
+  const [focused, setFocused] = useState(false);
   const [picker, setPicker] = useState<string | null>(null);
   const nudge = useMemo(() => nudgeFor(props.view, props.userId), [props.view, props.userId]);
   const [nudgeHidden, setNudgeHidden] = useState(false);
@@ -384,12 +387,16 @@ export function Chat(props: {
             alignItems: "center",
             gap: 6,
             borderWidth: 1.5,
-            borderColor: colors.control,
+            // The ring is the box's own edge: the focus ring goes around the whole box, not the field in it.
+            borderColor: focused ? colors.outline : colors.control,
             borderRadius: 16,
             backgroundColor: colors.card,
             paddingVertical: 4,
             paddingRight: 4,
             paddingLeft: 6,
+            ...(focused && Platform.OS === "web"
+              ? ({ boxShadow: `0 0 0 2px ${colors.outline}` } as object)
+              : {}),
           }}
         >
           <TextInput
@@ -404,6 +411,9 @@ export function Chat(props: {
             placeholder={box.placeholder}
             placeholderTextColor={colors.faint}
             accessibilityLabel="Message"
+            autoFocus={props.focusOnOpen}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
             onSubmitEditing={send}
             submitBehavior="submit"
             // The web only reads this one; without it the box loses focus after each add.
@@ -416,7 +426,8 @@ export function Chat(props: {
               paddingHorizontal: 12,
               fontSize: 17,
               color: colors.ink,
-              outlineColor: colors.outline,
+              // No second ring inside the box (the box draws it).
+              ...(Platform.OS === "web" ? ({ outlineStyle: "none" } as object) : {}),
             }}
           />
           <Pressable

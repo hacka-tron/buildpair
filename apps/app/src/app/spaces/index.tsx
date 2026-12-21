@@ -2,7 +2,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 import type { HoverState } from "../../components/kit";
-import { Avatar, Fab, Faces, Sheet, SpaceTile, Tag, UnreadDot } from "../../components/kit";
+import { Avatar, Faces, Sheet, SpaceTile, Tag, UnreadDot } from "../../components/kit";
 import { PageHeader, Shell, useWide } from "../../components/shell";
 import { Text } from "../../components/text";
 import { Button, ErrorText, Field } from "../../components/ui";
@@ -46,7 +46,7 @@ export default function Spaces() {
     .sort((a, b) => (b.last?.createdAt ?? "").localeCompare(a.last?.createdAt ?? ""));
 
   return (
-    <Shell active="spaces">
+    <Shell active="spaces" add={{ label: "New space", onPress: () => setCreating(true) }}>
       <ScrollView
         refreshControl={
           <RefreshControl
@@ -60,7 +60,7 @@ export default function Spaces() {
         }
         contentContainerStyle={{
           padding: wide ? space.xxl : space.lg,
-          paddingBottom: 120,
+          paddingBottom: 32,
           maxWidth: 760,
           width: "100%",
           alignSelf: wide ? "flex-start" : "center",
@@ -132,7 +132,6 @@ export default function Spaces() {
           </Pressable>
         ))}
       </ScrollView>
-      {!wide ? <Fab label="New space" onPress={() => setCreating(true)} /> : null}
       <NewSpace
         visible={creating}
         wide={wide}

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { ago, clockTime, dueLabel, localToday, namesLine, peopleLine, timeLabel } from "./format";
+import {
+  ago,
+  clockTime,
+  dueLabel,
+  localToday,
+  namesLine,
+  peopleLine,
+  repeatsLine,
+  timeLabel,
+} from "./format";
 
 describe("format", () => {
   it("writes local dates as YYYY-MM-DD", () => {
@@ -12,6 +21,28 @@ describe("format", () => {
     expect(dueLabel("2026-10-14", "2026-10-15")).toEqual({ text: "Yesterday", late: true });
     expect(dueLabel("2026-10-01", "2026-10-15").late).toBe(true);
     expect(dueLabel("2026-12-24", "2026-10-15").late).toBe(false);
+  });
+
+  it("names a late day by its weekday only when asked, otherwise by date", () => {
+    // Friday, December 18, 2026
+    const asked = { pastWeekday: true };
+    expect(dueLabel("2026-12-16", "2026-12-18", null, asked)).toEqual({ text: "Wed", late: true });
+    expect(dueLabel("2026-12-12", "2026-12-18", null, asked)).toEqual({ text: "Sat", late: true });
+    expect(dueLabel("2026-12-11", "2026-12-18", null, asked)).toEqual({ text: "Dec 11", late: true });
+    expect(dueLabel("2026-12-17", "2026-12-18", null, asked).text).toBe("Yesterday");
+    expect(dueLabel("2026-12-16", "2026-12-18")).toEqual({ text: "Dec 16", late: true });
+    expect(dueLabel("2026-12-21", "2026-12-18")).toEqual({ text: "Mon", late: false });
+  });
+
+  it("says in a sentence how a to-do repeats", () => {
+    expect(repeatsLine({ kind: "week", days: [5] })).toBe("Repeats every Friday");
+    expect(repeatsLine({ kind: "week", days: [4, 1] })).toBe("Repeats every Monday and Thursday");
+    expect(repeatsLine({ kind: "week", days: [0, 1, 3] })).toBe("Repeats every Monday, Wednesday and Sunday");
+    expect(repeatsLine({ kind: "week", days: [1, 2, 3, 4, 5] })).toBe("Repeats on weekdays");
+    expect(repeatsLine({ kind: "week", days: [6, 0] })).toBe("Repeats on weekends");
+    expect(repeatsLine({ kind: "days", every: 1 })).toBe("Repeats every day");
+    expect(repeatsLine({ kind: "days", every: 3 })).toBe("Repeats every 3 days");
+    expect(repeatsLine({ kind: "month" })).toBe("Repeats every month");
   });
 
   it("adds the time when there is one", () => {
