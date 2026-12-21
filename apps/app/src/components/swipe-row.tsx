@@ -1,11 +1,17 @@
 import Feather from "@expo/vector-icons/Feather";
-import { type ComponentProps, type ComponentRef, useEffect, useRef, useState } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import {
+  type ComponentProps,
+  type ComponentRef,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { Pressable, Text, View } from "react-native";
 import Swipeable, {
   type SwipeableMethods,
   SwipeDirection,
 } from "react-native-gesture-handler/ReanimatedSwipeable";
-import { useSharedValue } from "react-native-reanimated";
 import {
   ACTION_WIDTH,
   claimOpenRow,
@@ -13,8 +19,14 @@ import {
   FINISH_AT,
   releaseOpenRow,
   type SwipeActions,
+  swipeAllowed,
+  watchSwipeAllowed,
 } from "../lib/swipe";
 import { colors, radius, space } from "../lib/theme";
+
+// Starting a drag in the outer few points would fight the phone's own back swipe from either edge. One
+// object for every render, because a new one makes the library rebuild the gesture.
+const EDGES = { left: -EDGE_GUARD, right: -EDGE_GUARD };
 
 /**
  * A row you can swipe on a touch screen: right far enough finishes it (`onFinish`, the same thing the
@@ -35,11 +47,14 @@ export function SwipeRow(props: {
   const swipe = useRef<SwipeableMethods>(null);
   const box = useRef<ComponentRef<typeof View>>(null);
   const rect = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
-  // Which side is being drawn. Nothing is drawn at rest, so the row looks as it always did.
+  // Whether the buttons and the Done hint are drawn. Nothing is drawn at rest, so the row looks as it always
+  // did. It switches on when a drag starts, whichever way: the library reports the first move's direction
+  // as "left" even for a drag to the right, so the direction can't pick a side. The row covers the other.
   const afterClose = useRef<(() => void) | null>(null);
-  const [side, setSide] = useState<"left" | "right" | null>(null);
-  // A mouse never swipes: the pan reads this as the pointer goes down (web only; touch screens have no mouse).
-  const enabled = useSharedValue(true);
+  const [active, setActive] = useState(false);
+  // Not while a finger scrolls (the library's pan only looks at sideways distance, so a mostly vertical drag
+  // that drifts sideways would open the row) and never for a mouse. See lib/swipe.ts.
+  const allowed = useSyncExternalStore(watchSwipeAllowed, swipeAllowed, () => true);
   const me = useRef({
     close: () => swipe.current?.close(),
     rect: () => rect.current,
@@ -72,27 +87,15 @@ export function SwipeRow(props: {
   });
 
   return (
-    <View
-      ref={box}
-      onPointerDownCapture={
-        Platform.OS === "web"
-          ? (e: { nativeEvent: { pointerType?: string } }) => {
-              enabled.value = e.nativeEvent.pointerType !== "mouse";
-            }
-          : undefined
-      }
-    >
+    <View ref={box}>
       <Swipeable
         ref={swipe}
-        enabled={enabled}
-        // Starting a drag in the outer few points would fight the phone's own back swipe from either edge.
-        hitSlop={{ left: -EDGE_GUARD, right: -EDGE_GUARD }}
+        enabled={allowed}
+        hitSlop={EDGES}
         leftThreshold={props.actions.finish ? FINISH_AT : undefined}
         overshootLeft={false}
         overshootRight={false}
-        onSwipeableOpenStartDrag={(dir) => {
-          setSide(dir === SwipeDirection.LEFT ? "right" : "left");
-        }}
+        onSwipeableOpenStartDrag={() => setActive(true)}
         onSwipeableWillOpen={(dir) => {
           if (dir === SwipeDirection.RIGHT) {
             // Far enough: finish it exactly as the circle would, then put the row back.
@@ -106,7 +109,7 @@ export function SwipeRow(props: {
           claimOpenRow(me);
         }}
         onSwipeableClose={() => {
-          setSide(null);
+          setActive(false);
           releaseOpenRow(me);
           const next = afterClose.current;
           afterClose.current = null;
@@ -126,10 +129,10 @@ export function SwipeRow(props: {
                     alignItems: "center",
                     justifyContent: "center",
                     gap: space.xs,
-                    backgroundColor: side === "left" ? colors.blue : "transparent",
+                    backgroundColor: active ? colors.blue : "transparent",
                   }}
                 >
-                  {side === "left" ? (
+                  {active ? (
                     <>
                       <Feather name="check" size={16} color="#fff" />
                       <Text style={{ fontSize: 14, fontWeight: "600", color: "#fff" }}>Done</Text>
@@ -142,7 +145,7 @@ export function SwipeRow(props: {
         renderRightActions={() => (
           // The empty box keeps its width when closed, so the swipe knows how far to open.
           <View style={{ width: buttons.length * ACTION_WIDTH, flexDirection: "row" }}>
-            {side === "right"
+            {active
               ? buttons.map((b) => (
                   <Pressable
                     key={b.label}
@@ -172,7 +175,7 @@ export function SwipeRow(props: {
           </View>
         )}
         // While it slides the row needs a background, so the buttons don't show through.
-        childrenContainerStyle={side ? { backgroundColor: props.background ?? colors.bg } : undefined}
+        childrenContainerStyle={active ? { backgroundColor: props.background ?? colors.bg } : undefined}
       >
         {props.children}
       </Swipeable>

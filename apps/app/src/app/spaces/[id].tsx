@@ -88,14 +88,18 @@ export default function SpaceScreen() {
   const [opened, setOpened] = useState<Item | null>(null);
   // Set when a swipe's Reschedule sent us here: the item opens on its Edit form.
   const [openInEdit, setOpenInEdit] = useState(false);
-  // Opened from Upcoming or ⌘K with an item in mind: show it once the space has loaded.
-  const pendingItem = useRef(itemParam);
+  // Opened from Upcoming or ⌘K with an item in mind: show it once the space has loaded. What we were sent
+  // for is read once, when the screen opens, and forgotten after showing it, so it can't open twice.
+  const pendingItem = useRef<{ id: string; edit: boolean } | undefined>(
+    itemParam ? { id: itemParam, edit: editParam === "1" } : undefined,
+  );
   useEffect(() => {
     const want = pendingItem.current;
-    if (want && view.items[want]) {
+    const found = want && view.items[want.id];
+    if (want && found) {
       pendingItem.current = undefined;
-      setOpened(view.items[want]!);
-      setOpenInEdit(editParam === "1");
+      setOpened(found);
+      setOpenInEdit(want.edit);
     }
   }, [view.items]);
   const blocked = useBlocked();

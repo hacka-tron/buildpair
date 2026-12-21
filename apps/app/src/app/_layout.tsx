@@ -1,11 +1,11 @@
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef } from "react";
-import { ActivityIndicator, Platform, useColorScheme, View } from "react-native";
+import { ActivityIndicator, type GestureResponderEvent, Platform, useColorScheme, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { authClient } from "../lib/auth";
-import { touchMoved, touchStarted } from "../lib/swipe";
+import { pointerSeen, touchEnded, touchMoved, touchStarted } from "../lib/swipe";
 import { colors, type Scheme, setScheme } from "../lib/theme";
 import { useInbox } from "../lib/use-space";
 
@@ -16,21 +16,43 @@ const forced: Scheme | null = (() => {
   return t === "dark" || t === "light" ? t : null;
 })();
 
+const nativeTouches = {
+  onTouchStartCapture: (e: GestureResponderEvent) => touchStarted(e.nativeEvent.pageX, e.nativeEvent.pageY),
+  onTouchMoveCapture: (e: GestureResponderEvent) => touchMoved(e.nativeEvent.pageX, e.nativeEvent.pageY),
+  onTouchEndCapture: () => touchEnded(),
+  onTouchCancel: () => touchEnded(),
+};
+
 export default function RootLayout() {
   const device = useColorScheme();
   const scheme: Scheme = forced ?? (device === "dark" ? "dark" : "light");
   // Set before anything renders, so every screen reads the right palette.
   setScheme(scheme);
-  // The web has no capture props for touches, so it listens on the page itself.
+  // The web has no capture props for touches, so it listens on the page itself. It uses pointer events: while
+  // the browser scrolls (touch-action pan-y) they keep coming where plain touch events can stop. A mouse
+  // never swipes a row, and moving one is how we know it is the mouse in use.
   useEffect(() => {
     if (Platform.OS !== "web" || typeof document === "undefined") return;
-    const down = (e: TouchEvent) => touchStarted(e.touches[0]?.pageX ?? 0, e.touches[0]?.pageY ?? 0);
-    const move = (e: TouchEvent) => touchMoved(e.touches[0]?.pageX ?? 0, e.touches[0]?.pageY ?? 0);
-    document.addEventListener("touchstart", down, { capture: true, passive: true });
-    document.addEventListener("touchmove", move, { capture: true, passive: true });
+    const touching = (e: PointerEvent) => e.pointerType !== "mouse" && e.isPrimary;
+    const down = (e: PointerEvent) => {
+      pointerSeen(e.pointerType);
+      if (touching(e)) touchStarted(e.pageX, e.pageY);
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerType === "mouse") pointerSeen("mouse");
+      else if (touching(e)) touchMoved(e.pageX, e.pageY);
+    };
+    const end = (e: PointerEvent) => touching(e) && touchEnded();
+    const opts = { capture: true, passive: true };
+    document.addEventListener("pointerdown", down, opts);
+    document.addEventListener("pointermove", move, opts);
+    document.addEventListener("pointerup", end, opts);
+    document.addEventListener("pointercancel", end, opts);
     return () => {
-      document.removeEventListener("touchstart", down, true);
-      document.removeEventListener("touchmove", move, true);
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("pointermove", move, true);
+      document.removeEventListener("pointerup", end, true);
+      document.removeEventListener("pointercancel", end, true);
     };
   }, []);
   const { data: session, isPending } = authClient.useSession();
@@ -48,12 +70,9 @@ export default function RootLayout() {
   const signedIn = Boolean(session);
   return (
     // The swipe on a to-do row needs the gesture root. The capture handlers only watch touches (they never
-    // claim one) so a row left open closes when you touch elsewhere or scroll.
-    <GestureHandlerRootView
-      style={{ flex: 1 }}
-      onTouchStartCapture={(e) => touchStarted(e.nativeEvent.pageX, e.nativeEvent.pageY)}
-      onTouchMoveCapture={(e) => touchMoved(e.nativeEvent.pageX, e.nativeEvent.pageY)}
-    >
+    // claim one) so a row left open closes when you touch elsewhere or scroll. On the web they would see
+    // events without a position, so the page's pointer events (above) do this job there.
+    <GestureHandlerRootView style={{ flex: 1 }} {...(Platform.OS === "web" ? {} : nativeTouches)}>
       <SafeAreaProvider>
         <StatusBar style={scheme === "dark" ? "light" : "dark"} />
         <Stack

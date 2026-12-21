@@ -56,14 +56,62 @@ export function closeOpenRow() {
   openRow = null;
   row?.close();
 }
+
+// What the finger in contact is doing: nothing decided yet, a scroll, or a sideways swipe. The first move
+// past SCROLL_SLOP decides, and it stays decided until the finger lifts.
 let origin = { x: 0, y: 0 };
+let intent: "scroll" | "swipe" | null = null;
+let scrolling = false;
+let mouse = false;
+const watchers = new Set<() => void>();
+
+/** Whether rows may start a swipe right now: not while a finger scrolls, and never for a mouse. */
+export const swipeAllowed = () => !scrolling && !mouse;
+/** For `useSyncExternalStore`: rows re-read `swipeAllowed` when it changes. */
+export function watchSwipeAllowed(watcher: () => void) {
+  watchers.add(watcher);
+  return () => void watchers.delete(watcher);
+}
+function change(apply: () => void) {
+  const was = swipeAllowed();
+  apply();
+  if (was !== swipeAllowed()) for (const w of [...watchers]) w();
+}
+/** What is pointing: a mouse never swipes a row (it has hover and a scroll wheel), touch and pen do. */
+export function pointerSeen(type: string) {
+  change(() => {
+    mouse = type === "mouse";
+  });
+}
+const settle = (next: "scroll" | "swipe" | null) => {
+  intent = next;
+  change(() => {
+    scrolling = next === "scroll";
+  });
+};
+
 /** A finger went down at (x, y): close the open row unless the touch landed on it. */
 export function touchStarted(x: number, y: number) {
   origin = { x, y };
+  settle(null);
   const rect = openRow?.rect();
   if (openRow && (!rect || touchedOutside(rect, x, y))) closeOpenRow();
 }
-/** The finger moved to (x, y): close the open row if that is a scroll. */
+/**
+ * The finger moved to (x, y). A move that is mostly up and down before it has gone sideways is a scroll:
+ * it closes the open row and keeps every row from starting a swipe until the finger lifts, even if the
+ * drag then drifts sideways. A drag that went sideways first stays a swipe whatever it does after.
+ */
 export function touchMoved(x: number, y: number) {
-  if (isScroll(x - origin.x, y - origin.y)) closeOpenRow();
+  if (intent) return;
+  const dx = x - origin.x;
+  const dy = y - origin.y;
+  if (isScroll(dx, dy)) {
+    settle("scroll");
+    closeOpenRow();
+  } else if (Math.abs(dx) > SCROLL_SLOP) settle("swipe");
+}
+/** The finger lifted or the system took the touch away. */
+export function touchEnded() {
+  settle(null);
 }

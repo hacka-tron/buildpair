@@ -4,11 +4,15 @@ import {
   claimOpenRow,
   closeOpenRow,
   isScroll,
+  pointerSeen,
   releaseOpenRow,
   swipeActions,
+  swipeAllowed,
+  touchEnded,
   touchedOutside,
   touchMoved,
   touchStarted,
+  watchSwipeAllowed,
 } from "./swipe";
 
 const today = "2026-12-19";
@@ -79,6 +83,59 @@ describe("touches", () => {
     expect(isScroll(30, 12)).toBe(false);
     expect(isScroll(12, 12)).toBe(false);
     expect(isScroll(0, 5)).toBe(false);
+  });
+});
+
+describe("scroll or swipe", () => {
+  const watch = () => {
+    const seen: boolean[] = [];
+    const stop = watchSwipeAllowed(() => seen.push(swipeAllowed()));
+    return { seen, stop };
+  };
+  it("locks swiping for a mostly vertical drag, even when it drifts sideways later", () => {
+    const { seen, stop } = watch();
+    touchStarted(200, 400);
+    touchMoved(201, 395);
+    expect(seen).toEqual([]);
+    // 2px sideways over 11px up: a scroll. Then 16px sideways over 80px up: still locked, told once.
+    touchMoved(202, 389);
+    touchMoved(216, 320);
+    expect(seen).toEqual([false]);
+    touchEnded();
+    expect(seen).toEqual([false, true]);
+    stop();
+  });
+  it("leaves a sideways drag alone, even if it later leans up", () => {
+    const { seen, stop } = watch();
+    touchStarted(200, 400);
+    touchMoved(180, 398);
+    touchMoved(100, 300);
+    touchEnded();
+    expect(seen).toEqual([]);
+    stop();
+  });
+  it("starts fresh with each touch", () => {
+    const { seen, stop } = watch();
+    touchStarted(0, 0);
+    touchMoved(1, 40);
+    touchStarted(0, 0); // a new finger without the old one ending
+    expect(seen).toEqual([false, true]);
+    touchMoved(40, 2);
+    touchEnded();
+    expect(seen).toEqual([false, true]);
+    stop();
+  });
+  it("never swipes for a mouse, and goes back to touch when touch is used", () => {
+    const { seen, stop } = watch();
+    pointerSeen("mouse");
+    pointerSeen("mouse");
+    expect(swipeAllowed()).toBe(false);
+    pointerSeen("touch");
+    expect(swipeAllowed()).toBe(true);
+    expect(seen).toEqual([false, true]);
+    pointerSeen("pen");
+    expect(seen).toEqual([false, true]);
+    stop();
   });
 });
 
