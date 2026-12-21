@@ -16,15 +16,20 @@ import { keyed } from "./keyed";
 /** How long the mark "this account is being deleted" counts. A deletion that was cut off stops mattering after this. */
 export const ERASURE_FRESH_MS = 15 * 60_000;
 
-/** Tells the owner's devices that this space's waiting list changed. Best-effort: a missed notice only means the count is right at the next reload. */
-export async function tellOwner(env: Env, spaceId: string) {
+/** Tells the owner's devices that this space's waiting list changed (`asks`: because someone new asked to join). Best-effort: a missed notice only means the count is right at the next reload. */
+export async function tellOwner(env: Env, spaceId: string, asks = false) {
   try {
     const owner = await drizzle(env.DB)
-      .select({ id: spaces.ownerId })
+      .select({ id: spaces.ownerId, name: spaces.name })
       .from(spaces)
       .where(eq(spaces.id, spaceId))
       .get();
-    if (owner) await env.USER_HUB.get(env.USER_HUB.idFromName(owner.id)).requestsChanged(spaceId);
+    // A new request also reaches the owner's browsers (never anyone else's: the owner is read from the space).
+    if (owner)
+      await env.USER_HUB.get(env.USER_HUB.idFromName(owner.id)).requestsChanged(
+        spaceId,
+        asks ? { name: owner.name } : undefined,
+      );
   } catch {
     // Nothing to do: see above.
   }

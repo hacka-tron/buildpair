@@ -83,6 +83,7 @@ describe("reminders on this device", () => {
     await settle();
     setReminder("maya", "life", A, "at");
     connectReminders("maya", box.send);
+    await settle();
     expect(box.sent.at(-1)).toMatchObject({ set: { [A]: { remind: "at" } }, all: true });
   });
 
@@ -147,6 +148,44 @@ describe("reminders on this device", () => {
     expect(box.sent.map((m) => Object.keys(m.set).length)).toEqual([0, 100, 100, 30]);
     // The hub ignores a message longer than this.
     for (const m of box.sent) expect(JSON.stringify(m).length).toBeLessThan(20_000);
+  });
+
+  it("sends the newer choice in place of an older one when storage holds one for the item (another tab made it)", async () => {
+    const box = inbox(false);
+    connectReminders("maya", box.send);
+    await settle();
+    setReminder("maya", "life", A, "30m");
+    setReminder("maya", "life", B, "1h");
+    await settle();
+    // The other tab, offline as well, chose again for A a little later.
+    const mine = JSON.parse(stored.get("reminders-unsent:maya") ?? "{}");
+    const later = new Date(Date.parse(mine[A].at) + 5000).toISOString();
+    stored.set(
+      "reminders-unsent:maya",
+      JSON.stringify({ ...mine, [A]: { ...mine[A], remind: "1d", at: later } }),
+    );
+    box.open = true;
+    connectReminders("maya", box.send);
+    await settle();
+    const sent = Object.fromEntries(box.sent.flatMap((m) => Object.entries(m.set)));
+    // The older choice for A never goes out, the newer one does, and B's is untouched.
+    expect(Object.fromEntries(Object.entries(sent).map(([id, c]) => [id, c.remind]))).toEqual({
+      [A]: "1d",
+      [B]: "1h",
+    });
+    expect(reminder("maya", A)).toBe("1d");
+  });
+
+  it("sends a choice when storage holds the same one, as it does for the tab that made it", async () => {
+    const box = inbox();
+    connectReminders("maya", box.send);
+    await settle();
+    setReminder("maya", "life", A, "30m");
+    await settle();
+    box.sent.length = 0;
+    connectReminders("maya", box.send);
+    await settle();
+    expect(box.sent.flatMap((m) => Object.keys(m.set))).toEqual([A]);
   });
 
   it("never gives one person's reminders to the next", async () => {
@@ -271,6 +310,71 @@ describe("a due reminder on screen", () => {
       vi.setSystemTime(new Date(2026, 11, 22, 9));
       close();
       expect(currentNotice()?.text).toBe("Call the bank again was due yesterday 3:00 PM");
+      vi.useRealTimers();
+    });
+  });
+
+  describe("when the room says what the item had", () => {
+    const old = item({ dueOn: "2026-12-20", dueTime: "15:00" });
+    const now = item({ dueOn: "2026-12-21", dueTime: "15:00" });
+    const told = { dueOn: "2026-12-21", dueTime: "15:00" };
+    it("keeps a reminder whose copy was behind when it fired, and says the room's date", () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 11, 21, 15));
+      const copy = space(old);
+      // A sheet is open, so it waits, and the copy catches up with the date change meanwhile.
+      const close = holdReminders();
+      showDue("maya", "life", A, copy, told);
+      copy.add(now);
+      close();
+      expect(currentNotice()?.text).toBe("Call the bank is due today 3:00 PM");
+      vi.useRealTimers();
+    });
+
+    it("says the room's date even if the copy has not caught up by the time it shows", () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 11, 21, 15));
+      showDue("maya", "life", A, space(old), told);
+      expect(currentNotice()?.text).toBe("Call the bank is due today 3:00 PM");
+      vi.useRealTimers();
+    });
+
+    it("drops it when the date is changed again after the copy had caught up", () => {
+      const copy = space(old);
+      const close = holdReminders();
+      showDue("maya", "life", A, copy, told);
+      copy.add(now);
+      close();
+      expect(currentNotice()?.text).toContain("Call the bank");
+      // A sheet opens, the reminder goes back to waiting, and the item changes again.
+      const again = holdReminders();
+      copy.add({ ...now, dueTime: "18:00" });
+      again();
+      expect(currentNotice()).toBeNull();
+    });
+
+    it("works as before with a server that does not say", () => {
+      const copy = space(old);
+      const close = holdReminders();
+      showDue("maya", "life", A, copy);
+      copy.add(now);
+      close();
+      expect(currentNotice()).toBeNull();
+    });
+
+    it("still shows for an item this device never had, and drops one it had that is gone", () => {
+      vi.useFakeTimers();
+      const copy = space();
+      showDue("maya", "life", B, copy, told);
+      vi.advanceTimersByTime(10_000);
+      expect(currentNotice()?.text).toBe("You have a reminder");
+      dismiss();
+      const close = holdReminders();
+      const had = space(old);
+      showDue("maya", "life", A, had, told);
+      had.remove(A);
+      close();
+      expect(currentNotice()).toBeNull();
       vi.useRealTimers();
     });
   });

@@ -675,6 +675,26 @@ export class SpaceRoom extends DurableObject<Env> {
     return facts;
   }
 
+  /**
+   * What a browser notification says about one of this person's own items: its title, date and time, and whether
+   * it is still to do. Null for anything else (someone else's item, a habit, no longer a member), the same as an
+   * item that never existed, so an ID can't be tried.
+   */
+  async reminderItem(
+    userId: string,
+    itemId: string,
+  ): Promise<{ title: string; dueOn: string | null; dueTime: string | null; open: boolean } | null> {
+    const state = this.load();
+    const item = state.items[itemId];
+    if (!item || !state.members[userId] || item.ownerId !== userId || item.kind === "habit") return null;
+    return {
+      title: item.title,
+      dueOn: item.dueOn,
+      dueTime: item.dueTime,
+      open: stillToDo(item, state.items),
+    };
+  }
+
   /** Whether `viewerId` (a member) shares this space with `userId`: they're in it, or wrote something the viewer sees. */
   async knows(userId: string, viewerId: string): Promise<boolean> {
     const state = this.load();

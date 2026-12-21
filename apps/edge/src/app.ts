@@ -28,9 +28,11 @@ import {
 import { sendEmail } from "./email";
 import { assertConfig, type Env, isEmailAllowed, SLOW_DOWN, testLogin, withinLimit } from "./env";
 import { keyed } from "./keyed";
+import { readSubscription } from "./push";
 import { address, type CodeDeps, requestReset, resetWithCode } from "./reset-codes";
 import { USER_HEADER } from "./space-room";
 import { signTicket, verifyTicket } from "./tickets";
+import { MAX_ENDPOINT } from "./webpush";
 
 type Vars = { userId: string; userName: string };
 type App = { Bindings: Env; Variables: Vars };
@@ -537,6 +539,37 @@ app.post("/me/ticket", async (c) =>
   c.json({ ticket: await signTicket(c.env.TICKET_SECRET, c.get("userId"), "inbox") }),
 );
 
+// Notifications in a browser (push.ts). Each person's own hub keeps their browsers, so nobody else's list is ever read.
+const myHub = (c: Context<App>) => c.env.USER_HUB.get(c.env.USER_HUB.idFromName(c.get("userId")));
+
+/** The key a browser subscribes with, or null where this environment can't send pushes (nothing then offers them). */
+app.get("/me/push", async (c) => c.json({ key: await myHub(c).pushKey() }));
+
+app.post("/me/push", async (c) => {
+  const sub = readSubscription(await jsonBody(c));
+  const saved = sub ? await myHub(c).pushSubscribe(sub.endpoint, sub.keys) : false;
+  if (!saved)
+    return c.json(
+      err("push_refused", "This browser can't get notifications from Buildpair. Try another browser."),
+      400,
+    );
+  return c.json({ ok: true });
+});
+
+app.post("/me/push/remove", async (c) => {
+  const endpoint = (await jsonBody(c))?.endpoint;
+  if (typeof endpoint === "string" && endpoint.length <= MAX_ENDPOINT) await myHub(c).pushRemove(endpoint);
+  return c.json({ ok: true });
+});
+
+/** Whether this browser is on the person's list (the address is in the body, not the URL, so it isn't logged). */
+app.post("/me/push/check", async (c) => {
+  const endpoint = (await jsonBody(c))?.endpoint;
+  const on =
+    typeof endpoint === "string" && endpoint.length <= MAX_ENDPOINT && (await myHub(c).pushHas(endpoint));
+  return c.json({ on });
+});
+
 app.get("/spaces", async (c) => {
   const rows = await drizzle(c.env.DB)
     .select({
@@ -754,7 +787,7 @@ app.post("/invites/:token/accept", async (c) => {
       // An approval may have let them in between the look at their role and the insert.
       if (await dropIfMember(c.env, invite.spaceId, userId))
         return c.json({ spaceId: invite.spaceId, spaceName: invite.name, status: "member" });
-      await tellOwner(c.env, invite.spaceId);
+      await tellOwner(c.env, invite.spaceId, true);
     }
   }
   return c.json({ spaceId: invite.spaceId, spaceName: invite.name, status: "requested" });
@@ -1384,7 +1417,7 @@ app.post("/discover/:spaceId/offer", async (c) => {
       });
     if (!(await dropIfBlocked(c.env, spaceId, me))) {
       if (await dropIfMember(c.env, spaceId, me)) return c.json({ status: "member" });
-      await tellOwner(c.env, spaceId);
+      await tellOwner(c.env, spaceId, true);
     }
   }
   return c.json({ status: "requested" });

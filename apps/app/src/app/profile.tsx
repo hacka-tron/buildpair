@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { Avatar, BackLink, Block } from "../components/kit";
+import { NotificationsSetting } from "../components/notifications";
 import { ProfileSummary } from "../components/profile-summary";
 import { PageHeader, pageStyle, Shell, useWide } from "../components/shell";
 import { Text } from "../components/text";
@@ -107,6 +108,8 @@ export default function Profile() {
           {saved ? <Text style={{ fontSize: 13, color: colors.blueText }}>{saved}</Text> : null}
           <Button label="Save" onPress={save} busy={saving} disabled={!dirty} />
         </Block>
+
+        <NotificationsSetting />
 
         <ChangePassword />
 

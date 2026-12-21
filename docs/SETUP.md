@@ -50,8 +50,17 @@ Create an Expo account and project (`npx eas-cli@latest init` in `apps/app`), th
 | `TICKET_SECRET` | another long random string, different per environment |
 | `RESEND_API_KEY` | from step 2 |
 | `EXPO_TOKEN` | from step 3 |
+| `VAPID_PRIVATE_KEY` | optional, one key per environment (see below). Without it browser notifications are off: nothing offers them, nothing fails. |
 
 Put the secrets on each environment (`preview`, `staging`, `production`). Every deploy copies them onto that environment's Worker, so nothing is set in Cloudflare by hand. `RESEND_API_KEY` is required for staging and production (one repository secret covers all environments) and optional for previews, which print sign-in codes to the logs without it.
+
+**Browser notifications.** `VAPID_PRIVATE_KEY` is a P-256 private key as a JWK in JSON, `{"kty":"EC","crv":"P-256","x":"…","y":"…","d":"…"}`. Make one pair per environment, and never reuse one between staging and production:
+
+```
+node -e 'const {privateKey}=require("crypto").generateKeyPairSync("ec",{namedCurve:"prime256v1"});console.log(JSON.stringify(privateKey.export({format:"jwk"})))'
+```
+
+Copy the line it prints into the environment's secret and nowhere else. The public half is worked out from it and given to the app by the API (`GET /me/push`), so there is nothing else to set. The deploy passes the secret when it is there and doesn't need it. Taking the key away later doesn't remove it from the Worker: delete the Worker's secret in Cloudflare too. Changing the key makes every browser's subscription useless, and each person turns notifications on again. For a local run, put the same line as `VAPID_PRIVATE_KEY=<the JSON>` in `apps/edge/.dev.vars`, which Git ignores.
 
 Also turn on secret scanning and push protection, and Dependabot alerts.
 

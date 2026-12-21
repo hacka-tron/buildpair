@@ -11,6 +11,7 @@ const {
   isTicked,
   notify,
   remind,
+  shownAsNotification,
   skipItem,
   toggle,
   flushDeletes,
@@ -184,5 +185,32 @@ describe("reminders in the notice", () => {
     text = null;
     again();
     expect(currentNotice()?.text).toBe("Second");
+  });
+
+  it("is not shown again by a tab that was waiting, once a notification has shown it", () => {
+    const close = holdReminders();
+    remind(() => "Call the bank", open);
+    remind(() => "Second", { ...open, itemId: "b" });
+    shownAsNotification(open);
+    close();
+    // Only the other one is left to show.
+    expect(currentNotice()?.text).toBe("Second");
+  });
+
+  it("is not shown by a tab that hears of it after the notification, for a minute", () => {
+    vi.useFakeTimers();
+    shownAsNotification(open);
+    remind(() => "Call the bank", open);
+    expect(currentNotice()).toBeNull();
+    vi.advanceTimersByTime(61_000);
+    remind(() => "Call the bank", open);
+    expect(currentNotice()?.text).toBe("Call the bank");
+  });
+
+  it("forgets what notifications showed when the person signs out", () => {
+    shownAsNotification(open);
+    dropReminders();
+    remind(() => "Call the bank", open);
+    expect(currentNotice()?.text).toBe("Call the bank");
   });
 });

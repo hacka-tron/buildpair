@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { Command } from "./commands";
 import { SpaceEvent } from "./events";
-import { SpaceId, Timestamp, Ulid, UserId } from "./ids";
+import { LocalDate, SpaceId, TimeOfDay, Timestamp, Ulid, UserId } from "./ids";
 
 /** Bump when a change would break older clients. */
 export const PROTOCOL_VERSION = 14;
@@ -86,8 +86,18 @@ export const InboxMessage = z.discriminatedUnion("t", [
     all: z.boolean().optional(),
     full: z.array(Ulid).optional(),
   }),
-  /** A reminder is due now. No title: the device has its own copy of the item. */
-  z.object({ t: z.literal("due"), spaceId: z.string(), itemId: Ulid }),
+  /**
+   * A reminder is due now. No title: the device has its own copy of the item. `dueOn` and `dueTime` are what the item
+   * had in its room when this was sent, so a device whose copy is behind still knows what the reminder is about.
+   * Left out by an older server.
+   */
+  z.object({
+    t: z.literal("due"),
+    spaceId: z.string(),
+    itemId: Ulid,
+    dueOn: LocalDate.nullable().optional(),
+    dueTime: TimeOfDay.nullable().optional(),
+  }),
   z.object({ t: z.literal("error"), reason: z.string() }),
 ]);
 export type InboxMessage = z.infer<typeof InboxMessage>;
