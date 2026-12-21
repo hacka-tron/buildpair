@@ -9,10 +9,11 @@ import { Text } from "../components/text";
 import { ErrorText } from "../components/ui";
 import { authClient } from "../lib/auth";
 import { localToday } from "../lib/format";
-import { applyChange, useSpaces, useSpaceViews } from "../lib/spaces";
+import { applyChange, useSpaces } from "../lib/spaces";
 import { radius, space, useColors } from "../lib/theme";
 import { deleteItem, toggle, useHidden } from "../lib/ticks";
 import { type DayEntry, upcoming } from "../lib/upcoming";
+import { useVisibleViews } from "../lib/visible-spaces";
 
 /** "Today", "Tomorrow", then "Monday, Oct 19". */
 const dayTitle = (date: string, today: string, tomorrow: string) => {
@@ -38,7 +39,7 @@ export default function Upcoming() {
   const userId = session?.user.id ?? "";
   const { spaces, error } = useSpaces();
   const ids = useMemo(() => (spaces ?? []).map((s) => s.id), [spaces]);
-  const views = useSpaceViews(ids, userId);
+  const views = useVisibleViews(ids, userId);
   const hidden = useHidden();
   const [problem, setProblem] = useState("");
   const { days, habits } = upcoming(spaces ?? [], views, userId, today);

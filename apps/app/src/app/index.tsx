@@ -6,6 +6,7 @@ import { Pressable, ScrollView, View } from "react-native";
 import { ItemSheet } from "../components/item-sheet";
 import {
   Avatar,
+  BlockedNotice,
   Card,
   Chip,
   ChipRow,
@@ -30,10 +31,11 @@ import { localToday, longDate, personName, repeatsLine } from "../lib/format";
 import { inviteToFollow, useDropOpenedInvite } from "../lib/invite";
 import { othersIn, quietPeople, recentWords } from "../lib/people";
 import { useShortcuts } from "../lib/shortcuts";
-import { applyChange, useSpaces, useSpaceViews } from "../lib/spaces";
+import { applyChange, useSpaces } from "../lib/spaces";
 import { TEMPLATES, type Template } from "../lib/templates";
 import { radius, space, useColors } from "../lib/theme";
 import { deleteItem, isTicked, notify, toggle, useHeld, useHidden } from "../lib/ticks";
+import { useVisibleViews } from "../lib/visible-spaces";
 
 /**
  * What's on today: anything open that's due today or earlier, habits, top-level things without a
@@ -94,7 +96,7 @@ function Today() {
   const { spaces, error } = useSpaces();
   const waiting = (spaces ?? []).reduce((n, s) => n + (s.role === "owner" ? (s.requests ?? 0) : 0), 0);
   const ids = useMemo(() => (spaces ?? []).map((s) => s.id), [spaces]);
-  const views = useSpaceViews(ids, userId);
+  const views = useVisibleViews(ids, userId);
   // Until the blocked list has arrived nothing of anyone else shows: not a note, a face, a cheer or a name.
   const { blocked, loaded: blocksLoaded } = useBlockedState();
   const peopleWidth = usePeopleWidth();
@@ -102,7 +104,15 @@ function Today() {
     const list = spaces ?? [];
     const allLoaded = spaces !== null && list.every((s) => (views[s.id]?.seq ?? 0) > 0);
     if (!blocksLoaded)
-      return { notes: [], quiet: [], alone: false, noSpaces: false, loading: true, settled: false };
+      return {
+        notes: [],
+        quiet: [],
+        alone: false,
+        noSpaces: false,
+        loading: true,
+        settled: false,
+        held: true,
+      };
     const others = othersIn(list, views, userId, blocked);
     const loading = spaces === null || (others === 0 && !allLoaded);
     return {
@@ -338,7 +348,15 @@ function Today() {
         >
           {header}
           <ErrorText>{error || problem}</ErrorText>
-          {!peopleWidth ? <QuietLine person={yourPeople.quiet[0]} onSayHi={sayHi} /> : null}
+          {!peopleWidth ? (
+            yourPeople.held ? (
+              <View style={{ marginTop: 16 }}>
+                <BlockedNotice />
+              </View>
+            ) : (
+              <QuietLine person={yourPeople.quiet[0]} onSayHi={sayHi} />
+            )
+          ) : null}
           {spaces && spaces.length === 0 ? <FirstRun /> : null}
           {late.length ? (
             <View
@@ -413,7 +431,8 @@ function Today() {
                       ) : (
                         <Text style={{ fontSize: 15, color: colors.sub }}>Only you</Text>
                       )}
-                      {total > 0 && blocksLoaded && others.length > 0 ? (
+                      {/* Counts only your own to-dos, so they show while the blocked list loads. */}
+                      {total > 0 && (!blocksLoaded || others.length > 0) ? (
                         <Text style={{ fontSize: 15, color: colors.sub }}>
                           {doneToday.length} of {total}
                         </Text>

@@ -1,14 +1,23 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
-import { blockPerson, listBlocks, unblockPerson } from "./api";
+import { blockPerson, drawnPerson, listBlocks, unblockPerson } from "./api";
+import { blocksKey } from "./blocks-key";
+import { kvStorage } from "./storage";
 
 /**
- * People the signed-in person has blocked. Their messages and reactions are hidden everywhere. The list is
- * asked for once per sign-in and is never stored on the device. Until it has arrived (`loaded`), screens that
- * show other people hold back instead of showing someone who may be blocked.
+ * People the signed-in person has blocked. Their messages and reactions are hidden everywhere. The last list
+ * is kept on the device, under the person's own key (user IDs only), so a space is readable at once and
+ * offline. It is asked for from the server too, and the server's answer replaces the kept one. Until there is
+ * one or the other (`loaded`), screens that show other people hold back instead of showing someone who may be
+ * blocked.
  */
 let blocked: ReadonlySet<string> = new Set();
+/** Safe to show people: the kept list or the server's answer is in. */
 let loaded = false;
+/** The server has answered since sign-in (the kept list alone doesn't count, so we still ask). */
+let fresh = false;
+/** Whose kept list was looked for, so it is read once per sign-in. */
+let restoredFor = "";
 /** Bumped on sign-out: an answer for an earlier person is dropped. */
 let epoch = 0;
 /** Bumped when this person blocks or unblocks: an answer asked for before that is out of date. */
@@ -39,21 +48,74 @@ function retryLater() {
   }, wait);
 }
 
+/** Keeps the list for this person. Called only with an answer that is theirs. */
+function keep(who: string, list: ReadonlySet<string>) {
+  if (!who) return;
+  // The older one goes first: if this one can't be saved (the web doesn't say so), nothing out of date stays.
+  forget(who);
+  kvStorage.set(blocksKey(who), JSON.stringify([...list])).catch(() => undefined);
+}
+
+/** Removes the kept list, when it is no longer true or can't be brought up to date. */
+function forget(who: string) {
+  if (who) kvStorage.remove(blocksKey(who)).catch(() => undefined);
+}
+
+/** The kept list as user IDs, or null when it is missing or damaged (then we wait for the server). */
+function readKept(text: string | null): string[] | null {
+  if (!text) return null;
+  try {
+    const ids: unknown = JSON.parse(text);
+    return Array.isArray(ids) && ids.every((id) => typeof id === "string") ? (ids as string[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Reads the kept list once per sign-in. It never replaces an answer from the server or a change made since. */
+async function restore(): Promise<void> {
+  const who = drawnPerson();
+  if (!who || restoredFor === who) return;
+  restoredFor = who;
+  const mine = epoch;
+  const asked = version;
+  let ids: string[] | null;
+  try {
+    ids = readKept(await kvStorage.get(blocksKey(who)));
+  } catch {
+    return;
+  }
+  if (!ids || mine !== epoch || asked !== version || fresh || loaded || drawnPerson() !== who) return;
+  loaded = true;
+  set(new Set(ids));
+}
+
 export function refreshBlocks(): Promise<void> {
+  void restore();
   if (loading) return loading;
   const mine = epoch;
   const asked = version;
+  const who = drawnPerson();
   const request: Promise<void> = listBlocks()
     .then(({ blocks }) => {
       if (mine !== epoch) return;
+      if (who !== drawnPerson()) {
+        // Asked for nobody, or for someone else: not this person's list. Ask again.
+        failures += 1;
+        retryLater();
+        return;
+      }
       if (asked !== version) {
         // Blocking or unblocking happened while it was on its way: ask again for the whole truth.
         loading = null;
         return refreshBlocks();
       }
       failures = 0;
+      fresh = true;
       loaded = true;
-      set(new Set(blocks.map((b) => b.userId)));
+      const list = new Set(blocks.map((b) => b.userId));
+      set(list);
+      keep(who, list);
     })
     .catch(() => {
       if (mine !== epoch) return;
@@ -67,24 +129,36 @@ export function refreshBlocks(): Promise<void> {
   return request;
 }
 
-/** The app came back online or to the front: if the list never arrived, ask now. */
+/** The app came back online or to the front: if the server hasn't answered yet, ask now (even with a kept list). */
 export function retryBlocksNow() {
-  if (loaded || loading) return;
+  if (fresh || loading) return;
   if (retryTimer) clearTimeout(retryTimer);
   retryTimer = null;
   void refreshBlocks();
 }
 
-export async function block(userId: string): Promise<void> {
-  await blockPerson(userId);
+/** Applies a block or unblock that went through, unless the person signed out (or changed) while it was on its way. */
+function changed(mine: number, who: string, next: ReadonlySet<string>) {
+  if (mine !== epoch || who !== drawnPerson()) return;
   version += 1;
-  set(new Set([...blocked, userId]));
+  set(next);
+  // Kept only when the whole list is known: a guess would replace the real one, and the older list is now wrong.
+  if (loaded) keep(who, next);
+  else forget(who);
+}
+
+export async function block(userId: string): Promise<void> {
+  const mine = epoch;
+  const who = drawnPerson();
+  await blockPerson(userId);
+  changed(mine, who, new Set([...blocked, userId]));
 }
 
 export async function unblock(userId: string): Promise<void> {
+  const mine = epoch;
+  const who = drawnPerson();
   await unblockPerson(userId);
-  version += 1;
-  set(new Set([...blocked].filter((id) => id !== userId)));
+  changed(mine, who, new Set([...blocked].filter((id) => id !== userId)));
 }
 
 /** Forget everything when someone signs out. */
@@ -96,6 +170,8 @@ export function resetBlocks() {
   if (retryTimer) clearTimeout(retryTimer);
   retryTimer = null;
   loaded = false;
+  fresh = false;
+  restoredFor = "";
   blocked = new Set();
   emit();
 }
@@ -108,7 +184,7 @@ const subscribe = (l: () => void) => {
   return () => listeners.delete(l);
 };
 
-/** The blocked set and whether it has arrived. Starts the first load, and tries again if it failed. */
+/** The blocked set and whether it is known (kept or answered). Starts the first load, and tries again if it failed. */
 export function useBlockedState(): { blocked: ReadonlySet<string>; loaded: boolean } {
   const snap = useSyncExternalStore(
     subscribe,
@@ -116,7 +192,7 @@ export function useBlockedState(): { blocked: ReadonlySet<string>; loaded: boole
     () => snapshot,
   );
   useEffect(() => {
-    if (!loaded) void refreshBlocks();
+    if (!fresh) void refreshBlocks();
     const app = AppState.addEventListener("change", (s) => s === "active" && retryBlocksNow());
     const online = () => retryBlocksNow();
     if (typeof window !== "undefined" && typeof window.addEventListener === "function")

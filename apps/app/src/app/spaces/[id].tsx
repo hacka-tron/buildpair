@@ -7,7 +7,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, View } fr
 import { Chat } from "../../components/chat";
 import { GoalCard, GoalStrip } from "../../components/goal";
 import { ItemSheet } from "../../components/item-sheet";
-import { Avatar, Faces, Icon, ItemRow, Sheet, SpaceTile } from "../../components/kit";
+import { Avatar, BlockedNotice, Faces, Icon, ItemRow, Sheet, SpaceTile } from "../../components/kit";
 import { EndingEditor } from "../../components/nudge";
 import { ProfileSummary } from "../../components/profile-summary";
 import { SelectionBar, useSelection } from "../../components/selection";
@@ -30,6 +30,7 @@ import { block, unblock, useBlocked } from "../../lib/blocks";
 import { cheersByItem } from "../../lib/cheers";
 import { dueLabel, localToday, namesLine, personName } from "../../lib/format";
 import { goalProgress, pickGoal, toDoCount } from "../../lib/goal";
+import { peopleLabel } from "../../lib/hold-back";
 import { onRequestsChanged } from "../../lib/request-notices";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
 import { sparkFor, sparkLabel } from "../../lib/spark";
@@ -37,7 +38,7 @@ import { shownSymbol } from "../../lib/symbols";
 import { radius, space, useColors } from "../../lib/theme";
 import { deleteItem, notify, toggle, useHeld, useHidden } from "../../lib/ticks";
 import { markRead, useReadAtOpen } from "../../lib/unread";
-import { useSpace } from "../../lib/use-space";
+import { useVisibleSpace } from "../../lib/visible-spaces";
 
 export default function SpaceScreen() {
   const colors = useColors();
@@ -52,7 +53,10 @@ export default function SpaceScreen() {
   const today = localToday();
   const { data: session } = authClient.useSession();
   const userId = session?.user.id ?? "";
-  const { sync, view, pendingIds, connected, online, typing, error } = useSpace(id, userId);
+  const { sync, view, pendingIds, connected, online, typing, error, blocksKnown } = useVisibleSpace(
+    id,
+    userId,
+  );
   const { spaces, gone } = useSpaces();
   const summary = spaces?.find((s) => s.id === id);
   const name = view.name || summary?.name || "";
@@ -113,8 +117,9 @@ export default function SpaceScreen() {
   const readAt = useReadAtOpen(id, userId, view.seq > 0);
   const lastSeq = view.messages.at(-1)?.seq ?? 0;
   useEffect(() => {
-    if (view.seq > 0 && readAt.settled) markRead(id, lastSeq);
-  }, [id, lastSeq, view.seq, readAt.settled]);
+    // Not while we don't know who is blocked: the lines left out would be marked as read too.
+    if (view.seq > 0 && readAt.settled && blocksKnown) markRead(id, lastSeq);
+  }, [id, lastSeq, view.seq, readAt.settled, blocksKnown]);
   /** The person whose sheet is open (report, block, remove), and the message being reported if any. */
   const [person, setPerson] = useState<{ userId: string; messageId?: string } | null>(null);
   const [peopleOpen, setPeopleOpen] = useState(false);
@@ -201,6 +206,7 @@ export default function SpaceScreen() {
         ) : null
       }
       focusAdd={addFocus}
+      blocksKnown={blocksKnown}
       spaceName={name}
       today={today}
       view={view}
@@ -233,7 +239,7 @@ export default function SpaceScreen() {
       focusOnOpen={focusBox.current}
       header={wide ? undefined : itemsPanel}
       empty={
-        view.seq > 0 && members.length === 1 && members[0]?.userId === userId ? (
+        view.seq > 0 && blocksKnown && members.length === 1 && members[0]?.userId === userId ? (
           <EmptySpace
             wide={wide}
             hasItems={items.length > 0}
@@ -247,6 +253,7 @@ export default function SpaceScreen() {
       blocked={blocked}
       connected={connected}
       loaded={view.seq > 0}
+      blocksKnown={blocksKnown}
       typing={typing}
       onNudge={nudge}
       onReport={(m) => setPerson({ userId: m.authorId, messageId: m.id })}
@@ -257,18 +264,27 @@ export default function SpaceScreen() {
   );
 
   const problem = error?.reason ?? notice;
-  const errorBar = problem ? (
-    <Pressable
-      onPress={() => {
-        sync.dismissError();
-        setNotice("");
-      }}
-      accessibilityRole="button"
-      style={{ paddingVertical: space.sm, paddingHorizontal: space.lg, backgroundColor: colors.dangerBg }}
-    >
-      <ErrorText>{problem} Tap to dismiss.</ErrorText>
-    </Pressable>
-  ) : null;
+  const errorBar = (
+    <>
+      {blocksKnown ? null : (
+        <View style={{ paddingVertical: space.sm, paddingHorizontal: space.lg }}>
+          <BlockedNotice />
+        </View>
+      )}
+      {problem ? (
+        <Pressable
+          onPress={() => {
+            sync.dismissError();
+            setNotice("");
+          }}
+          accessibilityRole="button"
+          style={{ paddingVertical: space.sm, paddingHorizontal: space.lg, backgroundColor: colors.dangerBg }}
+        >
+          <ErrorText>{problem} Tap to dismiss.</ErrorText>
+        </Pressable>
+      ) : null}
+    </>
+  );
 
   const inviteSheet = (
     <InviteSheet
@@ -320,22 +336,26 @@ export default function SpaceScreen() {
       ) : null}
       {peopleOpen && !wide ? (
         <Sheet visible onClose={() => setPeopleOpen(false)} title="People" wide={false}>
-          <People
-            members={members}
-            online={online}
-            userId={userId}
-            spaceId={id}
-            ending={view.endings[userId] ?? ""}
-            onEnding={setEnding}
-            onInvite={() => {
-              setPeopleOpen(false);
-              setInviting(true);
-            }}
-            onPerson={(uid) => {
-              setPeopleOpen(false);
-              setPerson({ userId: uid });
-            }}
-          />
+          {blocksKnown ? (
+            <People
+              members={members}
+              online={online}
+              userId={userId}
+              spaceId={id}
+              ending={view.endings[userId] ?? ""}
+              onEnding={setEnding}
+              onInvite={() => {
+                setPeopleOpen(false);
+                setInviting(true);
+              }}
+              onPerson={(uid) => {
+                setPeopleOpen(false);
+                setPerson({ userId: uid });
+              }}
+            />
+          ) : (
+            <BlockedNotice />
+          )}
         </Sheet>
       ) : null}
       {settings ? (
@@ -448,7 +468,7 @@ export default function SpaceScreen() {
           {flame ? (
             <Text style={{ flexShrink: 0, fontSize: 17, fontWeight: "700", color: colors.ink }}>{flame}</Text>
           ) : null}
-          {faces.length ? (
+          {blocksKnown && faces.length ? (
             <View
               accessible
               accessibilityLabel={`${faces.length} ${faces.length === 1 ? "person" : "people"}: ${faces.map((m) => (m.userId === userId ? "You" : m.name)).join(", ")}`}
@@ -476,16 +496,18 @@ export default function SpaceScreen() {
             contentContainerStyle={{ paddingVertical: 22, paddingHorizontal: 26, gap: space.xl }}
           >
             {itemsPanel}
-            <People
-              members={members}
-              online={online}
-              userId={userId}
-              spaceId={id}
-              ending={view.endings[userId] ?? ""}
-              onEnding={setEnding}
-              onInvite={() => setInviting(true)}
-              onPerson={(uid) => setPerson({ userId: uid })}
-            />
+            {blocksKnown ? (
+              <People
+                members={members}
+                online={online}
+                userId={userId}
+                spaceId={id}
+                ending={view.endings[userId] ?? ""}
+                onEnding={setEnding}
+                onInvite={() => setInviting(true)}
+                onPerson={(uid) => setPerson({ userId: uid })}
+              />
+            ) : null}
           </ScrollView>
         </View>
         {sheets}
@@ -519,7 +541,7 @@ export default function SpaceScreen() {
           <Pressable
             onPress={() => setPeopleOpen(true)}
             accessibilityRole="button"
-            accessibilityLabel={`${name}, ${peopleDescription}. Open the people in this space.`}
+            accessibilityLabel={peopleLabel(name, peopleDescription, blocksKnown)}
             style={{ flex: 1, minWidth: 0, marginLeft: 10, minHeight: 44, justifyContent: "center" }}
           >
             <Text
@@ -535,10 +557,11 @@ export default function SpaceScreen() {
               {name || "Loading…"}
             </Text>
             <Text numberOfLines={1} style={{ fontSize: 14, color: colors.sub }}>
-              {namesLine(others.map((m) => m.name))}
+              {/* With other people held back this would say "Only you", which may be untrue. */}
+              {blocksKnown ? peopleDescription : ""}
               {flame ? (
                 <Text>
-                  {others.length ? ", " : ""}
+                  {blocksKnown && others.length ? ", " : ""}
                   {flame}
                 </Text>
               ) : null}
@@ -604,6 +627,8 @@ function finishedMeta(item: Item, today: string): string {
 
 /** The space's to-do list: the goal on top (wide screens), "To do", the rows, then "Add to this space". */
 function ItemsPanel(props: {
+  /** False while others' to-dos are held back: "Nothing here yet" would be untrue. */
+  blocksKnown: boolean;
   items: Item[];
   /** Finished today: they stay in the list under the open ones, with who cheered. */
   finishedToday: Item[];
@@ -663,7 +688,7 @@ function ItemsPanel(props: {
   const nothing = props.items.length + props.finishedToday.length + props.finished.length === 0;
   const body = (
     <>
-      {nothing ? (
+      {!props.blocksKnown ? null : nothing ? (
         <Text style={{ fontSize: 15, color: colors.sub, paddingVertical: space.sm }}>Nothing here yet.</Text>
       ) : props.items.length === 0 && props.finishedToday.length === 0 ? (
         <Text style={{ fontSize: 15, color: colors.sub, paddingVertical: space.sm }}>Nothing open.</Text>

@@ -764,3 +764,17 @@ export function UnreadDot() {
     />
   );
 }
+
+/**
+ * Shown while we don't know who the person blocked: other people are left out until we do. It says why, and
+ * what to do when the answer doesn't come.
+ */
+export function BlockedNotice() {
+  const colors = useColors();
+  return (
+    <Text style={{ fontSize: 14, color: colors.sub, lineHeight: 20 }}>
+      Other people are hidden while we check who you've blocked. If this stays, check your connection and open
+      the app again.
+    </Text>
+  );
+}

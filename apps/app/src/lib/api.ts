@@ -22,6 +22,9 @@ export function drawnFor(userId: string | undefined) {
   drawnForPerson = userId;
 }
 
+/** The person the screens were drawn for ("" when nobody is signed in). What is kept on the device for them is theirs alone. */
+export const drawnPerson = () => drawnForPerson ?? "";
+
 /** The same name for calls that don't go through `api()` (Better Auth's profile update), as fetch options. */
 export function asQuery(): { query: { as: string } } | undefined {
   return drawnForPerson === undefined ? undefined : { query: { as: drawnForPerson } };

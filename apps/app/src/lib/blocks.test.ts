@@ -2,8 +2,34 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("react-native", () => ({ AppState: { addEventListener: () => ({ remove: () => undefined }) } }));
 vi.mock("react", () => ({ useEffect: () => undefined, useSyncExternalStore: () => undefined }));
-const api = vi.hoisted(() => ({ listBlocks: vi.fn(), blockPerson: vi.fn(), unblockPerson: vi.fn() }));
+const api = vi.hoisted(() => ({
+  listBlocks: vi.fn(),
+  blockPerson: vi.fn(),
+  unblockPerson: vi.fn(),
+  drawnPerson: vi.fn(),
+}));
 vi.mock("./api", () => api);
+/** The device's small saved values, by key. */
+const saved = vi.hoisted(() => new Map<string, string>());
+const slowRead = vi.hoisted(() => ({
+  wait: null as Promise<void> | null,
+  failWrites: "" as "" | "throws" | "silent",
+}));
+vi.mock("./storage", () => ({
+  kvStorage: {
+    get: async (k: string) => {
+      const value = saved.get(k) ?? null;
+      await slowRead.wait;
+      return value;
+    },
+    set: async (k: string, v: string) => {
+      if (slowRead.failWrites === "throws") throw new Error("disk full");
+      if (slowRead.failWrites === "silent") return; // The web's storage doesn't say when it is full.
+      saved.set(k, v);
+    },
+    remove: async (k: string) => void saved.delete(k),
+  },
+}));
 
 import { block, blocksSnapshot, refreshBlocks, resetBlocks, retryBlocksNow, unblock } from "./blocks";
 
@@ -22,6 +48,9 @@ describe("the blocked list", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     for (const f of Object.values(api)) f.mockReset();
+    api.drawnPerson.mockReturnValue("maya");
+    saved.clear();
+    slowRead.wait = null;
     resetBlocks();
   });
   afterEach(() => {
@@ -100,5 +129,161 @@ describe("the blocked list", () => {
     retryBlocksNow();
     await vi.advanceTimersByTimeAsync(120_000);
     expect(api.listBlocks).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the list a block or unblock made after signing out from changing the next person's", async () => {
+    const slow = later<{ ok: true }>();
+    api.blockPerson.mockReturnValueOnce(slow.promise);
+    const blocking = block("jordan");
+    resetBlocks();
+    slow.resolve({ ok: true });
+    await blocking;
+    expect(blocksSnapshot().blocked.size).toBe(0);
+    expect(saved.size).toBe(0);
+    // Asked for again later, nothing was bumped: an answer already on its way for the next person still counts.
+    api.listBlocks.mockResolvedValueOnce(list());
+    await refreshBlocks();
+    expect(api.listBlocks).toHaveBeenCalledTimes(1);
+    expect(blocksSnapshot().loaded).toBe(true);
+
+    const slowUnblock = later<{ ok: true }>();
+    api.listBlocks.mockResolvedValueOnce(list("kim"));
+    resetBlocks();
+    await refreshBlocks();
+    api.unblockPerson.mockReturnValueOnce(slowUnblock.promise);
+    const unblocking = unblock("kim");
+    resetBlocks();
+    slowUnblock.resolve({ ok: true });
+    await unblocking;
+    expect(blocksSnapshot().blocked.size).toBe(0);
+    expect(blocksSnapshot().loaded).toBe(false);
+  });
+
+  it("drops a block that finishes after another person has signed in on the screens", async () => {
+    const slow = later<{ ok: true }>();
+    api.blockPerson.mockReturnValueOnce(slow.promise);
+    const blocking = block("jordan");
+    api.drawnPerson.mockReturnValue("sam");
+    slow.resolve({ ok: true });
+    await blocking;
+    expect(blocksSnapshot().blocked.size).toBe(0);
+  });
+});
+
+describe("the blocked list kept on the device", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    for (const f of Object.values(api)) f.mockReset();
+    api.drawnPerson.mockReturnValue("maya");
+    saved.clear();
+    slowRead.wait = null;
+    slowRead.failWrites = "";
+    resetBlocks();
+  });
+  afterEach(() => {
+    resetBlocks();
+    vi.useRealTimers();
+  });
+
+  it("counts as loaded at once, before the server answers, and holds only user IDs", async () => {
+    saved.set("blocks:maya", JSON.stringify(["jordan"]));
+    api.listBlocks.mockReturnValue(new Promise(() => undefined));
+    void refreshBlocks();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(blocksSnapshot().loaded).toBe(true);
+    expect([...blocksSnapshot().blocked]).toEqual(["jordan"]);
+  });
+
+  it("is replaced by the server's answer, and the answer is kept", async () => {
+    saved.set("blocks:maya", JSON.stringify(["jordan"]));
+    api.listBlocks.mockResolvedValueOnce(list("kim"));
+    await refreshBlocks();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([...blocksSnapshot().blocked]).toEqual(["kim"]);
+    expect(JSON.parse(saved.get("blocks:maya")!)).toEqual(["kim"]);
+  });
+
+  it("is not read after the server has answered", async () => {
+    saved.set("blocks:maya", JSON.stringify(["jordan"]));
+    const wait = later<void>();
+    slowRead.wait = wait.promise;
+    api.listBlocks.mockResolvedValueOnce(list("kim"));
+    await refreshBlocks();
+    wait.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([...blocksSnapshot().blocked]).toEqual(["kim"]);
+  });
+
+  it("is kept after a block and an unblock", async () => {
+    api.listBlocks.mockResolvedValueOnce(list("kim"));
+    await refreshBlocks();
+    api.blockPerson.mockResolvedValue({ ok: true });
+    api.unblockPerson.mockResolvedValue({ ok: true });
+    await block("jordan");
+    expect(JSON.parse(saved.get("blocks:maya")!).sort()).toEqual(["jordan", "kim"]);
+    await unblock("kim");
+    expect(JSON.parse(saved.get("blocks:maya")!)).toEqual(["jordan"]);
+  });
+
+  it("is removed, not left old, by a block made before the list is known", async () => {
+    saved.set("blocks:maya", JSON.stringify(["jordan", "kim"]));
+    api.blockPerson.mockResolvedValue({ ok: true });
+    await block("sam");
+    expect(saved.has("blocks:maya")).toBe(false);
+  });
+
+  it.each(["throws", "silent"] as const)("leaves no old list behind when saving fails (%s)", async (how) => {
+    saved.set("blocks:maya", JSON.stringify(["jordan"]));
+    api.listBlocks.mockResolvedValueOnce(list("kim"));
+    slowRead.failWrites = how;
+    await refreshBlocks();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(saved.has("blocks:maya")).toBe(false);
+  });
+
+  it("never applies to another person", async () => {
+    saved.set("blocks:maya", JSON.stringify(["jordan"]));
+    api.drawnPerson.mockReturnValue("sam");
+    api.listBlocks.mockReturnValue(new Promise(() => undefined));
+    void refreshBlocks();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(blocksSnapshot().loaded).toBe(false);
+    expect(blocksSnapshot().blocked.size).toBe(0);
+  });
+
+  it("is dropped when it is read after sign-out", async () => {
+    saved.set("blocks:maya", JSON.stringify(["jordan"]));
+    const wait = later<void>();
+    slowRead.wait = wait.promise;
+    api.listBlocks.mockReturnValue(new Promise(() => undefined));
+    void refreshBlocks();
+    resetBlocks();
+    wait.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(blocksSnapshot().loaded).toBe(false);
+    expect(blocksSnapshot().blocked.size).toBe(0);
+  });
+
+  it("is ignored when damaged, and the screens keep holding back", async () => {
+    for (const bad of ["{not json", JSON.stringify({ a: 1 }), JSON.stringify([1, 2])]) {
+      saved.set("blocks:maya", bad);
+      resetBlocks();
+      api.listBlocks.mockReturnValue(new Promise(() => undefined));
+      void refreshBlocks();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(blocksSnapshot().loaded).toBe(false);
+    }
+  });
+
+  it("still lets the app ask the server when it comes back", async () => {
+    saved.set("blocks:maya", JSON.stringify(["jordan"]));
+    api.listBlocks.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(list("kim"));
+    await refreshBlocks();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(blocksSnapshot().loaded).toBe(true);
+    retryBlocksNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.listBlocks).toHaveBeenCalledTimes(2);
+    expect([...blocksSnapshot().blocked]).toEqual(["kim"]);
   });
 });

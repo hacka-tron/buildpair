@@ -17,6 +17,18 @@ vi.mock("expo-sqlite", () => ({
   }),
 }));
 
+/** The browser's saved values: like the real thing, they are the object's own keys. */
+const pages: Record<string, string> = {};
+for (const [name, fn] of Object.entries({
+  getItem: (k: string) => pages[k] ?? null,
+  setItem: (k: string, v: string) => {
+    pages[k] = v;
+  },
+  removeItem: (k: string) => void delete pages[k],
+}))
+  Object.defineProperty(pages, name, { value: fn, enumerable: false });
+vi.stubGlobal("localStorage", pages);
+
 /** The browser's, the same. */
 await new Promise<void>((resolve) => {
   const req = indexedDB.open("buildpair", 1);
@@ -77,6 +89,29 @@ describe.each([
     expect(await spaceStorage.load("kai", "life")).toBeNull();
     expect(await spaceStorage.load("jordan", "life")).toEqual(jordan);
     expect((await spaceStorage.load("jordan", "work"))?.confirmed.name).toBe("Jordan's work");
+  });
+});
+
+describe.each([
+  ["phone", () => import("./storage")],
+  ["web", () => import("./storage.web")],
+])("the saved blocked list on the %s", (_name, load) => {
+  const key = (id: string) => `blocks:${id}`;
+  it("goes at sign-out, except for the person signed in by then, and at account deletion", async () => {
+    const { kvStorage, clearCopies, forgetPerson } = await load();
+    await kvStorage.set(key("maya"), '["a"]');
+    await kvStorage.set(key("jordan"), '["b"]');
+    await kvStorage.set("read:maya", "{}");
+    await clearCopies("jordan");
+    expect(await kvStorage.get(key("maya"))).toBeNull();
+    expect(await kvStorage.get(key("jordan"))).toBe('["b"]');
+    // Read positions are not part of this.
+    expect(await kvStorage.get("read:maya")).toBe("{}");
+    await clearCopies();
+    expect(await kvStorage.get(key("jordan"))).toBeNull();
+    await kvStorage.set(key("kim"), '["c"]');
+    await forgetPerson("kim");
+    expect(await kvStorage.get(key("kim"))).toBeNull();
   });
 });
 

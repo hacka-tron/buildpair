@@ -2,16 +2,18 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 import type { HoverState } from "../../components/kit";
-import { Avatar, Faces, Sheet, SpaceTile, Tag, UnreadDot } from "../../components/kit";
+import { Avatar, BlockedNotice, Faces, Sheet, SpaceTile, Tag, UnreadDot } from "../../components/kit";
 import { PageHeader, pageStyle, Shell, useWide } from "../../components/shell";
 import { Text } from "../../components/text";
 import { Button, ErrorText, Field } from "../../components/ui";
 import { authClient } from "../../lib/auth";
-import { useBlocked } from "../../lib/blocks";
+import { useBlockedState } from "../../lib/blocks";
 import { ago } from "../../lib/format";
-import { addSpace, refreshSpaces, useSpaces, useSpaceViews } from "../../lib/spaces";
+import { openSummary } from "../../lib/hold-back";
+import { addSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
 import { space, useColors } from "../../lib/theme";
 import { useUnread } from "../../lib/unread";
+import { useVisibleViews } from "../../lib/visible-spaces";
 
 export default function Spaces() {
   const colors = useColors();
@@ -21,9 +23,9 @@ export default function Spaces() {
   const userId = session?.user.id ?? "";
   const { spaces, error } = useSpaces();
   const ids = useMemo(() => (spaces ?? []).map((s) => s.id), [spaces]);
-  const views = useSpaceViews(ids, userId);
-  const blocked = useBlocked();
-  const unread = useUnread(ids, views, userId, blocked);
+  const views = useVisibleViews(ids, userId);
+  const { blocked, loaded: blocksKnown } = useBlockedState();
+  const unread = useUnread(ids, views, userId, blocked, blocksKnown);
   const [creating, setCreating] = useState(params.new === "1");
   const [refreshing, setRefreshing] = useState(false);
 
@@ -79,6 +81,7 @@ export default function Spaces() {
           }
         />
         <ErrorText>{error}</ErrorText>
+        {blocksKnown ? null : <BlockedNotice />}
         {spaces && spaces.length === 0 ? (
           <Text style={{ fontSize: 14, color: colors.sub, lineHeight: 20, marginTop: space.md }}>
             No spaces yet. Make one for something you're working on, then invite someone to keep you honest.
@@ -119,7 +122,7 @@ export default function Spaces() {
                 {unread.has(s.id) ? <UnreadDot /> : null}
               </View>
               <Text numberOfLines={1} style={{ fontSize: 13, color: colors.sub }}>
-                {summary(open.length, s.purpose)}
+                {openSummary(open.length, s.purpose, blocksKnown)}
               </Text>
               {people.length > 1 ? <Faces people={people} size={20} max={5} /> : null}
             </View>
@@ -136,11 +139,6 @@ export default function Spaces() {
       />
     </Shell>
   );
-}
-
-function summary(open: number, purpose: string) {
-  const left = open === 0 ? "Nothing open" : `${open} ${open === 1 ? "thing" : "things"} open`;
-  return `${left} · ${purpose}`;
 }
 
 function NewSpace({ visible, wide, onClose }: { visible: boolean; wide: boolean; onClose: () => void }) {

@@ -4,12 +4,13 @@ import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { currentPageState } from "../lib/accessibility";
 import { authClient } from "../lib/auth";
-import { useBlocked } from "../lib/blocks";
+import { useBlockedState } from "../lib/blocks";
 import { signOut } from "../lib/sign-out";
-import { useSpaces, useSpaceViews } from "../lib/spaces";
+import { useSpaces } from "../lib/spaces";
 import { space, useColors, WIDE } from "../lib/theme";
 import { dismiss, useNotice } from "../lib/ticks";
 import { useUnread } from "../lib/unread";
+import { useVisibleViews } from "../lib/visible-spaces";
 import { CommandPalette } from "./command-palette";
 import type { HoverState } from "./kit";
 import { Avatar, Icon, type IconName, SpaceTile, UnreadDot, Wordmark } from "./kit";
@@ -222,8 +223,9 @@ function Sidebar({ active }: { active: Section }) {
   const { spaces } = useSpaces();
   const { data: session } = authClient.useSession();
   const ids = useMemo(() => (spaces ?? []).map((s) => s.id), [spaces]);
-  const views = useSpaceViews(ids, session?.user.id ?? "");
-  const unread = useUnread(ids, views, session?.user.id ?? "", useBlocked());
+  const views = useVisibleViews(ids, session?.user.id ?? "");
+  const { blocked, loaded: blocksKnown } = useBlockedState();
+  const unread = useUnread(ids, views, session?.user.id ?? "", blocked, blocksKnown);
   const activeSpace = typeof active === "object" ? active.spaceId : null;
   const name = session?.user.name || session?.user.email || "";
   return (
