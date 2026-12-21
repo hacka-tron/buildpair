@@ -49,7 +49,7 @@ import { nudgeFor } from "../../lib/supporting";
 import { colors, radius, space } from "../../lib/theme";
 import { deleteItem, notify, toggle, useHeld, useHidden } from "../../lib/ticks";
 import { markRead, useReadPositions } from "../../lib/unread";
-import { useSpace } from "../../lib/use-space";
+import { onRequestsChanged, useSpace } from "../../lib/use-space";
 
 export default function SpaceScreen() {
   const {
@@ -228,7 +228,6 @@ export default function SpaceScreen() {
       spaceId={id}
       spaceName={name}
       isOwner={isOwner}
-      waiting={waiting}
       visible={inviting}
       wide={wide}
       onClose={() => setInviting(false)}
@@ -1619,8 +1618,6 @@ function InviteSheet(props: {
   spaceId: string;
   spaceName: string;
   isOwner: boolean;
-  /** How many are waiting, from the Spaces list. When it changes the list below is read again. */
-  waiting: number;
   visible: boolean;
   wide: boolean;
   onClose: () => void;
@@ -1631,15 +1628,22 @@ function InviteSheet(props: {
   const [copied, setCopied] = useState(false);
   const [requests, setRequests] = useState<JoinRequest[]>([]);
   const [answering, setAnswering] = useState("");
-  const { spaceId, isOwner, visible, waiting } = props;
-  // `waiting` is a trigger only: a new request or an answer on another device moves it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
+  const { spaceId, isOwner, visible } = props;
+  // Read when the sheet opens, and again on every notice for this space (or after a reconnect, which names none).
   useEffect(() => {
     if (!visible || !isOwner) return;
-    listRequests(spaceId)
-      .then((r) => setRequests(r.requests))
-      .catch((e: Error) => setError(e.message));
-  }, [spaceId, isOwner, visible, waiting]);
+    const load = () =>
+      listRequests(spaceId)
+        .then((r) => setRequests(r.requests))
+        .catch((e: Error) => setError(e.message));
+    load();
+    const off = onRequestsChanged((id) => {
+      if (!id || id === spaceId) load();
+    });
+    return () => {
+      off();
+    };
+  }, [spaceId, isOwner, visible]);
   const make = async () => {
     setBusy(true);
     setError("");

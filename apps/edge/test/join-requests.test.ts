@@ -87,10 +87,10 @@ describe("joining by request", () => {
     const { env } = await import("cloudflare:test");
     // A trigger marks the account as being deleted the moment the membership is written.
     await env.DB.prepare(
-      "CREATE TRIGGER IF NOT EXISTS vanish AFTER INSERT ON memberships WHEN NEW.role = 'supporter' BEGIN INSERT OR IGNORE INTO account_erasures (user_id, started_at) VALUES (NEW.user_id, 0); END",
+      "CREATE TRIGGER IF NOT EXISTS vanish AFTER INSERT ON memberships WHEN NEW.role = 'supporter' BEGIN INSERT OR IGNORE INTO account_erasures (user_id, started_at) VALUES (NEW.user_id, CAST(strftime('%s','now') AS INTEGER) * 1000); END",
     ).run();
     try {
-      expect((await maya.post(`/spaces/${spaceId}/requests/${jordanId}/approve`)).status).toBe(200);
+      expect((await maya.post(`/spaces/${spaceId}/requests/${jordanId}/approve`)).status).toBe(409);
     } finally {
       await env.DB.prepare("DROP TRIGGER IF EXISTS vanish").run();
     }
@@ -303,13 +303,13 @@ describe("joining by request", () => {
       expect(await requests(maya, spaceId)).toEqual([]);
     });
 
-    it("doesn't put an approval back for an account that is going away", async () => {
+    it("keeps the request, and says why, for an account that is going away", async () => {
       const { maya, spaceId, token } = await setup();
       const jordan = await signIn(`jordan-${newId()}@example.com`);
       const jordanId = await idOf(jordan);
       await jordan.post(`/invites/${token}/accept`);
-      await env.DB.prepare("INSERT INTO account_erasures (user_id, started_at) VALUES (?, 0)")
-        .bind(jordanId)
+      await env.DB.prepare("INSERT INTO account_erasures (user_id, started_at) VALUES (?, ?)")
+        .bind(jordanId, Date.now())
         .run();
       await withRoom(
         {
@@ -318,10 +318,12 @@ describe("joining by request", () => {
           },
         },
         async () => {
-          await maya.post(`/spaces/${spaceId}/requests/${jordanId}/approve`);
+          expect((await maya.post(`/spaces/${spaceId}/requests/${jordanId}/approve`)).status).toBe(409);
         },
       );
-      expect(await requests(maya, spaceId)).toEqual([]);
+      // They are deleting their account but it is still there: the request waits, and nobody is let in.
+      expect((await requests(maya, spaceId)).map((r) => r.userId)).toEqual([jordanId]);
+      expect(await status(jordan, spaceId)).toBe(404);
     });
 
     it("lets the room refuse the last step of an approval that a removal got ahead of", async () => {
@@ -386,8 +388,8 @@ describe("joining by request", () => {
               real as never as { removeMember: (...a: never[]) => Promise<unknown> }
             ).removeMember(...args);
             await maya.post(`/spaces/${spaceId}/requests/${jordanId}/approve`);
-            await env.DB.prepare("INSERT INTO account_erasures (user_id, started_at) VALUES (?, 0)")
-              .bind(jordanId)
+            await env.DB.prepare("INSERT INTO account_erasures (user_id, started_at) VALUES (?, ?)")
+              .bind(jordanId, Date.now())
               .run();
             return result;
           },

@@ -11,6 +11,8 @@ let error = "";
 /** Spaces that were deleted (or that you were removed from) since the list loaded. */
 let gone: string[] = [];
 let loading: Promise<void> | null = null;
+/** A notice came in while a load was running: that load may have missed it, so one more follows. */
+let reloadAfter = false;
 /** Whose spaces these are, and a counter that makes answers for an earlier person get ignored. */
 let owner = "";
 let generation = 0;
@@ -38,15 +40,24 @@ export function refreshSpaces(): Promise<void> {
     .finally(() => {
       if (loading === request) loading = null;
       emit();
+      // Once only: the flag is cleared before the extra load starts, so a notice during it queues one more
+      // at most, and nothing loops.
+      if (reloadAfter && mine === generation) {
+        reloadAfter = false;
+        void refreshSpaces();
+      }
     });
   loading = request;
   return request;
 }
 
 // The owner's waiting counts live in this list, so a notice from the inbox reloads it.
-onRequestsChanged(() => {
-  if (spaces !== null) void refreshSpaces();
-});
+export function reloadForNotice() {
+  if (spaces === null) return;
+  if (loading) reloadAfter = true;
+  else void refreshSpaces();
+}
+onRequestsChanged(reloadForNotice);
 
 export async function addSpace(name: string, purpose: string): Promise<SpaceSummary> {
   const created = await createSpace(name, purpose);
@@ -89,6 +100,7 @@ export function resetSpaces() {
 function clear() {
   generation += 1;
   loading = null;
+  reloadAfter = false;
   owner = "";
   spaces = null;
   error = "";

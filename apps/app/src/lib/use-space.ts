@@ -6,14 +6,17 @@ import { connectReads, mergeReads } from "./unread";
 
 const syncs = new Map<string, SpaceSync>();
 
-const requestListeners = new Set<() => void>();
-/** Runs `fn` when the inbox says someone's waiting to join changed, and after every (re)connect. */
-export function onRequestsChanged(fn: () => void) {
+const requestListeners = new Set<(spaceId?: string) => void>();
+/**
+ * Runs `fn` when the inbox says who's waiting to join a space changed (with its ID), and after every
+ * (re)connect (with none, since any may have changed).
+ */
+export function onRequestsChanged(fn: (spaceId?: string) => void) {
   requestListeners.add(fn);
   return () => requestListeners.delete(fn);
 }
-const requestsChanged = () => {
-  for (const fn of requestListeners) fn();
+const requestsChanged = (spaceId?: string) => {
+  for (const fn of requestListeners) fn(spaceId);
 };
 
 /** One SpaceSync per space per signed-in person, kept for the app's lifetime so reopening is instant. */

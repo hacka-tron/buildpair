@@ -1,7 +1,64 @@
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, gt, ne } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import { accountErasures, invites, joinRequests, memberships, pastMemberships, spaces } from "./db/schema";
+import {
+  accountErasures,
+  invites,
+  joinRequests,
+  memberships,
+  pastMemberships,
+  spaces,
+  user,
+} from "./db/schema";
 import type { Env } from "./env";
+
+/** How long the mark "this account is being deleted" counts. A deletion that was cut off stops mattering after this. */
+export const ERASURE_FRESH_MS = 15 * 60_000;
+
+/** Tells the owner's devices that this space's waiting list changed. Best-effort: a missed notice only means the count is right at the next reload. */
+export async function tellOwner(env: Env, spaceId: string) {
+  try {
+    const owner = await drizzle(env.DB)
+      .select({ id: spaces.ownerId })
+      .from(spaces)
+      .where(eq(spaces.id, spaceId))
+      .get();
+    if (owner) await env.USER_HUB.get(env.USER_HUB.idFromName(owner.id)).requestsChanged(spaceId);
+  } catch {
+    // Nothing to do: see above.
+  }
+}
+
+/**
+ * Whether this account is being deleted right now (a mark under 15 minutes old) or is gone. The one rule for
+ * every reader of the mark. An older mark is a deletion that was cut off or failed, and counts for nothing.
+ */
+export async function accountGoing(env: Env, id: string) {
+  return !(await accountExists(env, id)) || (await deletionMarked(env, id));
+}
+
+/** The account is there but a deletion is under way: it can't be let in anywhere now. */
+export async function deletingNow(env: Env, id: string) {
+  return (await accountExists(env, id)) && (await deletionMarked(env, id));
+}
+
+export async function accountExists(env: Env, id: string) {
+  return Boolean(await drizzle(env.DB).select({ id: user.id }).from(user).where(eq(user.id, id)).get());
+}
+
+async function deletionMarked(env: Env, id: string) {
+  return Boolean(
+    await drizzle(env.DB)
+      .select({ id: accountErasures.userId })
+      .from(accountErasures)
+      .where(
+        and(
+          eq(accountErasures.userId, id),
+          gt(accountErasures.startedAt, new Date(Date.now() - ERASURE_FRESH_MS)),
+        ),
+      )
+      .get(),
+  );
+}
 
 /**
  * Removes everything a person made, just before their account row is deleted (which also removes their
@@ -10,25 +67,22 @@ import type { Env } from "./env";
  * fails the account stays and deleting again finishes the job.
  */
 export async function eraseAccount(env: Env, userId: string): Promise<void> {
-  try {
-    await erase(env, userId);
-  } catch (e) {
-    // The account stays, so the mark that it was going away must not: it would turn away every approval for
-    // them. Deleting again puts it back.
-    await drizzle(env.DB)
-      .delete(accountErasures)
-      .where(eq(accountErasures.userId, userId))
-      .catch(() => undefined);
-    throw e;
-  }
-}
-
-async function erase(env: Env, userId: string): Promise<void> {
   const db = drizzle(env.DB);
   const room = (id: string) => env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(id));
-  // First, so a join approved at this moment can tell and undo itself. Removed with the account row.
-  await db.insert(accountErasures).values({ userId, startedAt: new Date() }).onConflictDoNothing();
+  // First, so a join approved at this moment can tell and undo itself. Starting again refreshes it, and it
+  // is removed with the account row. If this run fails or is cut off, the mark just goes stale (see above).
+  await db
+    .insert(accountErasures)
+    .values({ userId, startedAt: new Date() })
+    .onConflictDoUpdate({ target: accountErasures.userId, set: { startedAt: new Date() } });
+  // Owners waiting on this person's request hear it's gone.
+  const waitingOn = await db
+    .select({ spaceId: joinRequests.spaceId })
+    .from(joinRequests)
+    .where(eq(joinRequests.userId, userId))
+    .all();
   await db.delete(joinRequests).where(eq(joinRequests.userId, userId));
+  for (const { spaceId } of waitingOn) await tellOwner(env, spaceId);
   const joined = await db
     .select({ spaceId: memberships.spaceId })
     .from(memberships)
