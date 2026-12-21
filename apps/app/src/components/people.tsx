@@ -21,6 +21,8 @@ export interface PeopleView {
   loading: boolean;
   /** Everything has loaded, so "nothing new" is true rather than a guess. */
   settled: boolean;
+  /** Alone only because everyone else is blocked: they are still in your spaces, so it never says nobody is. */
+  onlyBlocked?: boolean;
   /** We don't know who is blocked, so other people are left out: the column says why. */
   held?: boolean;
 }
@@ -41,7 +43,7 @@ export function PeopleColumn(props: {
   onActivity: () => void;
 }) {
   const colors = useColors();
-  const { notes, quiet, alone, noSpaces, loading, settled, held } = props.people;
+  const { notes, quiet, alone, noSpaces, loading, settled, held, onlyBlocked } = props.people;
   const showQuiet = props.withQuiet !== false;
   const empty = notes.length === 0 && (!showQuiet || quiet.length === 0);
   return (
@@ -58,7 +60,9 @@ export function PeopleColumn(props: {
         ) : null
       ) : alone ? (
         <Panel>
-          <Text style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>Nobody here yet</Text>
+          {onlyBlocked ? null : (
+            <Text style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>Nobody here yet</Text>
+          )}
           <Text style={{ fontSize: 15, lineHeight: 21, color: colors.sub }}>
             {noSpaces
               ? "Make a space, then invite someone to it. What your people say will show up here."

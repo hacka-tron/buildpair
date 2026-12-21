@@ -120,6 +120,7 @@ function Today() {
       notes: recentWords(list, views, userId, blocked),
       quiet: quietPeople(list, views, userId, blocked),
       alone: !loading && others === 0,
+      onlyBlocked: others === 0 && othersIn(list, views, userId, new Set()) > 0,
       noSpaces: spaces !== null && list.length === 0,
       loading,
       // Only now may the column say there is nothing new: every space has loaded.
