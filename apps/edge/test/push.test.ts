@@ -288,6 +288,7 @@ describe("a due reminder, pushed", () => {
     await subscribe(jordan, theirs);
     await join(maya.client, jordan.client, home);
     // Jordan's request told Maya's browsers too. This is about the reminder.
+    await work(maya);
     hits.length = 0;
     await goTo(maya, "2027-01-04T19:30:00Z");
     expect(hits.map((h) => h.endpoint).sort()).toEqual([mine.endpoint, other.endpoint].sort());
@@ -426,6 +427,74 @@ describe("what the push service answers", () => {
     },
   );
 
+  describe("a browser that is refused for good", () => {
+    const tell = (who: Person, n: number) =>
+      runInDurableObject(who.hub, async (h) => {
+        const { push } = h as unknown as { push: { send: (m: object, ttl: number) => Promise<void> } };
+        await push.send(
+          { k: "reminder", title: "Reminder", body: `n${n}`, tag: `t${n}`, spaceId: "x", itemId: `i${n}` },
+          3600,
+        );
+      });
+
+    it("is taken off after three refusals in a row, with what waits for it", async () => {
+      pushService(() => 403);
+      const { maya } = await reminded();
+      for (const n of [1, 2]) {
+        await tell(maya, n);
+        await work(maya);
+        expect(await sql(maya, "SELECT never FROM push_subs")).toEqual([{ never: n }]);
+      }
+      await tell(maya, 3);
+      await work(maya);
+      expect(await sql(maya, "SELECT * FROM push_subs")).toEqual([]);
+      expect(await sql(maya, "SELECT * FROM push_jobs")).toEqual([]);
+    });
+
+    it("works on a hub whose browsers were saved before the count existed", async () => {
+      pushService(() => 403);
+      const { maya, mine } = await reminded();
+      await runInDurableObject(maya.hub, (_h, state) => {
+        const q = state.storage.sql;
+        q.exec("ALTER TABLE push_subs DROP COLUMN never");
+        (_h as unknown as { push: { tables(): void } }).push.tables();
+      });
+      expect(await sql(maya, "SELECT endpoint, never FROM push_subs")).toEqual([
+        { endpoint: mine.endpoint, never: 0 },
+      ]);
+    });
+
+    it("starts counting again after a success", async () => {
+      let status = 400;
+      pushService(() => status);
+      const { maya } = await reminded();
+      for (const n of [1, 2]) {
+        await tell(maya, n);
+        await work(maya);
+      }
+      status = 201;
+      await tell(maya, 3);
+      await work(maya);
+      expect(await sql(maya, "SELECT never FROM push_subs")).toEqual([{ never: 0 }]);
+      status = 307;
+      for (const n of [4, 5]) {
+        await tell(maya, n);
+        await work(maya);
+      }
+      expect(await sql(maya, "SELECT never FROM push_subs")).toEqual([{ never: 2 }]);
+    });
+
+    it("is not counted for a service that is only down", async () => {
+      pushService(() => 503);
+      const { maya } = await reminded();
+      for (const n of [1, 2, 3, 4]) {
+        await tell(maya, n);
+        await work(maya);
+      }
+      expect(await sql(maya, "SELECT never FROM push_subs")).toEqual([{ never: 0 }]);
+    });
+  });
+
   it("is not sent to a browser taken off while it waited", async () => {
     const hits = pushService(() => 503);
     const { maya, mine } = await reminded();
@@ -543,6 +612,7 @@ describe("a join request, pushed", () => {
     const { maya, home, mine, token } = await owned();
     const jordan = await person("jordan");
     await jordan.client.post(`/invites/${token}/accept`);
+    await work(maya);
     expect(hits).toHaveLength(1);
     expect(await said(mine, hits[0]!)).toEqual({
       k: "request",
@@ -562,6 +632,7 @@ describe("a join request, pushed", () => {
     const samBrowser = await browser();
     await subscribe(sam, samBrowser);
     await join(maya.client, sam.client, home);
+    await work(maya);
     // Sam's request was told an hour ago, as far as the hub is concerned.
     vi.setSystemTime(Date.now() + REQUEST_AGAIN_MS + 1000);
     hits.length = 0;
@@ -571,6 +642,7 @@ describe("a join request, pushed", () => {
     // Sam owns a space of their own and has a browser too.
     await spaceOf(sam, "Sam's");
     await jordan.client.post(`/invites/${token}/accept`);
+    await work(maya);
     expect(hits.map((h) => h.endpoint)).toEqual([mine.endpoint]);
   });
 
@@ -582,9 +654,11 @@ describe("a join request, pushed", () => {
     await jordan.client.post(`/invites/${token}/accept`);
     await jordan.client.post(`/invites/${token}/accept`);
     await priya.client.post(`/invites/${token}/accept`);
+    await work(maya);
     expect(to(hits, mine)).toHaveLength(1);
     vi.setSystemTime(Date.now() + REQUEST_AGAIN_MS + 1000);
     await jordan.client.post(`/invites/${token}/accept`);
+    await work(maya);
     expect(to(hits, mine)).toHaveLength(2);
     expect(await sql(maya, "SELECT * FROM push_asked")).toHaveLength(1);
   });
@@ -600,12 +674,46 @@ describe("a join request, pushed", () => {
   });
 
   it("does not wait for the push service, and a push that fails is no trouble for the person asking", async () => {
-    pushService(() => 503);
+    // A service that takes three seconds to answer, and then refuses.
+    const real = globalThis.fetch;
+    let reached = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (!String(input).startsWith("https://fcm.googleapis.com/")) return real(input, init);
+      reached++;
+      await new Promise((r) => setTimeout(r, 3000));
+      return new Response(null, { status: 503 });
+    });
     const { token, maya } = await owned();
     const jordan = await person("jordan");
+    const started = performance.now();
     const res = await jordan.client.post(`/invites/${token}/accept`);
     expect(res.status).toBe(200);
-    expect(await alarmAt(maya)).not.toBeNull();
+    expect(performance.now() - started).toBeLessThan(1500);
+    // Queued, not sent, and an alarm that is due now will send it.
+    expect(reached).toBe(0);
+    expect(await sql(maya, "SELECT * FROM push_jobs")).toHaveLength(1);
+    expect((await alarmAt(maya)) ?? Infinity).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("holds an alarm for a message that is being sent, so an object evicted mid-send still tries again", async () => {
+    const real = globalThis.fetch;
+    let during: { alarm: number | null; at: number } | null = null;
+    let peek: () => Promise<number | null> = async () => null;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (!String(input).startsWith("https://fcm.googleapis.com/")) return real(input, init);
+      during = { alarm: await peek(), at: Date.now() };
+      return new Response(null, { status: 201 });
+    });
+    const { token, maya } = await owned();
+    const jordan = await person("jordan");
+    await jordan.client.post(`/invites/${token}/accept`);
+    await runInDurableObject(maya.hub, (_h, state) => {
+      peek = () => state.storage.getAlarm();
+    });
+    await runDurableObjectAlarm(maya.hub);
+    // While the request was out, the message was leased and an alarm waited for when the lease ends.
+    expect(during).not.toBeNull();
+    expect(during!.alarm).toBeGreaterThan(during!.at);
   });
 });
 

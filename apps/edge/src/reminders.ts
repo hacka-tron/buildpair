@@ -15,6 +15,10 @@ export const REMINDER_CHECK_MS = 86_400_000;
 export const REMINDER_WAIT_MS = 86_400_000;
 /** News from a space is gathered this long, so several changes ask the room once. */
 const SOON_MS = 1000;
+/** A device's clock may be this far ahead before it counts as wrong. */
+const CLOCK_SLACK_MS = 300_000;
+/** How long the time of the newest choice for an item is kept. */
+const MADE_KEPT_MS = 30 * 86_400_000;
 /** After this many failed tries, about a day of them, a reminder is only checked once a day. */
 const MAX_TRIES = 150;
 /** The wait after failed try number `tries`: 15 seconds, doubling, at most ten minutes, and later a day. */
@@ -101,6 +105,11 @@ export class ReminderAgenda {
       -- Goes up with every change here, so an answer from a room that was asked before it is not used.
       rev INTEGER NOT NULL DEFAULT 0
     )`);
+    // The device time of the newest choice received for an item, kept after a removal too, so an older choice
+    // that arrives later (a device that was offline) can't undo it. Only device times are ever compared here.
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS reminder_made (item_id TEXT PRIMARY KEY, made INTEGER NOT NULL, got INTEGER NOT NULL)",
+    );
   }
 
   /** False on a hub nobody has connected to since reminders exist, and on one that counts password tries. */
@@ -137,7 +146,29 @@ export class ReminderAgenda {
     let count = sql.exec<{ n: number }>("SELECT count(*) AS n FROM reminders").one().n;
     const saved: Reminders = {};
     const full: string[] = [];
+    // Old stamps go, so the table only holds what could still be overtaken.
+    sql.exec("DELETE FROM reminder_made WHERE got < ?", now - MADE_KEPT_MS);
     for (const [itemId, s] of Object.entries(msg.set)) {
+      const made = Date.parse(s.at);
+      const newest = sql
+        .exec<{ made: number }>("SELECT made FROM reminder_made WHERE item_id = ?", itemId)
+        .toArray()[0]?.made;
+      if (newest !== undefined && made < newest) {
+        // An older choice than the one held: it loses, and the device is told what stands.
+        const stands = sql
+          .exec<{ choice: ReminderChoice }>("SELECT choice FROM reminders WHERE item_id = ?", itemId)
+          .toArray()[0]?.choice;
+        saved[itemId] = stands ?? null;
+        continue;
+      }
+      // A clock that is far ahead can't hold the stamp for long: it is kept as at most a few minutes ahead.
+      const stamp = () =>
+        sql.exec(
+          "INSERT OR REPLACE INTO reminder_made (item_id, made, got) VALUES (?, ?, ?)",
+          itemId,
+          Math.min(made, now + CLOCK_SLACK_MS),
+          now,
+        );
       const had = sql
         .exec<{ space_id: string; seen: number }>(
           "SELECT space_id, seen FROM reminders WHERE item_id = ?",
@@ -145,6 +176,7 @@ export class ReminderAgenda {
         )
         .toArray()[0];
       if (!s.remind) {
+        stamp();
         if (had) count--;
         sql.exec("DELETE FROM reminders WHERE item_id = ?", itemId);
         saved[itemId] = null;
@@ -154,6 +186,7 @@ export class ReminderAgenda {
         full.push(itemId);
         continue;
       }
+      stamp();
       if (!had) count++;
       // `done` is kept, so sending the same choice again can't show the same reminder twice.
       sql.exec(
@@ -216,6 +249,7 @@ export class ReminderAgenda {
   /** The account is being deleted. */
   async erase(): Promise<void> {
     this.ctx.storage.sql.exec("DELETE FROM reminders");
+    this.ctx.storage.sql.exec("DELETE FROM reminder_made");
     this.ctx.storage.sql.exec("DELETE FROM person");
   }
 

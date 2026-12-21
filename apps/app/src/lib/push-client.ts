@@ -130,6 +130,28 @@ export function createPush(env: PushEnv) {
     if (mine !== turn) return;
     const who = await env.owner.get();
     if (sub && who === userId) {
+      const wanted = keyBytes(k);
+      if (!madeFor(sub, wanted)) {
+        // The server's key changed since: the old subscription can never be sent to. Permission is still
+        // granted (a subscription was found), so it is made again for the new key without asking anything.
+        const old = sub.endpoint;
+        await sub.unsubscribe().catch(() => false);
+        void env
+          .api("/me/push/remove", { method: "POST", as: userId, body: { endpoint: old } })
+          .catch(() => undefined);
+        try {
+          const fresh = await (await env.register()).pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: wanted,
+          });
+          await save(userId, fresh);
+        } catch {
+          if (mine === turn) set({ kind: "off" });
+          return;
+        }
+        if (mine === turn) set({ kind: "on" });
+        return;
+      }
       set({ kind: "on" });
       // The server may have lost it (a new hub, a key that changed): saying it again puts it back.
       void save(userId, sub).catch(() => undefined);
@@ -141,8 +163,13 @@ export function createPush(env: PushEnv) {
   /** Someone else is signed in now, or the app has just started: a subscription that belongs to another person goes. */
   async function reconcile(userId: string): Promise<void> {
     const who = await env.owner.get();
-    if (who && who !== userId) {
-      await (await current())?.unsubscribe().catch(() => false);
+    const sub = await current();
+    // A subscription that isn't known to be this person's goes, including one nobody is recorded for. When the
+    // browser can't take it off, the record stays, so this is tried again the next time.
+    if (sub && who !== userId) {
+      const gone = await sub.unsubscribe().catch(() => false);
+      if (gone && who) await env.owner.clear();
+    } else if (!sub && who && who !== userId) {
       await env.owner.clear();
     }
     await refresh(userId);
@@ -176,17 +203,25 @@ export function createPush(env: PushEnv) {
       } catch {
         return done({ kind: "off", error: words.service });
       }
+      // The record comes before the server's list, so a failure between them leaves a subscription that is
+      // known to be this person's (and is taken off at the next start if need be), never one with no owner.
+      await env.owner.set(userId);
       try {
         await save(userId, sub);
       } catch (e) {
-        await sub.unsubscribe().catch(() => false);
+        if (
+          await sub.unsubscribe().then(
+            (r) => r,
+            () => false,
+          )
+        )
+          await env.owner.clear();
         const status = (e as { status?: number }).status;
         return done({
           kind: "off",
           error: status === 0 ? words.offline : status === 400 ? words.refused : words.failed,
         });
       }
-      await env.owner.set(userId);
       done({ kind: "on" });
     } catch {
       done({ error: words.failed });
@@ -210,8 +245,14 @@ export function createPush(env: PushEnv) {
     const who = userId ?? (await env.owner.get()) ?? undefined;
     if (!sub) return env.owner.clear();
     const endpoint = sub.endpoint;
-    await sub.unsubscribe().catch(() => false);
-    await env.owner.clear();
+    // If the browser can't take it off, who it belongs to is kept, so the next start tries again.
+    if (
+      await sub.unsubscribe().then(
+        (r) => r,
+        () => false,
+      )
+    )
+      await env.owner.clear();
     const told = env.api("/me/push/remove", {
       method: "POST",
       body: { endpoint },

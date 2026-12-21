@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   b64u,
   encryptPush,
-  type Keys,
   loadVapid,
   MAX_PLAINTEXT,
   pushAddress,

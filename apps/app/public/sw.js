@@ -5,6 +5,18 @@
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
+/**
+ * Chrome, Edge and the other Chromium browsers let a push show nothing when a tab is in view. Safari and Firefox
+ * count a push that shows nothing against the site and, in Safari, end the subscription after a few. So only
+ * Chromium is trusted with that. It says so itself, in `userAgentData` or, older, in its name.
+ */
+function chromium() {
+  const nav = self.navigator || {};
+  const brands = nav.userAgentData?.brands || [];
+  if (brands.some((b) => /^Chromium$/i.test(b.brand))) return true;
+  return /\b(Chrome|Chromium)\//.test(nav.userAgent || "") && !/\b(CriOS|FxiOS)\//.test(nav.userAgent || "");
+}
+
 const ID = /^[0-9A-Za-z]{1,40}$/;
 const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
 
@@ -38,8 +50,9 @@ self.addEventListener("push", (event) => event.waitUntil(onPush(event)));
 async function onPush(event) {
   const message = read(event);
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-  // A Buildpair tab in view already shows it inside the app, so no notification shows on top of it.
-  if (windows.some((w) => w.visibilityState === "visible")) return;
+  // A Buildpair tab in view already shows it inside the app, so in Chromium no notification shows on top of it.
+  // Elsewhere it shows anyway (and the tab is told, below, so it doesn't show it too).
+  if (chromium() && windows.some((w) => w.visibilityState === "visible")) return;
   // Every push shows something (Safari allows nothing else), so one we can't read still says so.
   const d = message || {
     kind: "reminder",
@@ -54,7 +67,8 @@ async function onPush(event) {
     tag: d.tag,
     data: message ? { kind: d.kind, spaceId: d.spaceId, itemId: d.itemId } : { kind: "other" },
   });
-  // Tabs that are hidden would show the reminder later, when they come back into view. It has been shown.
+  // Tabs that are hidden would show the reminder later, when they come back into view, and one in view would
+  // show it now. It has been shown.
   if (message && d.kind === "reminder")
     for (const w of windows) w.postMessage({ t: "notified", spaceId: d.spaceId, itemId: d.itemId });
 }

@@ -526,6 +526,68 @@ describe("a reminder when things go wrong", () => {
     expect(phone.due()).toBe(0);
   });
 
+  it("keeps the newest choice by the device's own time, whatever order they arrive in", async () => {
+    const { maya, home, phone, itemId } = await setup("at");
+    // Seconds apart, all within the few minutes a clock may be ahead.
+    const base = Date.now() + 1000;
+    const t = (n: number) => new Date(base + n * 1000);
+    // 10 seconds in: "30 minutes before" arrives and is acknowledged.
+    await phone.set(home, itemId, "30m", t(10));
+    expect((await rows(maya))[0]).toMatchObject({ choice: "30m" });
+    // An older one (made 5 seconds in on a device that was offline) arrives later: it loses, and is told what stands.
+    const before = phone.received.length;
+    phone.send({
+      t: "remind",
+      zone: NY,
+      set: { [itemId]: { spaceId: home, remind: "1d", at: t(5).toISOString() } },
+    });
+    await vi.waitFor(() => {
+      if (!phone.received.slice(before).some((m) => m.t === "reminders" && m.reminders[itemId] === "30m"))
+        throw new Error("not told what stands");
+    });
+    expect((await rows(maya))[0]).toMatchObject({ choice: "30m" });
+    // An older removal loses too.
+    const again = phone.received.length;
+    phone.send({
+      t: "remind",
+      zone: NY,
+      set: { [itemId]: { spaceId: home, remind: null, at: t(6).toISOString() } },
+    });
+    await vi.waitFor(() => {
+      if (!phone.received.slice(again).some((m) => m.t === "reminders" && m.reminders[itemId] === "30m"))
+        throw new Error("not told what stands");
+    });
+    expect(await rows(maya)).toHaveLength(1);
+    // A newer removal wins, and an older choice can't bring the reminder back afterwards.
+    await phone.set(home, itemId, null, t(20));
+    expect(await rows(maya)).toHaveLength(0);
+    const last = phone.received.length;
+    phone.send({
+      t: "remind",
+      zone: NY,
+      set: { [itemId]: { spaceId: home, remind: "at", at: t(15).toISOString() } },
+    });
+    await vi.waitFor(() => {
+      if (!phone.received.slice(last).some((m) => m.t === "reminders" && m.reminders[itemId] === null))
+        throw new Error("not told what stands");
+    });
+    expect(await rows(maya)).toHaveLength(0);
+    // The same time counts as newer (the same device sending again), and a later one wins.
+    await phone.set(home, itemId, "at", t(20));
+    expect(await rows(maya)).toHaveLength(1);
+    await phone.set(home, itemId, "5m", t(30));
+    expect((await rows(maya))[0]).toMatchObject({ choice: "5m" });
+  });
+
+  it("is not held by a device whose clock is far ahead for longer than a few minutes", async () => {
+    const { maya, home, phone, itemId } = await setup("at");
+    await phone.set(home, itemId, "30m", new Date(Date.now() + 365 * 86_400_000));
+    // Another device with the right time, a little later.
+    vi.setSystemTime(Date.now() + 10 * 60_000);
+    await phone.set(home, itemId, "5m", new Date());
+    expect((await rows(maya))[0]).toMatchObject({ choice: "5m" });
+  });
+
   it("waits up to a day for an item that isn't in the space yet, and then lets go", async () => {
     const maya = await person("maya");
     const home = await spaceOf(maya);

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPush, LEAVE_WAIT_MS, type Permission, type PushEnv, type Subscription } from "./push-client";
 
 const KEY = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
@@ -17,6 +17,9 @@ function browser(over: Partial<{ permission: Permission; supported: boolean; key
     answer: ((): unknown => ({ ok: true })) as (path: string) => unknown,
     asks: "granted" as Permission,
     subscribeFails: false,
+    unsubscribeFails: false,
+    /** The key a new subscription is made for, as the browser reports it. null: the browser doesn't say. */
+    madeFor: null as ArrayBuffer | null,
     log,
     calls,
   };
@@ -24,9 +27,11 @@ function browser(over: Partial<{ permission: Permission; supported: boolean; key
     const sub = {
       endpoint: `https://fcm.googleapis.com/fcm/send/${++n}`,
       gone: false,
+      options: { applicationServerKey: b.madeFor },
       toJSON: () => ({ keys: { p256dh: "pub", auth: "auth" } }),
       unsubscribe: async () => {
         log.push("unsubscribe");
+        if (b.unsubscribeFails) return false;
         sub.gone = true;
         if (b.sub === sub) b.sub = null;
         return true;
@@ -37,8 +42,9 @@ function browser(over: Partial<{ permission: Permission; supported: boolean; key
   const reg = {
     pushManager: {
       getSubscription: async () => b.sub,
-      subscribe: async () => {
+      subscribe: async (opts?: { applicationServerKey?: Uint8Array }) => {
         log.push("subscribe");
+        if (opts?.applicationServerKey) log.push(`for:${opts.applicationServerKey.length}`);
         if (b.subscribeFails) throw new Error("push service error");
         b.sub = make();
         return b.sub;
@@ -130,7 +136,7 @@ describe("turning it on", () => {
     const { b, push } = browser();
     await push.refresh("maya");
     await push.enable("maya");
-    expect(b.log).toEqual(["ask", "register", "subscribe"]);
+    expect(b.log).toEqual(["ask", "register", "subscribe", "for:65"]);
     expect(b.calls.at(-1)).toEqual({
       path: "/me/push",
       body: { endpoint: b.sub!.endpoint, keys: { p256dh: "pub", auth: "auth" } },
@@ -267,5 +273,94 @@ describe("turning it off, signing out and another person", () => {
     await push.enable("maya");
     expect(b.sub!.endpoint).not.toBe(old);
     expect(b.owner).toBe("maya");
+  });
+
+  it("is recorded as the person's before the server hears of it", async () => {
+    const { b, push } = browser();
+    const seen: (string | null)[] = [];
+    b.answer = (path) => {
+      if (path === "/me/push") seen.push(b.owner);
+      return { ok: true };
+    };
+    await push.refresh("maya");
+    await push.enable("maya");
+    expect(seen).toEqual(["maya"]);
+    // A server that refuses: nothing is left, owner included.
+    const f = browser();
+    f.b.answer = () => error(500);
+    await f.push.refresh("maya");
+    await f.push.enable("maya");
+    expect(f.b.sub).toBeNull();
+    expect(f.b.owner).toBeNull();
+  });
+
+  it("a subscription nobody is recorded for is taken off at start", async () => {
+    const { b, push } = await on();
+    b.owner = null;
+    await push.reconcile("maya");
+    expect(b.sub).toBeNull();
+    expect(push.getState().kind).toBe("off");
+  });
+
+  it("when the browser can't take a subscription off, the record stays and the next start tries again", async () => {
+    const { b, push } = await on();
+    b.unsubscribeFails = true;
+    await push.leave("maya");
+    expect(b.sub).not.toBeNull();
+    expect(b.owner).toBe("maya");
+    // Jordan signs in later: still there, still Maya's, so it is tried again (and fails again here).
+    await push.reconcile("jordan");
+    expect(b.sub).not.toBeNull();
+    expect(b.owner).toBe("maya");
+    b.unsubscribeFails = false;
+    await push.reconcile("jordan");
+    expect(b.sub).toBeNull();
+    expect(b.owner).toBeNull();
+  });
+});
+
+describe("a key that changed", () => {
+  const other = () => new Uint8Array(65).fill(7).buffer as ArrayBuffer;
+
+  it("makes the subscription again for the new key, without asking, when permission is still granted", async () => {
+    const { b, push } = browser();
+    b.madeFor = other();
+    await push.refresh("maya");
+    await push.enable("maya");
+    const first = b.sub!.endpoint;
+    expect(push.getState().kind).toBe("on");
+    // The subscription now on the browser is one made for the old key, and the person is the owner.
+    b.sub!.options = { applicationServerKey: other() };
+    b.madeFor = null;
+    b.log.length = 0;
+    b.calls.length = 0;
+    await push.refresh("maya");
+    expect(b.log).toEqual(["unsubscribe", "register", "subscribe", "for:65"]);
+    expect(b.log).not.toContain("ask");
+    expect(b.sub!.endpoint).not.toBe(first);
+    expect(push.getState().kind).toBe("on");
+    expect(b.calls.map((c) => c.path).sort()).toEqual(["/me/push", "/me/push/remove"]);
+  });
+
+  it("shows off when the new one can't be made", async () => {
+    const { b, push } = browser();
+    await push.refresh("maya");
+    await push.enable("maya");
+    b.sub!.options = { applicationServerKey: other() };
+    b.subscribeFails = true;
+    await push.refresh("maya");
+    expect(push.getState().kind).toBe("off");
+  });
+
+  it("leaves a subscription made for the same key alone", async () => {
+    const { b, push } = browser();
+    b.madeFor = Uint8Array.from(atob(`${KEY.replace(/-/g, "+").replace(/_/g, "/")}=`), (c) => c.charCodeAt(0))
+      .buffer as ArrayBuffer;
+    await push.refresh("maya");
+    await push.enable("maya");
+    b.log.length = 0;
+    await push.refresh("maya");
+    expect(b.log).toEqual([]);
+    expect(push.getState().kind).toBe("on");
   });
 });

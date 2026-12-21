@@ -22,11 +22,29 @@ const win = (over: Partial<Win> = {}): Win => ({
 });
 
 /** The worker, run with a stand-in for what a browser gives it. */
-function worker(windows: Win[] = []) {
+const CHROME = {
+  userAgent:
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  userAgentData: { brands: [{ brand: "Chromium" }, { brand: "Google Chrome" }] },
+};
+const SAFARI = {
+  userAgent:
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+};
+const FIREFOX = {
+  userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0",
+};
+const IOS_CHROME = {
+  userAgent:
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.0.0 Mobile/15E148 Safari/604.1",
+};
+
+function worker(windows: Win[] = [], navigator: object = CHROME) {
   const handlers = new Map<string, (e: unknown) => void>();
   const shown: { title: string; options: { body: string; tag: string; data: unknown } }[] = [];
   const opened: string[] = [];
   const self = {
+    navigator,
     location: { origin: "https://app.buildpair.app" },
     addEventListener: (name: string, fn: (e: unknown) => void) => handlers.set(name, fn),
     skipWaiting: vi.fn(),
@@ -107,6 +125,30 @@ describe("the service worker", () => {
     const w = worker([win(), win({ visibilityState: "visible" })]);
     await w.push(reminder);
     expect(w.shown).toEqual([]);
+  });
+
+  it("shows it anyway in a browser that isn't Chromium, and tells every tab so the app doesn't show it too", async () => {
+    for (const nav of [SAFARI, FIREFOX, IOS_CHROME]) {
+      const inView = win({ visibilityState: "visible" });
+      const hidden = win();
+      const w = worker([hidden, inView], nav);
+      await w.push(reminder);
+      expect(w.shown).toHaveLength(1);
+      expect(inView.postMessage).toHaveBeenCalledWith({ t: "notified", spaceId: B, itemId: A });
+      expect(hidden.postMessage).toHaveBeenCalledWith({ t: "notified", spaceId: B, itemId: A });
+    }
+  });
+
+  it("still keeps quiet for a tab in view in Chrome and Edge, by its brands or by its name", async () => {
+    const edge = {
+      userAgent:
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+    };
+    for (const nav of [CHROME, edge]) {
+      const w = worker([win({ visibilityState: "visible" })], nav);
+      await w.push(reminder);
+      expect(w.shown).toEqual([]);
+    }
   });
 
   it("still shows something for a push it can't read, because every push has to", async () => {

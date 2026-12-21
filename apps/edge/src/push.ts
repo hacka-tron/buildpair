@@ -23,6 +23,8 @@ export const REQUEST_TTL_S = 86_400;
 export const REQUEST_AGAIN_MS = 3_600_000;
 /** Most messages waiting at once, for all browsers. */
 const MAX_JOBS = 100;
+/** A browser that is refused this many times in a row, for reasons that don't pass, is taken off. */
+export const NEVER_LIMIT = 3;
 
 /** What a notification says. Short, and about one thing. */
 export type PushMessage = {
@@ -67,8 +69,14 @@ export class PushBox {
       endpoint TEXT PRIMARY KEY,
       p256dh TEXT NOT NULL,
       auth TEXT NOT NULL,
-      added INTEGER NOT NULL
+      added INTEGER NOT NULL,
+      -- Refusals in a row that can never work (a bad request, not allowed, too big, a redirect).
+      never INTEGER NOT NULL DEFAULT 0
     )`);
+    // A table made before the count of refusals existed gets it.
+    const cols = sql.exec<{ name: string }>("SELECT name FROM pragma_table_info('push_subs')").toArray();
+    if (!cols.some((c) => c.name === "never"))
+      sql.exec("ALTER TABLE push_subs ADD COLUMN never INTEGER NOT NULL DEFAULT 0");
     sql.exec(`CREATE TABLE IF NOT EXISTS push_jobs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       endpoint TEXT NOT NULL,
@@ -104,7 +112,8 @@ export class PushBox {
     const sql = this.ctx.storage.sql;
     sql.exec(
       `INSERT INTO push_subs (endpoint, p256dh, auth, added) VALUES (?, ?, ?, ?)
-       ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, added = excluded.added`,
+       ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, added = excluded.added,
+         never = 0`,
       endpoint,
       keys.p256dh,
       keys.auth,
@@ -168,7 +177,10 @@ export class PushBox {
     return true;
   }
 
-  /** Encrypt `msg` for every browser and queue it, then try to send. Does nothing without a key or a browser. */
+  /**
+   * Encrypt `msg` for every browser and queue it, and make sure an alarm is set to send it. Never waits for a push
+   * service, so a request from a person is never held up by one. Does nothing without a key or a browser.
+   */
   async send(msg: PushMessage, ttl: number, now = Date.now()): Promise<void> {
     const vapid = await this.vapid();
     if (!vapid || !this.ready()) return;
@@ -204,7 +216,8 @@ export class PushBox {
         now + ttl * 1000,
       );
     }
-    await this.run(now);
+    // Before anything can be sent, so a hub that is evicted now still has its alarm.
+    await this.changed();
   }
 
   /** When the next waiting message is to be tried, or null. */
@@ -227,6 +240,8 @@ export class PushBox {
     const due = sql.exec<Job>("SELECT * FROM push_jobs WHERE next_at <= ? ORDER BY id", now).toArray();
     // Held first, so a second run (the alarm, while a send is under way) leaves these alone.
     for (const job of due) sql.exec("UPDATE push_jobs SET next_at = ? WHERE id = ?", now + LEASE_MS, job.id);
+    // The alarm moves to when the lease ends first, so an object evicted mid-send still has one and tries again.
+    if (due.length) await this.changed();
     await Promise.all(due.map((job) => this.attempt(vapid, job, now)));
     await this.changed();
   }
@@ -240,14 +255,26 @@ export class PushBox {
       ttl: job.ttl,
       urgency: job.urgency,
     });
-    if (outcome.kind === "sent") return drop();
+    if (outcome.kind === "sent") {
+      sql.exec("UPDATE push_subs SET never = 0 WHERE endpoint = ?", job.endpoint);
+      return drop();
+    }
     // The service says this browser is gone: so is its subscription, and with it everything waiting for it.
     if (outcome.kind === "gone") return this.remove(job.endpoint);
     // Only the kind of failure is said, never where or what.
     console.error("push failed", { status: outcome.status, tries: job.tries + 1 });
     const wait = PUSH_RETRY_MS[job.tries];
     const at = Date.now() + (wait ?? 0);
-    if (outcome.kind === "never" || wait === undefined || at > job.stop_at) return drop();
+    if (outcome.kind === "never") {
+      // Refused for good, again and again: this browser can't be reached, so it is let go with what waits for it.
+      sql.exec("UPDATE push_subs SET never = never + 1 WHERE endpoint = ?", job.endpoint);
+      const n = sql
+        .exec<{ never: number }>("SELECT never FROM push_subs WHERE endpoint = ?", job.endpoint)
+        .toArray()[0]?.never;
+      if (n !== undefined && n >= NEVER_LIMIT) return this.remove(job.endpoint);
+      return drop();
+    }
+    if (wait === undefined || at > job.stop_at) return drop();
     sql.exec("UPDATE push_jobs SET tries = tries + 1, next_at = ? WHERE id = ?", at, job.id);
   }
 }
