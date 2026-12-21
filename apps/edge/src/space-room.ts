@@ -326,10 +326,12 @@ export class SpaceRoom extends DurableObject<Env> {
       if (bytes.length > SNAPSHOT_TOTAL_MAX_BYTES) return;
       const sql = this.ctx.storage.sql;
       this.ctx.storage.transactionSync(() => {
+        // The old copy goes first, so the writes below replace no row and can't set off the delete trigger.
+        sql.exec("DELETE FROM snapshot");
         sql.exec("DELETE FROM snapshot_part");
         if (bytes.length <= SNAPSHOT_MAX_BYTES) {
           sql.exec(
-            "INSERT OR REPLACE INTO snapshot (id, seq, v, data) VALUES (1, ?, ?, ?)",
+            "INSERT INTO snapshot (id, seq, v, data) VALUES (1, ?, ?, ?)",
             state.seq,
             SNAPSHOT_VERSION,
             new TextDecoder().decode(bytes),
@@ -342,7 +344,7 @@ export class SpaceRoom extends DurableObject<Env> {
         for (const piece of utf8Pieces(bytes, SNAPSHOT_PART_BYTES))
           sql.exec("INSERT INTO snapshot_part (save, n, data) VALUES (?, ?, ?)", save, count++, piece);
         sql.exec(
-          "INSERT OR REPLACE INTO snapshot (id, seq, v, data) VALUES (1, ?, ?, ?)",
+          "INSERT INTO snapshot (id, seq, v, data) VALUES (1, ?, ?, ?)",
           state.seq,
           SNAPSHOT_SPLIT,
           JSON.stringify({ save, v: SNAPSHOT_VERSION, count }),
