@@ -850,8 +850,8 @@ function MessageRow(props: {
                 ) : (
                   <View
                     style={{
-                      // Yours is solid, theirs is outlined on the page color.
-                      backgroundColor: mine ? colors.solid : colors.bg,
+                      // Yours is solid, theirs is outlined on the card color.
+                      backgroundColor: mine ? colors.solid : colors.card,
                       borderWidth: 1.5,
                       borderColor: mine ? colors.solid : colors.outline,
                       borderRadius: 14,
