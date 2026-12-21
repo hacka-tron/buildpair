@@ -46,7 +46,7 @@ export function Mark({ size = 28, light = false }: { size?: number; light?: bool
           width: w,
           height: h,
           borderRadius: r,
-          backgroundColor: light ? "#fff" : colors.solid,
+          backgroundColor: light ? "#fff" : colors.outline,
         }}
       />
       <View

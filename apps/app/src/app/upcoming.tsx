@@ -89,7 +89,7 @@ export default function Upcoming() {
 
         {late.length ? (
           <View style={{ marginTop: space.lg }}>
-            <Text style={{ fontSize: 15, fontWeight: "700", color: colors.danger }}>Overdue</Text>
+            <Text style={{ fontSize: 15, fontWeight: "700", color: colors.ink }}>Overdue</Text>
             {late.map((e) => row(e))}
           </View>
         ) : null}

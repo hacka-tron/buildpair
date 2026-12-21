@@ -12,7 +12,7 @@ const files = (dir: string): string[] =>
 describe("the typeface", () => {
   it("is applied through the shared Text and TextInput, so no screen imports react-native's own", () => {
     const offenders = files(SRC)
-      .filter((f) => !f.endsWith(join("components", "ui.tsx")))
+      .filter((f) => !f.endsWith(join("components", "text.tsx")))
       .filter((f) => {
         const imports = [
           ...readFileSync(f, "utf8").matchAll(/import\s*\{([^}]*)\}\s*from\s*"react-native";/g),

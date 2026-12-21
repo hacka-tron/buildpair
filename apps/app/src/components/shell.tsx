@@ -192,8 +192,6 @@ function Sidebar({ active }: { active: Section }) {
       style={{
         width: SIDEBAR_WIDTH,
         backgroundColor: colors.sidebar,
-        borderRightWidth: 1,
-        borderColor: colors.line,
       }}
     >
       <ScrollView
@@ -249,8 +247,8 @@ function Sidebar({ active }: { active: Section }) {
               style={{
                 flex: 1,
                 fontSize: 16,
-                fontWeight: activeSpace === s.id ? "700" : "400",
-                color: colors.ink,
+                fontWeight: activeSpace === s.id ? "700" : "500",
+                color: activeSpace === s.id ? colors.ink : colors.sub,
               }}
             >
               {s.name}
