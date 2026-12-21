@@ -182,9 +182,10 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       else if (item.repeat && item.dueOn) {
         // A repeating to-do moves on to its next date after the later of its due day and the tick.
         const newest = item.doneOn.at(-1);
-        if (newest && on < newest) {
+        if (newest && on < newest && item.dueOn > on) {
           // A tick made earlier and arriving late (a phone that was offline): its day is recorded and its
-          // line posted, but a later tick has moved the date on already.
+          // line posted, but a later tick has moved the date on already. Unless the date was set back since, then
+          // this tick moves it as usual.
           updated = { ...item, doneOn: ticks };
         } else {
           const from = item.dueOn > on ? item.dueOn : on;
@@ -378,8 +379,8 @@ function tidyRepeating(s: SpaceState, id: string, at: string): void {
   s.skippedFrom = narrow(s.skippedFrom, id, (d) => skippedOn.includes(d));
 }
 
-/** Items left the space or can't be seen: nothing reads their records. */
-export function withoutRecords(
+/** Items left the space: nothing reads their records. */
+function withoutRecords(
   s: Pick<SpaceState, "rolledFrom" | "tickLines" | "skippedFrom">,
   gone: ReadonlySet<string>,
 ): Pick<SpaceState, "rolledFrom" | "tickLines" | "skippedFrom"> {

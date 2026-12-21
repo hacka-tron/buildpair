@@ -1,5 +1,5 @@
 import type { SpaceEvent, UserId } from "@buildpair/protocol";
-import { type SpaceState, withoutRecords } from "./state";
+import type { SpaceState } from "./state";
 
 const visibleTo = (state: SpaceState, userId: UserId, itemId: string | null | undefined) => {
   const item = itemId ? state.items[itemId] : undefined;
@@ -54,5 +54,8 @@ export function viewFor(state: SpaceState, userId: UserId): SpaceState {
   const messages = state.messages.filter((m) => !m.itemId || !gone.has(m.itemId));
   const kept = new Set(messages.map((m) => m.id));
   const reactions = Object.fromEntries(Object.entries(state.reactions).filter(([id]) => kept.has(id)));
-  return { ...state, ...withoutRecords(state, gone), items, messages, reactions };
+  // `rolledFrom` and `tickLines` stay: this person had them while they could see the item, and an untick after
+  // it is shared again still reads them. Taking back a skip carries its date, so those records can go.
+  const skippedFrom = Object.fromEntries(Object.entries(state.skippedFrom).filter(([id]) => !gone.has(id)));
+  return { ...state, skippedFrom, items, messages, reactions };
 }

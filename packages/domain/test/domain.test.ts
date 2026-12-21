@@ -1487,6 +1487,39 @@ describe("undoing a skip, and tidying repeating to-do records", () => {
     expect(doneLines(back)).toBe(2);
   });
 
+  it("keeps moving after a clock was ahead and the date was set back", () => {
+    const { itemId, s } = make();
+    let k = tick(s, itemId, "2026-11-10").state;
+    k = run(k, cmd({ type: "item.edit", payload: { itemId, dueOn: "2026-10-13" } })).state;
+    k = tick(k, itemId, "2026-10-13").state;
+    const next = k.items[itemId]?.dueOn ?? "";
+    expect(next > "2026-10-13").toBe(true);
+    k = tick(k, itemId, next).state;
+    expect((k.items[itemId]?.dueOn ?? "") > next).toBe(true);
+  });
+
+  it("gives another member the right date after tick, private, shared again and untick", () => {
+    const { itemId, s } = make();
+    let room = s;
+    let device = viewFor(s, "jordan");
+    const both = (c: Parameters<typeof cmd>[0]) => {
+      const r = run(room, cmd(c));
+      room = r.state;
+      device = viewFor(
+        applyEvents(
+          device,
+          r.events.filter((e) => canSee(room, "jordan", e)),
+        ),
+        "jordan",
+      );
+    };
+    both({ type: "item.complete", payload: { itemId, on: DAY } });
+    both({ type: "item.visibility", payload: { itemId, visibility: "owner" } });
+    both({ type: "item.visibility", payload: { itemId, visibility: "space" } });
+    both({ type: "item.reopen", payload: { itemId, on: DAY } });
+    expect(device.items[itemId]?.dueOn).toBe(room.items[itemId]?.dueOn);
+  });
+
   it("drops what a removed person's items left behind, and what a person can't see", () => {
     const itemId = newId();
     let s = run(
@@ -1526,8 +1559,7 @@ describe("undoing a skip, and tidying repeating to-do records", () => {
     p = skip(p, own.itemId, "2026-10-13").state;
     expect(p.rolledFrom[own.itemId]).toBeDefined();
     const theirs = viewFor(p, "jordan");
-    for (const records of [theirs.rolledFrom, theirs.tickLines, theirs.skippedFrom])
-      expect(records[own.itemId]).toBeUndefined();
+    expect(theirs.skippedFrom[own.itemId]).toBeUndefined();
     expect(viewFor(p, "maya").rolledFrom[own.itemId]).toBeDefined();
   });
 
