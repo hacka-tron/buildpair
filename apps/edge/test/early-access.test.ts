@@ -33,6 +33,20 @@ describe("early access list", () => {
     expect(found[0]?.created_at).toBeTypeOf("number");
   });
 
+  it("never logs the address when the database fails", async () => {
+    const email = `fail-${crypto.randomUUID()}@example.com`;
+    const broken = {
+      prepare: () => {
+        throw new Error(`Failed query params: ${email}`);
+      },
+    };
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await post("/early-access", { email }, { ...listEnv, DB: broken as unknown as D1Database });
+    expect(res.status).toBe(500);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(email);
+    logged.mockRestore();
+  });
+
   it("refuses an address that isn't one, and stores nothing", async () => {
     for (const email of ["", "nope", "a@b", "a b@c.d", 5, null, `${"x".repeat(250)}@example.com`]) {
       const res = await post("/early-access", { email });

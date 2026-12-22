@@ -107,7 +107,16 @@ app.post("/early-access", async (c) => {
     const words = "That email doesn't look right. Check it and try again.";
     return c.json({ ...err("INVALID_EMAIL", words), message: words }, 400);
   }
-  await drizzle(c.env.DB).insert(earlyAccess).values({ email, createdAt: new Date() }).onConflictDoNothing();
+  try {
+    await drizzle(c.env.DB)
+      .insert(earlyAccess)
+      .values({ email, createdAt: new Date() })
+      .onConflictDoNothing();
+  } catch {
+    // Never pass the error on: a failed query's message carries its values, the address included.
+    console.error("early access insert failed");
+    return c.json(err("UNAVAILABLE", "We couldn't add you just now. Try again in a moment."), 500);
+  }
   return c.json({ ok: true });
 });
 

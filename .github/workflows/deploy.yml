@@ -79,7 +79,11 @@ jobs:
         id: app
         working-directory: apps/edge
         run: |
-          mode=$(python3 -c 'import json,os,re;t=re.sub(r"^\s*//.*$","",open("wrangler.jsonc").read(),flags=re.M);print(json.loads(t)["env"][os.environ["TARGET"]]["vars"].get("SIGNUP_MODE","account"))')
+          # Whole-line // comments only. The site must agree, or its links would point at an app that isn't there.
+          read_mode() { python3 -c 'import json,os,re,sys;t=re.sub(r"^\s*//.*$","",open(sys.argv[1]).read(),flags=re.M);print(json.loads(t)["env"][os.environ["TARGET"]]["vars"].get("SIGNUP_MODE","account"))' "$1"; }
+          mode=$(read_mode wrangler.jsonc)
+          site=$(read_mode ../site/wrangler.jsonc)
+          [ "$mode" = "$site" ] || { echo "SIGNUP_MODE differs for $TARGET: API $mode, site $site. Make them the same."; exit 1; }
           echo "App mode for $TARGET: $mode"
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
 
