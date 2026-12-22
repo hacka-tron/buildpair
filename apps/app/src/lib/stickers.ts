@@ -27,5 +27,5 @@ export function stickerOf(
 
 /** What a line says in a preview or a notification: a sticker's words, never its ID. Other lines say their body. */
 export function previewText(m: Pick<Message, "kind" | "body">): string {
-  return m.kind === "sticker" ? stickerWords(m.body) : m.body;
+  return m.kind === "sticker" ? stickerWords(m.body) || "A sticker" : m.body;
 }

@@ -157,6 +157,12 @@ describe("sparkFor", () => {
   });
 
   describe("the supporter side", () => {
+    it("counts a cheer sticker from a supporter", () => {
+      const v = view(
+        [2, 1, 0].flatMap((d) => [done(at(d)), line("sam", "sticker", at(d, "18:00:00"), { body: "proud" })]),
+      );
+      expect(run(v)).toEqual({ days: 3, dimmed: false });
+    });
     it("counts a nudge to the owner, not a nudge to someone else", () => {
       const nudges = (target: string) =>
         view(

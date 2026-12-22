@@ -154,6 +154,7 @@ function lastLine(who: string, kind: string, body: string): string {
   if (kind === "update") return `${who} posted an update: ${body}`;
   if (kind === "reflection") return `${who} wrote a weekly reflection`;
   if (kind === "nudge") return `${who} sent a nudge`;
-  if (kind === "sticker") return `${who} sent a sticker, ${stickerWords(body)}`;
+  if (kind === "sticker")
+    return stickerWords(body) ? `${who} sent a sticker, ${stickerWords(body)}` : `${who} sent a sticker`;
   return `${who}: ${body}`;
 }
