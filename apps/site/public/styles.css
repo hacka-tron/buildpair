@@ -1191,3 +1191,21 @@ a:hover {
     scroll-behavior: auto !important;
   }
 }
+
+/* Early access list: until the app opens, the page collects an email instead of making accounts (data-signup is set by /config.js). */
+[data-list],
+[data-signup="list"] [data-account],
+[data-signup="list"] .signin,
+[data-signup="list"] [data-have-account] {
+  display: none !important;
+}
+[data-signup="list"] [data-list] {
+  display: inline !important;
+}
+.signup-done {
+  font-weight: 700;
+  font-size: 19px;
+  line-height: 1.35;
+  color: var(--c-ink);
+  padding: 14px 0;
+}

@@ -35,7 +35,7 @@
   <div class="hero-side">
     <p class="lede only-wide">A to-do and goals app you share with a few people you trust. They see your goals move, and notice when one goes quiet.</p>
     <p class="lede only-narrow">A to-do app you share with a few people you trust.</p>
-    <a class="cta only-narrow" id="start" href="#signup" data-focus-signup>Start free</a>
+    <a class="cta only-narrow" id="start" href="#signup" data-focus-signup><span data-account>Start free</span><span data-list>Join the list</span></a>
 
     <div class="signup" id="signup">
       <form id="signup-form" novalidate>
@@ -69,11 +69,12 @@
           </div>
           <p class="signup-links"><button type="button" class="link" id="resend">Send a new code</button> · <button type="button" class="link" id="back">Use a different email</button></p>
         </div>
+        <p class="signup-done" data-done role="status" hidden>You're on the list. We'll email you when Buildpair opens.</p>
         <p class="form-error" role="alert" aria-live="assertive"></p>
         <p class="fine" data-have-account hidden>Already have an account? <a data-app-link href="/sign-in">Sign in</a></p>
       </form>
     </div>
-    <p class="note-small only-wide">Free, no ads. Works in your browser now.</p>
+    <p class="note-small only-wide"><span data-account>Free, no ads. Works in your browser now.</span><span data-list>Free, no ads. We email you once, when it opens.</span></p>
   </div>
 </div>
 
@@ -169,7 +170,7 @@
 <div class="end">
   <div class="inner">
     <h2>Someone in your corner, starting today.</h2>
-    <div class="end-row"><a class="cta-white" href="#signup" data-focus-signup>Start free</a><span class="only-wide">iPhone and Android apps are on the way.</span></div>
+    <div class="end-row"><a class="cta-white" href="#signup" data-focus-signup><span data-account>Start free</span><span data-list>Join the list</span></a><span class="only-wide" data-account>iPhone and Android apps are on the way.</span></div>
     <p class="only-narrow end-note">Free. No ads, no followers.</p>
     <footer class="end-foot">
       <span>© 2026 Buildpair</span>

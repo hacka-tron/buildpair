@@ -255,3 +255,9 @@ export const compliments = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.fromId, t.toId, t.tag] }), index("compliments_to_idx").on(t.toId)],
 );
+
+/** The early access list, while only the landing page is open. One row per address (lower case). */
+export const earlyAccess = sqliteTable("early_access", {
+  email: text("email").primaryKey(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+});

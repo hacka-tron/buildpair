@@ -15,6 +15,7 @@ import {
   blocks,
   COMPLIMENTS,
   compliments,
+  earlyAccess,
   invites,
   joinRequests,
   listings,
@@ -69,6 +70,46 @@ app.use(
     maxAge: 600,
   }),
 );
+
+/** In `list` mode (production before the app opens) nobody can make an account or sign in. */
+export const NOT_OPEN = "Buildpair isn't open yet. Join the list on buildpair.app.";
+const listMode = (env: Env) => env.SIGNUP_MODE === "list";
+
+// Sign-up, sign-in and the email code routes are shut while only the list is open. Signing out, and reading a session, are left alone.
+// Matched on the cleaned-up path, so every spelling of a route is shut.
+app.use("*", async (c, next) => {
+  if (listMode(c.env)) {
+    const route = authRoute(c.req.url);
+    if (
+      route.startsWith("/api/auth/sign-up/") ||
+      route.startsWith("/api/auth/sign-in/") ||
+      route.startsWith("/api/auth/email-otp/")
+    )
+      return c.json({ ...err("NOT_OPEN", NOT_OPEN), message: NOT_OPEN }, 403);
+  }
+  return next();
+});
+
+/**
+ * The early access list: one email, one row. A valid address always gets the same answer, new or repeat, so
+ * the route can't be used to find out who is listed. The address is never logged. Only open in `list` mode.
+ */
+app.post("/early-access", async (c) => {
+  if (!listMode(c.env)) return c.notFound();
+  const type = c.req.header("content-type") ?? "";
+  if (!type.toLowerCase().startsWith("application/json"))
+    return c.json(err("UNSUPPORTED_BODY", "Send this as JSON."), 415);
+  const ip = c.req.header("cf-connecting-ip");
+  if (ip && !(await withinLimit(c.env.AUTH_LIMIT, `early:${addressKey(ip)}`))) return slowDown(c);
+  const body = await jsonBody(c);
+  const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    const words = "That email doesn't look right. Check it and try again.";
+    return c.json({ ...err("INVALID_EMAIL", words), message: words }, 400);
+  }
+  await drizzle(c.env.DB).insert(earlyAccess).values({ email, createdAt: new Date() }).onConflictDoNothing();
+  return c.json({ ok: true });
+});
 
 app.get("/health", (c) => c.json({ ok: true, environment: c.env.ENVIRONMENT }));
 

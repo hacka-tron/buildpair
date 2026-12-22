@@ -8,6 +8,8 @@ export interface Env {
   API_URL: string;
   APP_URL: string;
   GOOGLE_ENABLED: string;
+  /** `account` (default) or `list`: only the early access list is open, and the app isn't. */
+  SIGNUP_MODE?: string;
 }
 
 export default {
@@ -19,15 +21,24 @@ export default {
         apiUrl: env.API_URL,
         appUrl: env.APP_URL,
         googleEnabled: env.GOOGLE_ENABLED === "true",
+        signupMode: env.SIGNUP_MODE === "list" ? "list" : "account",
       };
-      return new Response(`window.BUILDPAIR = ${JSON.stringify(config)};`, {
+      // In list mode the page also gets a marker before it is drawn, so account wording never flashes.
+      const marker = config.signupMode === "list" ? `document.documentElement.dataset.signup = "list";` : "";
+      return new Response(`window.BUILDPAIR = ${JSON.stringify(config)};${marker}`, {
         headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=300" },
       });
     }
 
     // Invite links open the app (phones with the app installed catch them before this runs).
+    // While only the list is open, there is no app to open, so they all lead to the landing page.
     if (url.pathname.startsWith("/join/") || url.pathname === "/app" || url.pathname === "/sign-in") {
-      const target = url.pathname.startsWith("/join/") ? `${env.APP_URL}${url.pathname}` : env.APP_URL;
+      const target =
+        env.SIGNUP_MODE === "list"
+          ? url.origin + "/"
+          : url.pathname.startsWith("/join/")
+            ? `${env.APP_URL}${url.pathname}`
+            : env.APP_URL;
       return Response.redirect(target, 302);
     }
 

@@ -12,7 +12,8 @@
   "vars": {
     "API_URL": "http://localhost:8787",
     "APP_URL": "http://localhost:8081",
-    "GOOGLE_ENABLED": "false"
+    "GOOGLE_ENABLED": "false",
+    "SIGNUP_MODE": "account"
   },
   "env": {
     "staging": {
@@ -21,7 +22,8 @@
       "vars": {
         "API_URL": "https://api-staging.buildpair.app",
         "APP_URL": "https://app-staging.buildpair.app",
-        "GOOGLE_ENABLED": "false"
+        "GOOGLE_ENABLED": "false",
+        "SIGNUP_MODE": "account"
       }
     },
     "production": {
@@ -30,7 +32,9 @@
       "vars": {
         "API_URL": "https://api.buildpair.app",
         "APP_URL": "https://app.buildpair.app",
-        "GOOGLE_ENABLED": "false"
+        "GOOGLE_ENABLED": "false",
+        // Only the early access list is open. Set to "account" when the app opens (docs/SETUP.md).
+        "SIGNUP_MODE": "list"
       }
     }
   }

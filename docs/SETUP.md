@@ -20,6 +20,12 @@ Everything below is free at the start except Apple's developer program. CI check
 
 The deploy workflow attaches these custom domains automatically: `buildpair.app` (landing), `app.buildpair.app` (web app), `api.buildpair.app` (API), and the staging equivalents `staging.`, `app-staging.`, `api-staging.`.
 
+## Opening production: `SIGNUP_MODE`
+
+`SIGNUP_MODE` is set per environment in `apps/edge/wrangler.jsonc` and `apps/site/wrangler.jsonc`. `account` (the default, and what staging, previews and local runs use) makes real accounts. `list` only collects emails for the early access list (`POST /early-access`, table `early_access`): the landing form shows one email field and "Join the list", the API refuses sign-up, sign-in and email codes, and `/app`, `/sign-in` and `/join/...` on the site lead to the landing page. Production is `list`, and the deploy workflow does not deploy the web app to `app.buildpair.app` or publish the app update while it is.
+
+To open the app later: change `SIGNUP_MODE` to `account` for `production` in both wrangler files, merge, then publish a release. The same deploy then also puts the web app on `app.buildpair.app`. Export the list first (`wrangler d1 execute DB --remote --env production --command "select email, created_at from early_access"`) to email people. Emailing the list is not built yet.
+
 ## 2. Email
 
 Sign-in codes go out through [Resend](https://resend.com) at first (free for 3,000 emails a month). Add the `buildpair.app` domain there and create the DNS records it shows (SPF, DKIM; also add a DMARC record `v=DMARC1; p=quarantine`). Create an API key. Cloudflare Email Sending can replace it later by switching `EMAIL_PROVIDER` to `cloudflare`.

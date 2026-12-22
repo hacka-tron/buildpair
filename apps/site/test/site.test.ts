@@ -1,5 +1,6 @@
-import { SELF } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import worker from "../src/worker";
 
 describe("landing site", () => {
   it("serves the landing page with security headers", async () => {
@@ -14,7 +15,7 @@ describe("landing site", () => {
     const res = await SELF.fetch("http://localhost/config.js");
     expect(res.headers.get("content-type")).toContain("javascript");
     expect(await res.text()).toBe(
-      'window.BUILDPAIR = {"apiUrl":"http://localhost:8787","appUrl":"http://localhost:8081","googleEnabled":false};',
+      'window.BUILDPAIR = {"apiUrl":"http://localhost:8787","appUrl":"http://localhost:8081","googleEnabled":false,"signupMode":"account"};',
     );
   });
 
@@ -131,5 +132,30 @@ describe("landing site", () => {
       expect(css).toContain("prefers-color-scheme: dark");
       expect(css).toContain("prefers-reduced-motion");
     });
+  });
+});
+
+describe("landing site while only the early access list is open", () => {
+  const list = { ...env, SIGNUP_MODE: "list" };
+  const get = (path: string) =>
+    worker.fetch(new Request(`https://buildpair.app${path}`, { redirect: "manual" }), list);
+
+  it("tells the browser the mode", async () => {
+    const text = await (await get("/config.js")).text();
+    expect(text).toContain('"signupMode":"list"');
+    expect(text).toContain('dataset.signup = "list"');
+  });
+
+  it("sends the app's addresses to the landing page, not the app", async () => {
+    for (const path of ["/app", "/sign-in", "/join/abc123"]) {
+      const res = await get(path);
+      expect(res.status, path).toBe(302);
+      expect(res.headers.get("location"), path).toBe("https://buildpair.app/");
+    }
+  });
+
+  it("still serves the landing and privacy pages", async () => {
+    expect((await get("/")).status).toBe(200);
+    expect(await (await get("/privacy")).text()).toContain("early access list");
   });
 });
