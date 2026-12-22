@@ -30,6 +30,8 @@
   // .dev.vars locally and the GitHub environment (the deploy workflow copies them) in deployed environments.
   "vars": {
     "ENVIRONMENT": "development",
+    // "account" makes real accounts. "list" only collects emails for the early access list.
+    "SIGNUP_MODE": "account",
     "APP_ORIGINS": "http://localhost:8081,http://localhost:8788,http://localhost:19006",
     "BETTER_AUTH_URL": "http://localhost:8787",
     "EMAIL_PROVIDER": "console",
@@ -63,6 +65,7 @@
       ],
       "vars": {
         "ENVIRONMENT": "staging",
+        "SIGNUP_MODE": "account",
         "APP_ORIGINS": "https://app-staging.buildpair.app,https://staging.buildpair.app",
         "BETTER_AUTH_URL": "https://api-staging.buildpair.app",
         "EMAIL_PROVIDER": "resend",
@@ -96,6 +99,8 @@
       ],
       "vars": {
         "ENVIRONMENT": "production",
+        // Only the early access list is open. Set to "account" (and see docs/SETUP.md) when the app opens.
+        "SIGNUP_MODE": "list",
         "APP_ORIGINS": "https://app.buildpair.app,https://buildpair.app",
         "BETTER_AUTH_URL": "https://api.buildpair.app",
         "EMAIL_PROVIDER": "resend",

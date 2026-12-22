@@ -5,7 +5,9 @@
     apiUrl: "http://localhost:8787",
     appUrl: "http://localhost:8081",
     googleEnabled: false,
+    signupMode: "account",
   };
+  const listMode = config.signupMode === "list";
   const form = document.getElementById("signup-form");
   if (!form) return;
   const steps = {
@@ -18,6 +20,7 @@
   const passwordEl = document.getElementById("password");
   const codeEl = document.getElementById("code");
   const moreEl = form.querySelector("[data-more]");
+  const doneEl = form.querySelector("[data-done]");
   let step = "details";
   let resendAt = 0;
   let busy = false;
@@ -26,7 +29,15 @@
   steps.details.querySelector('button[type="submit"]').disabled = false;
 
   for (const a of document.querySelectorAll("[data-app-link]")) a.href = config.appUrl;
-  if (config.googleEnabled) for (const el of document.querySelectorAll("[data-google]")) el.hidden = false;
+  if (listMode) {
+    // Only the early access list is open: one email and one button, nothing else.
+    const button = steps.details.querySelector('button[type="submit"]');
+    button.dataset.label = "Join the list";
+    button.textContent = "Join the list";
+    document.getElementById("email").placeholder = "you@example.com";
+  }
+  if (config.googleEnabled && !listMode)
+    for (const el of document.querySelectorAll("[data-google]")) el.hidden = false;
   for (const a of document.querySelectorAll("[data-focus-signup]")) {
     a.addEventListener("click", () =>
       setTimeout(() => (step === "details" ? emailEl : codeEl).focus({ preventScroll: true }), 350),
@@ -59,6 +70,7 @@
         CONFIRM_NOT_REQUESTED: "Ask for a new code below. A code works only on the device that asked for it.",
         CONFIRMED_NOT_SIGNED_IN:
           "Your email is confirmed, but we couldn't sign you in just now. Sign in with your email and password. If that doesn't work, use Forgot your password.",
+        NOT_OPEN: "Buildpair isn't open yet. Join the list on buildpair.app.",
         NOT_INVITED:
           "This is a test version of Buildpair, open to invited people only. Ask the person who invited you to add your email.",
         INVALID_EMAIL: "That email doesn't look right. Check it and try again.",
@@ -89,10 +101,27 @@
     form.querySelector("[data-email]").textContent = emailEl.value.trim();
   }
 
+  async function joinList() {
+    const email = emailEl.value.trim();
+    if (!/^\S+@\S+\.\S+$/.test(email))
+      return showError("That email doesn't look right. Check it and try again.");
+    setBusy(true);
+    try {
+      await call("/early-access", { email });
+    } catch (err) {
+      setBusy(false);
+      return showError(err.message);
+    }
+    setBusy(false);
+    steps.details.hidden = true;
+    doneEl.hidden = false;
+  }
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (busy) return;
     showError("");
+    if (listMode) return joinList();
     try {
       if (step === "details" && moreEl.hidden) {
         // First tap of "Start free": check the email, then ask for the name and password in the same place.

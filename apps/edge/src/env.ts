@@ -17,6 +17,8 @@ export interface Env {
   /** Cloudflare Email Sending binding (Workers Paid). Only present where configured. */
   EMAIL?: { send(message: { to: string; from: string; subject: string; text: string }): Promise<unknown> };
 
+  /** `account` (default) makes real accounts. `list` only collects emails for the early access list (docs/SETUP.md). */
+  SIGNUP_MODE?: "account" | "list";
   ENVIRONMENT: "development" | "test" | "preview" | "staging" | "production";
   /** Comma-separated origins allowed to call the API with credentials. */
   APP_ORIGINS: string;

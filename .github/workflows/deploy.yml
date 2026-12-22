@@ -73,7 +73,22 @@ jobs:
           echo "Health check failed; roll back with: pnpm --filter @buildpair/edge exec wrangler rollback --env $TARGET"
           exit 1
 
+      # While production only has the early access list (SIGNUP_MODE "list" for production in apps/edge/wrangler.jsonc),
+      # nobody can sign in, so app.buildpair.app is not deployed and no app update is published. Staging always deploys both.
+      - name: Check whether the app is open
+        id: app
+        working-directory: apps/edge
+        run: |
+          # Whole-line // comments only. The site must agree, or its links would point at an app that isn't there.
+          read_mode() { python3 -c 'import json,os,re,sys;t=re.sub(r"^\s*//.*$","",open(sys.argv[1]).read(),flags=re.M);print(json.loads(t)["env"][os.environ["TARGET"]]["vars"].get("SIGNUP_MODE","account"))' "$1"; }
+          mode=$(read_mode wrangler.jsonc)
+          site=$(read_mode ../site/wrangler.jsonc)
+          [ "$mode" = "$site" ] || { echo "SIGNUP_MODE differs for $TARGET: API $mode, site $site. Make them the same."; exit 1; }
+          echo "App mode for $TARGET: $mode"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
       - name: Deploy the web app
+        if: steps.app.outputs.mode != 'list'
         working-directory: apps/app
         env:
           EXPO_PUBLIC_API_URL: ${{ env.TARGET == 'production' && 'https://api.buildpair.app' || 'https://api-staging.buildpair.app' }}
@@ -84,12 +99,12 @@ jobs:
         run: pnpm exec wrangler deploy --env "$TARGET"
 
       - uses: expo/expo-github-action@v9
-        if: env.HAS_EXPO_TOKEN == 'true'
+        if: env.HAS_EXPO_TOKEN == 'true' && steps.app.outputs.mode != 'list'
         with:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
       - name: Publish the app update (JS-only changes reach phones without a store release)
-        if: env.HAS_EXPO_TOKEN == 'true'
+        if: env.HAS_EXPO_TOKEN == 'true' && steps.app.outputs.mode != 'list'
         working-directory: apps/app
         env:
           EXPO_PUBLIC_API_URL: ${{ env.TARGET == 'production' && 'https://api.buildpair.app' || 'https://api-staging.buildpair.app' }}
