@@ -11,6 +11,7 @@ import { useBlockedState } from "../lib/blocks";
 import { ago } from "../lib/format";
 import { isNewEntry, markSeen, positionsNow, type Seen, useSeen } from "../lib/seen";
 import { useConfirmedSeqs, useSpaces } from "../lib/spaces";
+import { previewText } from "../lib/stickers";
 import { activity, namesLine } from "../lib/supporting";
 import { space, useColors } from "../lib/theme";
 import { useVisibleViews } from "../lib/visible-spaces";
@@ -82,8 +83,10 @@ export default function Activity() {
                       {e.byEmoji.map(([emoji, names]) => `${namesLine(names)} reacted ${emoji}`).join(" · ")}
                     </Text>
                     <Text numberOfLines={1} style={{ fontSize: 14, color: colors.sub }}>
-                      {e.message.kind === "reflection" ? "Your weekly reflection" : `"${e.message.body}"`} ·{" "}
-                      {e.spaceName} · {ago(e.message.createdAt)}
+                      {e.message.kind === "reflection"
+                        ? "Your weekly reflection"
+                        : `"${previewText(e.message)}"`}{" "}
+                      · {e.spaceName} · {ago(e.message.createdAt)}
                     </Text>
                   </>
                 )}

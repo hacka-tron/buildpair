@@ -1,3 +1,4 @@
+import { stickerWords } from "@buildpair/protocol";
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -153,5 +154,6 @@ function lastLine(who: string, kind: string, body: string): string {
   if (kind === "update") return `${who} posted an update: ${body}`;
   if (kind === "reflection") return `${who} wrote a weekly reflection`;
   if (kind === "nudge") return `${who} sent a nudge`;
+  if (kind === "sticker") return `${who} sent a sticker, ${stickerWords(body)}`;
   return `${who}: ${body}`;
 }

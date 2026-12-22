@@ -1,7 +1,8 @@
 import { readReflection, type SpaceState } from "@buildpair/domain";
-import type { Message } from "@buildpair/protocol";
+import type { Message, StickerId } from "@buildpair/protocol";
 import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AppState, FlatList, Platform, Pressable, ScrollView, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { pressedState } from "../lib/accessibility";
 import { isBigEmoji } from "../lib/big-emoji";
 import { effectFor } from "../lib/celebrate";
@@ -10,10 +11,11 @@ import { chatBox } from "../lib/chat-box";
 import { HIGH_FIVE } from "../lib/cheers";
 import { clockTime, localToday, personName } from "../lib/format";
 import { nudgeLine } from "../lib/nudge";
+import { STICKERS, stickerOf } from "../lib/stickers";
 import { nudgeFor } from "../lib/supporting";
 import { radius, space, useColors } from "../lib/theme";
 import { HeartBurst, PopIn, Rain, stillMotion, TypingDots } from "./chat-fx";
-import { Avatar, CheerSquares, Icon } from "./kit";
+import { Avatar, CheerSquares, type HoverState, Icon } from "./kit";
 import { NudgeAvatar } from "./nudge";
 import { ReactionBar, ReactionSummary } from "./reactions";
 import { Text, TextInput } from "./text";
@@ -119,12 +121,15 @@ export function Chat(props: {
   onNudge: (userId: string) => void;
   /** Returns false when the message didn't go through, so the draft stays. */
   onSend: (body: string) => boolean;
+  /** Sends a cheer sticker. Returns false when it didn't go through. */
+  onSticker: (sticker: StickerId) => boolean;
   onTyping: () => void;
 }) {
   const colors = useColors();
   const [draft, setDraft] = useState("");
   const [focused, setFocused] = useState(false);
   const [picker, setPicker] = useState<string | null>(null);
+  const [trayOpen, setTrayOpen] = useState(false);
   const nudge = useMemo(
     () => nudgeFor(props.view, props.userId, Date.now(), props.blocked),
     [props.view, props.userId, props.blocked],
@@ -197,6 +202,10 @@ export function Chat(props: {
       // The next message's first keystroke tells people again.
       lastTyping.current = 0;
     }
+  };
+  const sendSticker = (id: StickerId) => {
+    if (!props.loaded) return;
+    if (props.onSticker(id)) setTrayOpen(false);
   };
   const gutter = props.wide ? 32 : 0;
   const emptyChat = props.empty && rows.length === 0;
@@ -387,9 +396,15 @@ export function Chat(props: {
           alignSelf: "center",
           paddingHorizontal: props.wide ? gutter : space.md,
           paddingTop: space.sm,
-          paddingBottom: props.wide ? 20 : space.md,
+          paddingBottom: props.wide ? 20 : trayOpen ? space.sm : space.md,
+          zIndex: 10,
         }}
       >
+        {trayOpen && props.wide ? (
+          <View style={{ position: "absolute", left: gutter, bottom: "100%", marginBottom: -12 }}>
+            <StickerTray wide onPick={sendSticker} onClose={() => setTrayOpen(false)} />
+          </View>
+        ) : null}
         <View
           style={{
             flexDirection: "row",
@@ -408,6 +423,26 @@ export function Chat(props: {
               : {}),
           }}
         >
+          <Pressable
+            onPress={() => setTrayOpen((o) => !o)}
+            accessibilityRole="button"
+            accessibilityLabel={trayOpen ? "Close stickers" : "Stickers"}
+            aria-expanded={trayOpen}
+            style={(st) => ({
+              width: 44,
+              height: 44,
+              borderRadius: 12,
+              backgroundColor: trayOpen
+                ? colors.tile
+                : (st as HoverState).hovered
+                  ? colors.hover
+                  : "transparent",
+              alignItems: "center",
+              justifyContent: "center",
+            })}
+          >
+            <Icon name="smile" size={24} color={colors.blueText} />
+          </Pressable>
           <TextInput
             value={draft}
             onChangeText={(t) => {
@@ -456,6 +491,85 @@ export function Chat(props: {
             <Icon name="arrow-up" size={20} color={box.body ? "#fff" : colors.sub} />
           </Pressable>
         </View>
+      </View>
+      {trayOpen && !props.wide ? (
+        <StickerTray onPick={sendSticker} onClose={() => setTrayOpen(false)} />
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * The six cheer stickers. On a phone it opens under the message box; on a wide screen it floats above it. One
+ * tap sends and closes it. Escape closes it on the web.
+ */
+function StickerTray(props: { wide?: boolean; onPick: (id: StickerId) => void; onClose: () => void }) {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") props.onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [props.onClose]);
+  return (
+    <View
+      accessibilityLabel="Cheer stickers"
+      style={{
+        backgroundColor: colors.tint,
+        borderColor: colors.line,
+        gap: 12,
+        ...(props.wide
+          ? { borderWidth: 1, borderRadius: radius.sheet, padding: 14, width: 372 }
+          : { borderTopWidth: 1, padding: 14, paddingBottom: 14 + insets.bottom }),
+      }}
+    >
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" }}>
+        <Text style={{ fontSize: 16, fontWeight: "800", color: colors.ink }} accessibilityRole="header">
+          Cheer stickers
+        </Text>
+        <Text style={{ fontSize: 13, color: colors.sub }}>One tap sends</Text>
+      </View>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+        {STICKERS.map((st) => (
+          <Pressable
+            key={st.id}
+            onPress={() => props.onPick(st.id)}
+            accessibilityRole="button"
+            accessibilityLabel={`Send sticker, ${st.words}`}
+            style={(state) => ({
+              width: "31.5%",
+              flexGrow: 1,
+              minHeight: 112,
+              borderWidth: 2,
+              borderColor: colors.outline,
+              backgroundColor: (state as HoverState).hovered ? colors.hover : colors.card,
+              borderRadius: 18,
+              paddingTop: 12,
+              paddingBottom: 10,
+              paddingHorizontal: 6,
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 5,
+            })}
+          >
+            <Text style={{ fontSize: 42, lineHeight: 50 }}>{st.picture}</Text>
+            <Text
+              style={{
+                fontSize: 15,
+                fontWeight: "800",
+                letterSpacing: -0.15,
+                lineHeight: 17,
+                textAlign: "center",
+                color: colors.deep,
+              }}
+            >
+              {st.words}
+            </Text>
+          </Pressable>
+        ))}
       </View>
     </View>
   );
@@ -805,7 +919,8 @@ function MessageRow(props: {
   }
 
   // A skip is a quiet line, like a nudge, that can still be reacted to or reported.
-  if (m.kind !== "text") {
+  const sticker = stickerOf(m);
+  if (m.kind !== "text" && !sticker) {
     return (
       <Pressable
         onLongPress={props.onPick}
@@ -881,7 +996,39 @@ function MessageRow(props: {
               {bar}
               {/* The row is already the keyboard and screen reader stop, so the bubble isn't a second one. */}
               <Pressable onPress={tap} onLongPress={props.onPick} accessible={false} tabIndex={-1}>
-                {big ? (
+                {sticker ? (
+                  <View
+                    accessible
+                    accessibilityRole="image"
+                    accessibilityLabel={`Sticker, ${sticker.words}`}
+                    style={{
+                      width: 168,
+                      borderWidth: 2,
+                      borderColor: mine ? colors.solid : colors.outline,
+                      backgroundColor: mine ? colors.solid : colors.card,
+                      borderRadius: 22,
+                      paddingTop: 18,
+                      paddingHorizontal: 12,
+                      paddingBottom: hasReactions ? 26 : 16,
+                      alignItems: "center",
+                      gap: 6,
+                    }}
+                  >
+                    <Text style={{ fontSize: 64, lineHeight: 74 }}>{sticker.picture}</Text>
+                    <Text
+                      style={{
+                        fontSize: 22,
+                        lineHeight: 25,
+                        fontWeight: "800",
+                        letterSpacing: -0.44,
+                        textAlign: "center",
+                        color: mine ? "#fff" : colors.deep,
+                      }}
+                    >
+                      {sticker.words}
+                    </Text>
+                  </View>
+                ) : big ? (
                   <Text style={{ fontSize: 52, lineHeight: 58, paddingHorizontal: 6 }}>{m.body}</Text>
                 ) : (
                   <View
