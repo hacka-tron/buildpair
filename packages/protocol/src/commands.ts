@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { LocalDate, TimeOfDay, Timestamp, Ulid, UserId } from "./ids";
 import { Ending, ItemKind, Reflection, Repeat, SpaceColor, Visibility } from "./model";
+import { StickerId } from "./stickers";
 import { SpaceSymbol } from "./symbol";
 
 const cmd = <T extends string, P extends z.ZodType>(type: T, payload: P) =>
@@ -80,6 +81,8 @@ export const SendMessage = cmd(
   "message.send",
   z.object({ messageId: Ulid, body: z.string().trim().min(1).max(4000) }),
 );
+/** A cheer sticker: a chat line that carries one of the fixed sticker IDs instead of words. */
+export const SendSticker = cmd("sticker.send", z.object({ messageId: Ulid, sticker: StickerId }));
 /** A weekly look back, posted to the space's chat. */
 export const PostReflection = cmd("reflection.post", Reflection.extend({ messageId: Ulid }));
 export const ToggleReaction = cmd(
@@ -107,6 +110,7 @@ export const Command = z.discriminatedUnion("type", [
   WontDoItem,
   PostUpdate,
   SendMessage,
+  SendSticker,
   PostReflection,
   ToggleReaction,
   SendNudge,

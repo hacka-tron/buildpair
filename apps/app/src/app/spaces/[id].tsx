@@ -282,6 +282,7 @@ export default function SpaceScreen() {
       onReport={(m) => setPerson({ userId: m.authorId, messageId: m.id })}
       onReact={(messageId, emoji) => run({ type: "reaction.toggle", payload: { messageId, emoji } })}
       onSend={(body) => run({ type: "message.send", payload: { messageId: newId(), body } })}
+      onSticker={(sticker) => run({ type: "sticker.send", payload: { messageId: newId(), sticker } })}
       onTyping={() => sync.typing()}
     />
   );

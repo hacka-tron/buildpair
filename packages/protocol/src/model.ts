@@ -57,8 +57,9 @@ export type Item = z.infer<typeof Item>;
  * "reflection": a weekly look back; its body is JSON with `wins`, `blockers` and `next` (see Reflection).
  * "nudge": the author nudged `targetId`; it has no text, because the ending shown is the nudged person's
  * own, read when the line is drawn.
+ * "sticker": a cheer sticker; its body is one of STICKER_IDS (the app draws the picture and the words).
  */
-export const MessageKind = z.enum(["text", "update", "completion", "skip", "reflection", "nudge"]);
+export const MessageKind = z.enum(["text", "update", "completion", "skip", "reflection", "nudge", "sticker"]);
 export type MessageKind = z.infer<typeof MessageKind>;
 
 export const Reflection = z.object({

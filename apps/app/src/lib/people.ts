@@ -1,6 +1,7 @@
 import type { SpaceState } from "@buildpair/domain";
 import type { SpaceSymbol } from "@buildpair/protocol";
 import type { SpaceSummary } from "./api";
+import { previewText } from "./stickers";
 import { checkIns, QUIET_DAYS } from "./supporting";
 import { shownSymbol } from "./symbols";
 
@@ -85,7 +86,7 @@ export function recentWords(
     // first old one could hide a recent one.
     for (let i = view.messages.length - 1; i >= 0; i--) {
       const m = view.messages[i];
-      if (!m || (m.kind !== "text" && m.kind !== "update")) continue;
+      if (!m || (m.kind !== "text" && m.kind !== "update" && m.kind !== "sticker")) continue;
       if (m.authorId === userId || blocked.has(m.authorId) || seen.has(m.authorId)) continue;
       const author = view.members[m.authorId];
       if (!author) continue;
@@ -94,7 +95,7 @@ export function recentWords(
         const item = view.items[m.itemId];
         if (!item || (item.visibility === "owner" && item.ownerId !== userId)) continue;
       }
-      const body = snippet(m.body);
+      const body = snippet(previewText(m));
       if (!body) continue;
       seen.add(m.authorId);
       notes.push({

@@ -75,7 +75,8 @@ export function sparkFor(view: SpaceState, now: number, timeZone: string): Spark
         progress.add(day());
     } else if (supporters.has(m.authorId)) {
       const nudge = m.kind === "nudge" && m.targetId === owner.userId;
-      if ((m.kind === "text" && (!m.itemId || shared(m.itemId))) || nudge) answered.add(day());
+      if (((m.kind === "text" || m.kind === "sticker") && (!m.itemId || shared(m.itemId))) || nudge)
+        answered.add(day());
     }
   }
 

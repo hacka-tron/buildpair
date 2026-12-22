@@ -1,6 +1,7 @@
 import {
   type Command,
   type Item,
+  isStickerId,
   type Message,
   type Repeat,
   SpaceSymbol,
@@ -306,6 +307,14 @@ export function decide(state: SpaceState, command: Command, actorId: UserId): De
     case "message.send":
       if (state.messages.some((m) => m.id === command.payload.messageId)) return { ok: true, events: [] };
       return { ok: true, events: [chat("text", command.payload.body, null, command.payload.messageId)] };
+    case "sticker.send": {
+      const { messageId, sticker } = command.payload;
+      if (state.messages.some((m) => m.id === messageId)) return { ok: true, events: [] };
+      // The command schema already limits this; the rule is kept here because clients and the room both run decide.
+      if (!isStickerId(sticker))
+        return reject("That sticker isn't one this version knows. Update the app and try again.");
+      return { ok: true, events: [chat("sticker", sticker, null, messageId)] };
+    }
     case "reflection.post": {
       const { messageId } = command.payload;
       if (state.messages.some((m) => m.id === messageId)) return { ok: true, events: [] };
