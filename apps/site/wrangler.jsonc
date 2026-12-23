@@ -7,7 +7,8 @@
     "directory": "./public",
     "binding": "ASSETS",
     "html_handling": "drop-trailing-slash",
-    "run_worker_first": ["/config.js", "/join/*", "/app", "/sign-in", "/", "/privacy", "/terms"]
+    // Every request, files too, so that none is answered over http or on www.
+    "run_worker_first": true
   },
   "vars": {
     "API_URL": "http://localhost:8787",
@@ -28,7 +29,11 @@
     },
     "production": {
       "name": "buildpair-site-production",
-      "routes": [{ "pattern": "buildpair.app", "custom_domain": true }],
+      "routes": [
+        { "pattern": "buildpair.app", "custom_domain": true },
+        // Only here to be sent on to buildpair.app.
+        { "pattern": "www.buildpair.app", "custom_domain": true }
+      ],
       "vars": {
         "API_URL": "https://api.buildpair.app",
         "APP_URL": "https://app.buildpair.app",
