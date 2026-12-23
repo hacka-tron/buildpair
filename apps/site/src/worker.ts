@@ -1,7 +1,8 @@
 /**
  * The landing site at buildpair.app. Static pages come from ./public; this Worker adds the few
  * things that differ per environment: the browser config (where the API and the app live) and
- * redirects for invite links, which are shared as buildpair.app/join/<token>.
+ * redirects for invite links, which are shared as buildpair.app/join/<token>. It also sends http and
+ * www to https://buildpair.app, so it has to run before every file (run_worker_first).
  */
 export interface Env {
   ASSETS: Fetcher;
@@ -15,6 +16,16 @@ export interface Env {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+
+    // The API only takes calls from the https address, so the form can't work anywhere else.
+    // Only our own domain: local runs (localhost, or a computer's address on the network) stay on http.
+    const deployed = url.hostname === "buildpair.app" || url.hostname.endsWith(".buildpair.app");
+    const www = url.hostname === "www.buildpair.app";
+    if (deployed && (url.protocol === "http:" || www)) {
+      url.protocol = "https:";
+      if (www) url.hostname = "buildpair.app";
+      return Response.redirect(url.href, 301);
+    }
 
     if (url.pathname === "/config.js") {
       const config = {

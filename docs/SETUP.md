@@ -18,7 +18,7 @@ Everything below is free at the start except Apple's developer program. CI check
 
 ## Domains
 
-The deploy workflow attaches these custom domains automatically: `buildpair.app` (landing), `app.buildpair.app` (web app), `api.buildpair.app` (API), and the staging equivalents `staging.`, `app-staging.`, `api-staging.`.
+The deploy workflow attaches these custom domains automatically: `buildpair.app` (landing), `app.buildpair.app` (web app), `api.buildpair.app` (API), and the staging equivalents `staging.`, `app-staging.`, `api-staging.`. Production also attaches `www.buildpair.app`, which the site sends on to `buildpair.app`.
 
 ## Opening production: `SIGNUP_MODE`
 

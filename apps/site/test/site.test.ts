@@ -1,6 +1,7 @@
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import worker from "../src/worker";
+import wrangler from "../wrangler.jsonc?raw";
 
 describe("landing site", () => {
   it("serves the landing page with security headers", async () => {
@@ -157,5 +158,71 @@ describe("landing site while only the early access list is open", () => {
   it("still serves the landing and privacy pages", async () => {
     expect((await get("/")).status).toBe(200);
     expect(await (await get("/privacy")).text()).toContain("early access list");
+  });
+});
+
+describe("one address: https://buildpair.app", () => {
+  const get = (address: string) => SELF.fetch(address, { redirect: "manual" });
+  const redirects = async (from: string, to: string) => {
+    const res = await get(from);
+    expect(res.status, from).toBe(301);
+    expect(res.headers.get("location"), from).toBe(to);
+  };
+
+  it("sends http to https on deployed hosts, keeping the path and query", async () => {
+    for (const host of ["buildpair.app", "staging.buildpair.app"]) {
+      for (const rest of ["/", "/privacy", "/styles.css", "/nothing-here", "/?ref=a%20b&x=1&x=2"]) {
+        await redirects(`http://${host}${rest}`, `https://${host}${rest}`);
+      }
+      // Invite links and the config go to https first, then behave as they always did.
+      await redirects(`http://${host}/join/abc123?x=1`, `https://${host}/join/abc123?x=1`);
+      await redirects(`http://${host}/config.js`, `https://${host}/config.js`);
+    }
+    await redirects("HTTP://BUILDPAIR.APP/Privacy", "https://buildpair.app/Privacy");
+    // A path that looks like another site stays on ours.
+    await redirects("http://buildpair.app//example.com/x", "https://buildpair.app//example.com/x");
+    const long = `/?q=${"a".repeat(4000)}`;
+    await redirects(`http://buildpair.app${long}`, `https://buildpair.app${long}`);
+  });
+
+  it("sends www to the bare domain in one step", async () => {
+    for (const scheme of ["http", "https"]) {
+      await redirects(`${scheme}://www.buildpair.app/`, "https://buildpair.app/");
+      await redirects(
+        `${scheme}://www.buildpair.app/join/abc123?x=1`,
+        "https://buildpair.app/join/abc123?x=1",
+      );
+      await redirects(`${scheme}://WWW.Buildpair.App/styles.css`, "https://buildpair.app/styles.css");
+    }
+  });
+
+  it("leaves local runs and other hosts alone", async () => {
+    for (const host of [
+      "localhost:8788",
+      "127.0.0.1:8788",
+      "192.168.1.20:8788",
+      "evilbuildpair.app",
+      "buildpair.app.example.com",
+      "www.example.com",
+    ]) {
+      expect((await get(`http://${host}/privacy`)).status, host).toBe(200);
+    }
+  });
+
+  it("serves invite links and the config over https as before", async () => {
+    const join = await get("https://buildpair.app/join/abc123");
+    expect(join.status).toBe(302);
+    expect(join.headers.get("location")).toBe("http://localhost:8081/join/abc123");
+    expect((await get("https://buildpair.app/config.js")).status).toBe(200);
+  });
+
+  // The tests call the Worker directly, so the settings that get requests to it are checked here.
+  it("runs before every file, and takes www on production only", () => {
+    const config = JSON.parse(wrangler.replace(/^\s*\/\/.*$/gm, ""));
+    expect(config.assets.run_worker_first).toBe(true);
+    const hosts = (name: string) =>
+      config.env[name].routes.map((route: { pattern: string }) => route.pattern);
+    expect(hosts("production")).toEqual(["buildpair.app", "www.buildpair.app"]);
+    expect(hosts("staging")).toEqual(["staging.buildpair.app"]);
   });
 });
