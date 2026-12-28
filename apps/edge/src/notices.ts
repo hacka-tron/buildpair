@@ -24,13 +24,13 @@ export type NoticeKind = keyof typeof Kinds;
 const Settings = z.strictObject({ ...Kinds, quiet: z.boolean(), from: TimeOfDay, until: TimeOfDay });
 export type NoticeSettings = z.infer<typeof Settings>;
 
-/** What holds until a person chooses. Only their own choices are stored. */
+/** What holds until a person chooses. The times are there for when they turn quiet hours on. Only their own choices are stored. */
 export const DEFAULT_NOTICES: NoticeSettings = {
   reminders: true,
   messages: true,
   requests: true,
   highFives: false,
-  quiet: true,
+  quiet: false,
   from: "22:00",
   until: "07:00",
 };

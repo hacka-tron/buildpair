@@ -108,17 +108,18 @@ const invite = async (who: Person, spaceId: string, them: Person) =>
 const heldSoon = (who: Person, n: number) =>
   vi.waitFor(async () => expect(await held(who)).toHaveLength(n), { timeout: 5000 });
 
-/** Maya with a browser and a space people can ask to join. */
+/** Maya with a browser, quiet hours turned on, and a space people can ask to join. */
 async function owner(zone: string | null = NY) {
   const push = pushService();
   const maya = await person("maya");
   const mine = await subscribe(maya, zone);
+  expect((await set(maya, { quiet: true })).status).toBe(200);
   const home = await spaceOf(maya);
   return { push, maya, mine, home, token: await link(maya, home) };
 }
 
 describe("the settings", () => {
-  it("start as drawn, with nothing muted, also on a hub from before them", async () => {
+  it("start as approved, quiet hours off with their times filled in, with nothing muted, also on a hub from before them", async () => {
     const { maya } = await owner();
     await runInDurableObject(maya.hub, (hub, s) => {
       for (const t of ["notice_settings", "notice_muted", "notice_held"])
@@ -131,7 +132,7 @@ describe("the settings", () => {
         messages: true,
         requests: true,
         highFives: false,
-        quiet: true,
+        quiet: false,
         from: "22:00",
         until: "07:00",
       },
@@ -139,7 +140,7 @@ describe("the settings", () => {
     });
   });
 
-  it("on a hub from before them, an alarm works and a request is held at night", async () => {
+  it("on a hub from before them, an alarm works and a request is told at once at night", async () => {
     const { push, maya, mine, token } = await owner();
     await runInDurableObject(maya.hub, (hub, s) => {
       for (const t of ["notice_settings", "notice_muted", "notice_held"])
@@ -150,8 +151,21 @@ describe("the settings", () => {
     await work(maya);
     vi.setSystemTime(NIGHT);
     await ask(await person("jordan"), token);
-    await goTo(maya, MORNING);
+    await work(maya);
     expect(await push.said(mine)).toHaveLength(1);
+  });
+
+  it("turning quiet hours on for the first time takes the times filled in and the device's zone", async () => {
+    const maya = await person("maya");
+    await subscribe(maya, null);
+    const res = await set(maya, { quiet: true }, NY);
+    expect(((await res.json()) as NoticeState).settings).toMatchObject({
+      quiet: true,
+      from: "22:00",
+      until: "07:00",
+    });
+    vi.setSystemTime(NIGHT);
+    expect(await may(maya, "requests")).toBe("held");
   });
 
   it("keep one change and leave the rest, for every device of that person and nobody else", async () => {
@@ -429,6 +443,20 @@ describe("reminders", () => {
   });
 });
 
+describe("somebody who never chose anything", () => {
+  it("is told at once at night, and nothing is held", async () => {
+    const push = pushService();
+    const maya = await person("maya");
+    const mine = await subscribe(maya);
+    const token = await link(maya, await spaceOf(maya));
+    vi.setSystemTime(NIGHT);
+    await ask(await person("jordan"), token);
+    expect(await held(maya)).toEqual([]);
+    await work(maya);
+    expect(await push.said(mine)).toMatchObject([{ k: "request", body: "Someone asks to join Life" }]);
+  });
+});
+
 describe("a request in quiet hours", () => {
   it("waits, holding only the kind, the space and a count, and comes at the end exactly once", async () => {
     const { push, maya, mine, home, token } = await owner();
@@ -643,11 +671,12 @@ describe("requests and invitations switched off", () => {
 });
 
 describe("an invitation", () => {
-  /** Maya invites, Jordan has the browser. */
+  /** Maya invites, Jordan has the browser and quiet hours. */
   async function invited() {
     const push = pushService();
     const [maya, jordan] = [await person("maya"), await person("jordan")];
     const theirs = await subscribe(jordan);
+    await set(jordan, { quiet: true });
     return { push, maya, jordan, theirs, home: await spaceOf(maya) };
   }
 
@@ -761,6 +790,7 @@ describe("an invitation", () => {
     const [off, quiet, nobody] = [jordan, sam, "BP-2222-3333-4444"];
     await subscribe(sam);
     await set(off, { requests: false });
+    await set(quiet, { quiet: true });
     await Promise.all([codeOf(off), codeOf(quiet), codeOf(maya)]);
     const codes = [await codeOf(off), await codeOf(quiet), nobody, await codeOf(await person("plain"))];
     vi.setSystemTime(NIGHT);

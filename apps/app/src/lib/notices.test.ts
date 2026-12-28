@@ -27,7 +27,7 @@ const FIRST: NoticeSettings = {
   messages: true,
   requests: true,
   highFives: false,
-  quiet: true,
+  quiet: false,
   from: "22:00",
   until: "07:00",
 };
