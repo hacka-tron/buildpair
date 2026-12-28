@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { pressedState } from "../lib/accessibility";
 import { isBigEmoji } from "../lib/big-emoji";
 import { effectFor } from "../lib/celebrate";
-import { chatRows } from "../lib/chat";
+import { chatRows, sharesCard } from "../lib/chat";
 import { chatBox } from "../lib/chat-box";
 import { HIGH_FIVE } from "../lib/cheers";
 import { clockTime, localToday, personName } from "../lib/format";
@@ -60,6 +60,8 @@ function ChatCell({
 }
 
 let raisedKey: string | null = null;
+/** The message that raised it. Lines in one card share a cell, so one letting go must not drop another's menu. */
+let raisedBy: string | null = null;
 const raisedListeners = new Set<() => void>();
 const subscribeRaised = (l: () => void) => {
   raisedListeners.add(l);
@@ -68,9 +70,12 @@ const subscribeRaised = (l: () => void) => {
   };
 };
 /** Put a row above the others while its bar is open, and put it back after. */
-function setRaised(key: string, on: boolean) {
-  if (on ? raisedKey === key : raisedKey !== key) return;
-  raisedKey = on ? key : null;
+function setRaised(key: string, by: string, on: boolean) {
+  if (!on && raisedBy !== by) return;
+  raisedBy = on ? by : null;
+  const next = on ? key : null;
+  if (raisedKey === next) return;
+  raisedKey = next;
   for (const l of raisedListeners) l();
 }
 
@@ -150,8 +155,9 @@ export function Chat(props: {
         readUpTo: props.readUpTo,
         openedAt: props.openedAt,
         dayLabel,
+        sharesCard: (m) => sharesCard(props.view.items, m),
       }),
-    [props.view.messages, props.blocked, props.userId, props.readUpTo, props.openedAt],
+    [props.view.messages, props.view.items, props.blocked, props.userId, props.readUpTo, props.openedAt],
   );
   // Messages already here when the chat opened stay still; ones that arrive or are sent pop in.
   const seen = useRef<Set<string> | null>(null);
@@ -209,6 +215,57 @@ export function Chat(props: {
     if (!props.loaded) return;
     if (props.onSticker(id)) setTrayOpen(false);
   };
+  const titleOf = (m: Message) => (m.itemId ? props.view.items[m.itemId]?.title : undefined);
+  const reactionsOf = (m: Message) => withoutBlocked(props.view.reactions[m.id] ?? {}, props.blocked);
+  const renderMessage = (m: Message, first: boolean, last: boolean, groupKey?: string) => (
+    <MessageRow
+      key={m.id}
+      groupKey={groupKey}
+      message={m}
+      first={first}
+      last={last}
+      wide={props.wide}
+      animate={isNew(m, seen.current, props.pendingIds)}
+      itemTitle={titleOf(m)}
+      author={props.nameOf(m.authorId)}
+      nameOf={props.nameOf}
+      nameFor={props.nameFor}
+      authorName={personName(props.view, m.authorId)}
+      pending={props.pendingIds.has(m.id)}
+      nudge={
+        m.kind === "nudge" && m.targetId
+          ? nudgeLine({
+              // Real names on every screen, so the ending ("and owes them a coffee") reads right.
+              author: personName(props.view, m.authorId),
+              target: props.view.members[m.targetId]?.name ?? "someone",
+              ending: props.view.endings[m.targetId],
+              targetBlocked: props.blocked.has(m.targetId),
+            })
+          : undefined
+      }
+      onNudge={props.readOnly ? () => undefined : props.onNudge}
+      reactions={reactionsOf(m)}
+      userId={props.userId}
+      picking={picker === m.id}
+      onPick={() => setPicker((p) => (p === m.id ? null : m.id))}
+      onReact={
+        props.readOnly
+          ? undefined
+          : (emoji) => {
+              setPicker(null);
+              props.onReact(m.id, emoji);
+            }
+      }
+      onReport={
+        m.authorId === props.userId
+          ? undefined
+          : () => {
+              setPicker(null);
+              props.onReport(m);
+            }
+      }
+    />
+  );
   const gutter = props.wide ? 32 : 0;
   const emptyChat = props.empty && rows.length === 0;
   return (
@@ -302,52 +359,21 @@ export function Chat(props: {
                 </Text>
                 <View style={{ flex: 1, height: 1.5, backgroundColor: colors.tile }} />
               </View>
-            ) : (
-              <MessageRow
-                message={r.message}
-                first={r.first}
-                last={r.last}
+            ) : r.kind === "finished" ? (
+              <FinishedCard
+                messages={r.messages}
                 wide={props.wide}
-                animate={isNew(r.message, seen.current, props.pendingIds)}
-                itemTitle={r.message.itemId ? props.view.items[r.message.itemId]?.title : undefined}
-                author={props.nameOf(r.message.authorId)}
-                nameOf={props.nameOf}
+                mine={r.messages[0].authorId === props.userId}
+                author={personName(props.view, r.messages[0].authorId)}
+                titleOf={titleOf}
+                cheered={[...new Set(r.messages.flatMap((m) => reactionsOf(m)[HIGH_FIVE] ?? []))]}
                 nameFor={props.nameFor}
-                authorName={personName(props.view, r.message.authorId)}
-                pending={props.pendingIds.has(r.message.id)}
-                nudge={
-                  r.message.kind === "nudge" && r.message.targetId
-                    ? nudgeLine({
-                        // Real names on every screen, so the ending ("and owes them a coffee") reads right.
-                        author: personName(props.view, r.message.authorId),
-                        target: props.view.members[r.message.targetId]?.name ?? "someone",
-                        ending: props.view.endings[r.message.targetId],
-                        targetBlocked: props.blocked.has(r.message.targetId),
-                      })
-                    : undefined
-                }
-                onNudge={props.readOnly ? () => undefined : props.onNudge}
-                reactions={withoutBlocked(props.view.reactions[r.message.id] ?? {}, props.blocked)}
-                userId={props.userId}
-                picking={picker === r.message.id}
-                onPick={() => setPicker((p) => (p === r.message.id ? null : r.message.id))}
-                onReact={
-                  props.readOnly
-                    ? undefined
-                    : (emoji) => {
-                        setPicker(null);
-                        props.onReact(r.message.id, emoji);
-                      }
-                }
-                onReport={
-                  r.message.authorId === props.userId
-                    ? undefined
-                    : () => {
-                        setPicker(null);
-                        props.onReport(r.message);
-                      }
-                }
-              />
+                onToggle={() => setPicker(null)}
+              >
+                {(m) => renderMessage(m, true, true, r.key)}
+              </FinishedCard>
+            ) : (
+              renderMessage(r.message, r.first, r.last)
             )
           }
         />
@@ -604,7 +630,103 @@ function StillSending() {
 /** A face for the chat: yours is solid, everyone else's is outlined. */
 export const FACE = { wide: 32, phone: 30 } as const;
 
+function FinishedMark({
+  face,
+  cheered,
+  nameFor,
+}: {
+  face: number;
+  cheered: string[];
+  nameFor: (id: string) => string;
+}) {
+  const colors = useColors();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center" }}>
+      <View
+        accessible
+        accessibilityLabel="Done"
+        style={{
+          width: face,
+          height: face,
+          borderRadius: face * radius.square,
+          backgroundColor: colors.solid,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <Icon name="check" size={18} color={colors.onSolid} />
+      </View>
+      {cheered.length ? (
+        <View style={{ marginLeft: -8 }}>
+          <CheerSquares people={cheered.map((id) => ({ id, name: nameFor(id) }))} size={face} overlap={8} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function FinishedCard(props: {
+  messages: Message[];
+  wide: boolean;
+  mine: boolean;
+  author: string;
+  titleOf: (m: Message) => string | undefined;
+  cheered: string[];
+  nameFor: (id: string) => string;
+  /** A reaction bar left open on a line goes with it. */
+  onToggle: () => void;
+  children: (message: Message) => ReactNode;
+}) {
+  const colors = useColors();
+  const [open, setOpen] = useState(false);
+  const { messages, mine, author } = props;
+  const from = clockTime(messages[0]!.createdAt);
+  const to = clockTime(messages.at(-1)!.createdAt);
+  return (
+    <View
+      style={{
+        ...(props.wide ? { width: "100%" } : { marginHorizontal: 14 }),
+        marginTop: 16,
+        borderWidth: 1.5,
+        borderColor: colors.cardBorder,
+        borderRadius: 18,
+        padding: 8,
+        paddingLeft: 14,
+        backgroundColor: colors.card,
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44 }}>
+        <FinishedMark face={32} cheered={props.cheered} nameFor={props.nameFor} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={{ fontSize: 16, fontWeight: "700", color: colors.ink, lineHeight: 21 }}>
+            {mine ? "You" : author} finished {messages.length} things
+          </Text>
+          <Text numberOfLines={2} style={{ fontSize: 13, color: colors.sub, lineHeight: 17 }}>
+            {open
+              ? [...new Set([from, to])].join(" to ")
+              : messages.map((m) => props.titleOf(m) ?? m.body).join(", ")}
+          </Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          aria-expanded={open}
+          accessibilityLabel={`${open ? "Hide" : "Show"} ${mine ? "your" : `${author}'s`} finished items`}
+          onPress={() => {
+            props.onToggle();
+            setOpen((value) => !value);
+          }}
+          style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+        >
+          <Icon name={open ? "chevron-down" : "chevron-right"} size={20} />
+        </Pressable>
+      </View>
+      {open ? <View style={{ marginTop: 8 }}>{messages.map(props.children)}</View> : null}
+    </View>
+  );
+}
+
 function MessageRow(props: {
+  groupKey?: string;
   message: Message;
   /** Starts or ends a run of lines from one person. */
   first: boolean;
@@ -691,11 +813,12 @@ function MessageRow(props: {
   );
   // While its bar shows, the message sits above its own pills and time, so the More menu covers them.
   const lifted = hovered || props.picking ? 20 : 0;
-  const id = m.id;
+  const cell = props.groupKey ?? m.id;
   useEffect(() => {
-    setRaised(id, lifted > 0);
-    return () => setRaised(id, false);
-  }, [id, lifted]);
+    if (!lifted) return;
+    setRaised(cell, m.id, true);
+    return () => setRaised(cell, m.id, false);
+  }, [cell, m.id, lifted]);
   // On a finished item's card the high fives are the squares beside the tick, so they aren't pills too.
   const pills =
     m.kind === "completion"
@@ -804,6 +927,82 @@ function MessageRow(props: {
   if (m.kind === "completion") {
     const cheered = props.reactions[HIGH_FIVE] ?? [];
     const fived = cheered.includes(props.userId);
+    const title = props.itemTitle ?? m.body;
+    const compact = !!props.groupKey;
+    const highFive =
+      mine || !props.onReact ? null : (
+        <Pressable
+          onPress={() => props.onReact?.(HIGH_FIVE)}
+          accessibilityRole="button"
+          {...pressedState(fived)}
+          accessibilityLabel={
+            compact
+              ? `${fived ? "Take back your high five for" : "High five"} ${title}`
+              : fived
+                ? "Take back your high five"
+                : "High five"
+          }
+          style={{
+            minHeight: 44,
+            justifyContent: "center",
+            ...(compact
+              ? { width: 44, alignItems: "center", borderRadius: 12 }
+              : { borderRadius: 13, paddingHorizontal: 14 }),
+            backgroundColor: fived ? colors.solid : colors.tint,
+          }}
+        >
+          <Text
+            style={{
+              fontSize: compact ? 17 : 15,
+              fontWeight: "700",
+              color: fived ? colors.onSolid : colors.noteInk,
+            }}
+          >
+            {compact ? HIGH_FIVE : fived ? "🙌 High fived" : "🙌 High five"}
+          </Text>
+        </Pressable>
+      );
+    if (compact) {
+      return (
+        <Pressable
+          onLongPress={props.onPick}
+          onPress={props.picking ? props.onPick : undefined}
+          style={{ zIndex: lifted, opacity, borderTopWidth: 1, borderColor: colors.line }}
+        >
+          <View
+            style={{
+              zIndex: lifted,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 12,
+              minHeight: 44,
+              paddingLeft: 4,
+              paddingRight: 6,
+            }}
+          >
+            {bar}
+            {/* Keep the bar out of the way as the pointer moves between high five buttons. */}
+            <View
+              onPointerEnter={hoverIn}
+              onPointerLeave={hoverOut}
+              style={{ flex: 1, minHeight: 44, justifyContent: "center" }}
+            >
+              <Text style={{ fontSize: 15, color: colors.ink, lineHeight: 21 }}>{title}</Text>
+            </View>
+            {cheered.length ? (
+              <CheerSquares
+                people={cheered.map((id) => ({ id, name: props.nameFor(id) }))}
+                size={24}
+                overlap={8}
+              />
+            ) : null}
+            <Text style={{ fontSize: 13, color: colors.sub }}>{time}</Text>
+            {highFive}
+          </View>
+          {hasPills ? <View style={{ marginTop: 6 }}>{reactions}</View> : null}
+        </Pressable>
+      );
+    }
     const who = mine ? "You" : props.authorName;
     return (
       <Pressable
@@ -829,58 +1028,16 @@ function MessageRow(props: {
                 backgroundColor: colors.card,
               }}
             >
-              <View style={{ flexDirection: "row", alignItems: "center" }}>
-                <View
-                  accessible
-                  accessibilityLabel="Done"
-                  style={{
-                    width: face,
-                    height: face,
-                    borderRadius: face * radius.square,
-                    backgroundColor: colors.solid,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Icon name="check" size={18} color="#fff" />
-                </View>
-                {cheered.length ? (
-                  <View style={{ marginLeft: -8 }}>
-                    <CheerSquares
-                      people={cheered.map((id) => ({ id, name: props.nameFor(id) }))}
-                      size={face}
-                      overlap={8}
-                    />
-                  </View>
-                ) : null}
-              </View>
+              <FinishedMark face={face} cheered={cheered} nameFor={props.nameFor} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ fontSize: 16, fontWeight: "700", color: colors.ink, lineHeight: 21 }}>
-                  {props.itemTitle ?? m.body}
+                  {title}
                 </Text>
                 <Text style={{ fontSize: 13, color: colors.sub, lineHeight: 17 }}>
                   {props.wide ? `${who} finished this, ${time}` : `${who}, ${time}`}
                 </Text>
               </View>
-              {mine || !props.onReact ? null : (
-                <Pressable
-                  onPress={() => props.onReact?.(HIGH_FIVE)}
-                  accessibilityRole="button"
-                  {...pressedState(fived)}
-                  accessibilityLabel={fived ? "Take back your high five" : "High five"}
-                  style={{
-                    minHeight: 44,
-                    justifyContent: "center",
-                    borderRadius: 13,
-                    paddingHorizontal: 14,
-                    backgroundColor: fived ? colors.solid : colors.tint,
-                  }}
-                >
-                  <Text style={{ fontSize: 15, fontWeight: "700", color: fived ? "#fff" : colors.noteInk }}>
-                    {fived ? "🙌 High fived" : "🙌 High five"}
-                  </Text>
-                </Pressable>
-              )}
+              {highFive}
             </View>
           </PopIn>
         </View>

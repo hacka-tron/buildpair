@@ -1,6 +1,6 @@
 import type { Message } from "@buildpair/protocol";
 import { describe, expect, it } from "vitest";
-import { chatRows, newMessages, runs } from "./chat";
+import { chatRows, newMessages, runs, sharesCard } from "./chat";
 
 let seq = 0;
 const line = (
@@ -34,6 +34,7 @@ describe("chat runs", () => {
   });
 });
 
+const small = (m: Message) => m.itemId !== "goal";
 const dayLabel = () => "Day";
 const OPENED = Date.parse("2026-12-21T13:00:00Z");
 
@@ -81,7 +82,14 @@ describe("chatRows", () => {
       line("maya", "2026-12-21T12:02:00Z"),
     ];
     const rows = sorted(
-      chatRows(m, { blocked: new Set(), userId: "maya", readUpTo: undefined, dayLabel, openedAt: OPENED }),
+      chatRows(m, {
+        blocked: new Set(),
+        userId: "maya",
+        readUpTo: undefined,
+        sharesCard: small,
+        dayLabel,
+        openedAt: OPENED,
+      }),
     );
     expect(rows.map((r) => r.kind)).toEqual(["day", "message", "message", "message"]);
     expect(rows.slice(1).map((r) => (r.kind === "message" ? [r.first, r.last] : null))).toEqual([
@@ -99,7 +107,14 @@ describe("chatRows", () => {
       line("jordan", "2026-12-21T12:03:00Z"),
     ];
     const rows = sorted(
-      chatRows(m, { blocked: new Set(), userId: "maya", readUpTo: m[0]!.seq, dayLabel, openedAt: OPENED }),
+      chatRows(m, {
+        blocked: new Set(),
+        userId: "maya",
+        readUpTo: m[0]!.seq,
+        sharesCard: small,
+        dayLabel,
+        openedAt: OPENED,
+      }),
     );
     expect(rows.map((r) => (r.kind === "new" ? `new ${r.count}` : r.kind))).toEqual([
       "day",
@@ -122,6 +137,7 @@ describe("chatRows", () => {
         blocked: new Set(["bad"]),
         userId: "maya",
         readUpTo: undefined,
+        sharesCard: small,
         dayLabel,
         openedAt: OPENED,
       }),
@@ -135,6 +151,7 @@ describe("chatRows", () => {
       blocked: new Set(),
       userId: "maya",
       readUpTo: undefined,
+      sharesCard: small,
       dayLabel,
       openedAt: OPENED,
     });
@@ -149,6 +166,7 @@ describe("chatRows around the new line", () => {
       blocked: new Set(),
       userId: "maya",
       readUpTo: m[0]!.seq,
+      sharesCard: small,
       dayLabel,
       openedAt: OPENED,
     }).reverse();
@@ -159,5 +177,104 @@ describe("chatRows around the new line", () => {
       [true, true],
       [true, true],
     ]);
+  });
+});
+
+describe("finished items in chat", () => {
+  const at = "2026-12-21T09:12:00";
+  const done = (author = "maya", time = at, itemId = "todo") => line(author, time, "completion", { itemId });
+  const rows = (messages: Message[], readUpTo?: number) =>
+    chatRows(messages, {
+      blocked: new Set(["bad"]),
+      userId: "sam",
+      readUpTo,
+      dayLabel,
+      sharesCard: small,
+      openedAt: Infinity,
+    }).reverse();
+  const kinds = (messages: Message[]) => rows(messages).map((r) => r.kind);
+
+  it("keeps two finishes in order even hours apart", () => {
+    const messages = [done(), done("maya", "2026-12-21T12:40:00", "habit")];
+    expect(rows(messages).slice(1)).toEqual([{ kind: "finished", messages, key: messages[0]!.id }]);
+  });
+
+  it("lets to-dos and habits share a card, and never a goal or an item that is gone", () => {
+    const items = { todo: { kind: "todo" }, habit: { kind: "habit" }, goal: { kind: "goal" } } as const;
+    const shares = (itemId: string) => sharesCard(items, done("maya", at, itemId));
+    expect(["todo", "habit", "goal", "deleted"].map(shares)).toEqual([true, true, false, false]);
+  });
+
+  it("leaves one finish alone", () => {
+    const message = done();
+    expect(rows([message])[1]).toEqual({ kind: "message", message, first: true, last: true });
+  });
+
+  it("keeps a goal between finishes on its own", () => {
+    expect(kinds([done(), done("maya", at, "goal"), done()])).toEqual([
+      "day",
+      "message",
+      "message",
+      "message",
+    ]);
+  });
+
+  it.each(["text", "skip", "sticker", "update", "reflection"] as const)(
+    "ends a card at a %s line",
+    (kind) => {
+      expect(kinds([done(), line("maya", at, kind), done()])).toEqual([
+        "day",
+        "message",
+        "message",
+        "message",
+      ]);
+    },
+  );
+
+  it("separates people", () => {
+    expect(kinds([done(), done("sam")])).toEqual(["day", "message", "message"]);
+  });
+
+  it("ends at local midnight", () => {
+    expect(kinds([done("maya", "2026-12-21T23:59:00"), done("maya", "2026-12-22T00:00:00")])).toEqual([
+      "day",
+      "message",
+      "day",
+      "message",
+    ]);
+  });
+
+  it("keeps the new messages line and counts each new finish", () => {
+    const first = done();
+    expect(rows([first, done(), done()], first.seq).slice(1)).toMatchObject([
+      { kind: "message" },
+      { kind: "new", count: 2 },
+      { kind: "finished" },
+    ]);
+  });
+
+  it("returns to a single message after undo", () => {
+    const messages = [done(), done()];
+    expect(kinds(messages)).toEqual(["day", "finished"]);
+    messages.pop();
+    expect(kinds(messages)).toEqual(["day", "message"]);
+  });
+
+  it("drops a blocked person's lines before grouping", () => {
+    const a = done();
+    const b = done();
+    expect(rows([a, done("bad"), b]).slice(1)).toEqual([{ kind: "finished", messages: [a, b], key: a.id }]);
+  });
+
+  it("keeps the first ID as more finishes arrive", () => {
+    const a = done();
+    const b = done();
+    expect(rows([a, b])[1]).toMatchObject({ key: a.id });
+    const c = done();
+    expect(rows([a, b, c])[1]).toEqual({ kind: "finished", key: a.id, messages: [a, b, c] });
+  });
+
+  it("leaves an empty chat empty", () => {
+    expect(rows([])).toEqual([]);
   });
 });

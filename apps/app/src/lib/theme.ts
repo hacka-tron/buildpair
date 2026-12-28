@@ -22,6 +22,8 @@ const LIGHT = {
   /** Hints, placeholders and quiet icons. Still readable as text. */
   faint: "#5D6474",
   line: "#E6E8EF",
+  cardBorder: "#D9DDE7",
+  onSolid: "#FFFFFF",
   /** The border of an unticked box or an empty field (the canvas's #8A90A0, a shade deeper so it holds 3 to 1 on the pale tint). */
   control: "#878D9E",
   /** Fills: you, primary buttons, ticks. White text sits on it. */
@@ -59,6 +61,8 @@ const DARK: typeof LIGHT = {
   sub: "#A3A9B8",
   faint: "#A3A9B8",
   line: "#262B38",
+  cardBorder: "#262B38",
+  onSolid: "#FFFFFF",
   control: "#6B7286",
   solid: "#3346DA",
   outline: "#7585F7",

@@ -1,4 +1,4 @@
-import type { Message } from "@buildpair/protocol";
+import type { Item, Message } from "@buildpair/protocol";
 import { localToday } from "./format";
 
 /** How close together two lines from one person must be to group under one avatar. */
@@ -38,9 +38,19 @@ export function newMessages(
   return count ? { seq, count } : null;
 }
 
+/**
+ * Whether a finished line may share a card with others: to-dos and habits do, a goal never does. The line of an
+ * item that was deleted or moved away stays, and nothing says any more what it was, so it stands alone.
+ */
+export function sharesCard(items: Readonly<Record<string, Pick<Item, "kind">>>, m: Message): boolean {
+  const kind = m.itemId ? items[m.itemId]?.kind : undefined;
+  return kind === "todo" || kind === "habit";
+}
+
 /** A chat row. Messages know whether they start or end a run from one person, to group them. */
 export type Row =
   | { kind: "message"; message: Message; first: boolean; last: boolean }
+  | { kind: "finished"; messages: [Message, Message, ...Message[]]; key: string }
   | { kind: "day"; label: string; key: string }
   | { kind: "new"; count: number; key: string };
 
@@ -56,6 +66,8 @@ export function chatRows(
     readUpTo: number | undefined;
     /** When the chat was opened (milliseconds). */
     openedAt: number;
+    /** Whether a finished line may share a card (see `sharesCard`). */
+    sharesCard: (message: Message) => boolean;
     dayLabel: (iso: string) => string;
   },
 ): Row[] {
@@ -70,6 +82,23 @@ export function chatRows(
       lastDay = day;
     }
     if (fresh && m.seq === fresh.seq) out.push({ kind: "new", count: fresh.count, key: "new-messages" });
+    // A day or new-messages marker already sits between the two lines, so it ends the card too.
+    const previous = out.at(-1);
+    if (m.kind === "completion" && opts.sharesCard(m)) {
+      if (previous?.kind === "finished" && previous.messages[0].authorId === m.authorId) {
+        previous.messages.push(m);
+        return;
+      }
+      if (
+        previous?.kind === "message" &&
+        previous.message.kind === "completion" &&
+        previous.message.authorId === m.authorId &&
+        opts.sharesCard(previous.message)
+      ) {
+        out[out.length - 1] = { kind: "finished", messages: [previous.message, m], key: previous.message.id };
+        return;
+      }
+    }
     // The line also ends a run, so the first new line shows its sender again.
     const next = shown[i + 1];
     out.push({
