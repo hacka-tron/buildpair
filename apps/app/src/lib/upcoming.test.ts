@@ -56,4 +56,23 @@ describe("upcoming", () => {
     expect(habits.map((h) => h.item.title)).toEqual(["Gym"]);
     expect(days.flatMap((d) => d.entries).some((e) => e.item.title === "Far off")).toBe(false);
   });
+
+  it("shows a goal's steps only while the goal is open", () => {
+    const listed = (goal: Partial<Item> | null) => {
+      const steps = [
+        item(2, { title: "Late step", parentId: ID(1), dueOn: "2026-10-14" }),
+        item(3, { title: "This week", parentId: ID(1), dueOn: "2026-10-18" }),
+        item(4, { title: "Habit step", parentId: ID(1), kind: "habit", timesPerWeek: 2 }),
+      ];
+      const view = viewWith(goal ? [item(1, { kind: "goal", ...goal }), ...steps] : steps);
+      const { days, habits } = upcoming(spaces, { a: view }, "me", "2026-10-16");
+      return [...days.flatMap((d) => d.entries), ...habits].map((e) => e.item.title);
+    };
+    const all = ["Late step", "This week", "Habit step"];
+    expect(listed({ status: "open" })).toEqual(all);
+    expect(listed({ status: "done" })).toEqual([]);
+    expect(listed({ status: "wont" })).toEqual([]);
+    // Not on this device: hidden, as Today hides it.
+    expect(listed(null)).toEqual([]);
+  });
 });
