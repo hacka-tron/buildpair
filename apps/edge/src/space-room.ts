@@ -101,6 +101,8 @@ interface PendingIndex {
   seq: number;
   tries: number;
   retryAt: number;
+  /** The space was archived and its Discover card may still be up. Carried over until it is gone. */
+  delist?: boolean;
 }
 
 /** Echo a close, mapping reserved codes (1005 "no status", 1006 "abnormal") that can't be sent back. */
@@ -485,10 +487,13 @@ export class SpaceRoom extends DurableObject<Env> {
     ]);
   }
 
-  /** Adds a supporter. False when the owner removed them and hasn't let them back in since. */
+  /**
+   * Adds a supporter. False when the space is archived, or the owner removed them and hasn't let them back in
+   * since.
+   */
   async addMember(member: Member): Promise<boolean> {
     if (this.load().members[member.userId]) return true;
-    if (this.wasRemoved(member.userId)) return false;
+    if (this.load().archived || this.wasRemoved(member.userId)) return false;
     const events = this.commit([
       {
         type: "member.joined",
@@ -651,7 +656,10 @@ export class SpaceRoom extends DurableObject<Env> {
       else if (!member || item.ownerId !== userId || item.kind === "habit") facts[id] = { at: "ended" };
       else {
         const { dueOn, dueTime } = item;
-        facts[id] = { at: "here", open: stillToDo(item, state.items), dueOn, dueTime };
+        facts[id] = state.archived
+          ? // Silent for now, but kept: it counts again when the space is back.
+            { at: "here", open: false, held: true, dueOn, dueTime }
+          : { at: "here", open: stillToDo(item, state.items), dueOn, dueTime };
       }
     }
     if (absent.size === 0) return facts;
@@ -691,7 +699,7 @@ export class SpaceRoom extends DurableObject<Env> {
       title: item.title,
       dueOn: item.dueOn,
       dueTime: item.dueTime,
-      open: stillToDo(item, state.items),
+      open: !state.archived && stillToDo(item, state.items),
     };
   }
 
@@ -716,6 +724,10 @@ export class SpaceRoom extends DurableObject<Env> {
   async endingOf(userId: string): Promise<string | null> {
     const state = this.load();
     return state.members[userId] ? (state.endings[userId] ?? null) : null;
+  }
+
+  async isArchived(): Promise<boolean> {
+    return this.load().archived;
   }
 
   async isMember(userId: string): Promise<boolean> {
@@ -764,6 +776,7 @@ export class SpaceRoom extends DurableObject<Env> {
       console.error("event failed validation", { type: command.type });
       return { ok: false, reason: "That change couldn't be saved. Try making it shorter." };
     }
+    const sql = this.ctx.storage.sql;
     // A delete rewrites the log in the same transaction, so a private item's history can't outlive it.
     const events = this.commit(decision.events, command.id, (stored) => {
       let changed = false;
@@ -772,14 +785,22 @@ export class SpaceRoom extends DurableObject<Env> {
           this.forget(new Set(e.payload.itemIds), e.payload.visibility === "space", e.seq);
           changed = true;
         }
-        if (e.type === "space.edited")
-          this.savePendingIndex({ seq: e.seq, tries: 0, retryAt: Date.now() + moveRetryDelay(1) });
+        const closed = e.type === "space.archived" && e.payload.archived;
+        // Off Discover in the same transaction. Bringing the space back does not list it again.
+        if (closed) sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('listed', '0')");
+        if (e.type === "space.edited" || e.type === "space.archived")
+          this.savePendingIndex({
+            seq: e.seq,
+            tries: 0,
+            retryAt: Date.now() + moveRetryDelay(1),
+            delist: closed || this.pendingIndex()?.delist,
+          });
       }
       return changed;
     });
     // The list of spaces is updated before anyone hears about the change, so a sidebar that refreshes
     // on the news already sees it.
-    const edited = events.find((e) => e.type === "space.edited");
+    const edited = events.find((e) => e.type === "space.edited" || e.type === "space.archived");
     if (edited) {
       await this.scheduleAlarm();
       await this.updateIndex(edited.seq);
@@ -1273,14 +1294,16 @@ export class SpaceRoom extends DurableObject<Env> {
     if (!pending || pending.seq !== seq || pending.retryAt > dueBy) return;
     // Leave another alarm waiting even if the room stops during the write.
     const tries = pending.tries + 1;
-    this.savePendingIndex({ seq, tries, retryAt: Date.now() + moveRetryDelay(tries) });
+    this.savePendingIndex({ ...pending, tries, retryAt: Date.now() + moveRetryDelay(tries) });
     await this.scheduleAlarm();
     if (this.pendingIndex()?.seq !== seq) return;
-    const { name, purpose, color, symbol } = this.load();
+    const { name, purpose, color, symbol, archived } = this.load();
     try {
+      // Discover first: strangers seeing an archived space matters more than a stale list.
+      if (pending.delist && !(await this.syncListing())) throw new Error("listing");
       await drizzle(this.env.DB)
         .update(spaces)
-        .set({ name, purpose, color, symbol: symbol ? symbolToText(symbol) : null })
+        .set({ name, purpose, color, symbol: symbol ? symbolToText(symbol) : null, archived })
         .where(eq(spaces.id, this.spaceId()));
       // A later edit or a deleted space may have changed the pending record during the write.
       if (this.pendingIndex()?.seq === seq)
@@ -1302,6 +1325,11 @@ export class SpaceRoom extends DurableObject<Env> {
   async setListed(on: boolean, actorId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
     if (this.load().members[actorId]?.role !== "owner")
       return { ok: false, reason: "Only the space's owner can show it on Discover." };
+    if (on && this.load().archived)
+      return {
+        ok: false,
+        reason: "This space is archived, so it can't be on Discover. Bring it back first.",
+      };
     this.ctx.storage.sql.exec(
       "INSERT OR REPLACE INTO meta (key, value) VALUES ('listed', ?)",
       on ? "1" : "0",
@@ -1475,6 +1503,7 @@ export class SpaceRoom extends DurableObject<Env> {
     }
     const spaceId = this.spaceId();
     // Only the person who added an item can change it, so their hub alone looks at its reminders again.
+    // Archiving a space, or bringing it back, holds or frees everyone's.
     const changed = new Set(events.filter((e) => e.type.startsWith("item.")).map((e) => e.actorId));
     const pokes = Object.keys(state.members)
       .filter((userId) => events.some((e) => canSee(state, userId, e)))
@@ -1482,7 +1511,7 @@ export class SpaceRoom extends DurableObject<Env> {
         this.env.USER_HUB.get(this.env.USER_HUB.idFromName(userId)).poke(
           spaceId,
           state.seq,
-          changed.has(userId),
+          changed.has(userId) || events.some((e) => e.type === "space.archived"),
         ),
       );
     // Pokes are best-effort: a missed poke only delays catch-up until the next connect.

@@ -67,7 +67,8 @@ export default function SpaceScreen() {
     id,
     userId,
   );
-  const { spaces, gone } = useSpaces();
+  // Archived spaces too: one opened by its address is still there.
+  const { all: spaces, gone } = useSpaces();
   const summary = spaces?.find((s) => s.id === id);
   const name = view.name || summary?.name || "";
   const purpose = view.purpose || summary?.purpose || "";

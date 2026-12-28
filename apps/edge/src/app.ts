@@ -559,6 +559,28 @@ async function roleIn(env: Env, spaceId: string, userId: string) {
   return row?.role ?? null;
 }
 
+/**
+ * Whether the space takes no new people because its owner archived it. The room is asked; the list's column
+ * stands in only when the room can't be reached.
+ */
+async function isArchived(env: Env, spaceId: string): Promise<boolean> {
+  try {
+    return await room(env, spaceId).isArchived();
+  } catch {
+    const row = await drizzle(env.DB)
+      .select({ archived: spaces.archived })
+      .from(spaces)
+      .where(eq(spaces.id, spaceId))
+      .get();
+    return Boolean(row?.archived);
+  }
+}
+
+const CLOSED_TO_PEOPLE = err(
+  "space_archived",
+  "This space is archived, so it takes no new people. Its owner can bring it back.",
+);
+
 async function isMember(env: Env, spaceId: string, userId: string) {
   return (await roleIn(env, spaceId, userId)) !== null;
 }
@@ -628,6 +650,7 @@ app.get("/spaces", async (c) => {
       purpose: spaces.purpose,
       color: spaces.color,
       symbol: spaces.symbol,
+      archived: spaces.archived,
       role: memberships.role,
     })
     .from(memberships)
@@ -657,12 +680,13 @@ app.get("/spaces", async (c) => {
   const listed = new Set(shown.map((l) => l.spaceId));
   return c.json({
     spaces: rows.map(({ symbol, ...row }) => {
-      const r = { ...row, symbol: symbolFromText(symbol) };
+      const r = { ...row, archived: Boolean(row.archived), symbol: symbolFromText(symbol) };
       return r.role === "owner"
         ? {
             ...r,
-            requests: counts.get(r.id) ?? 0,
-            newestRequestAt: newest.get(r.id) ?? 0,
+            // Nobody can be let into an archived space, so there is nothing to answer.
+            requests: r.archived ? 0 : (counts.get(r.id) ?? 0),
+            newestRequestAt: r.archived ? 0 : (newest.get(r.id) ?? 0),
             listed: listed.has(r.id),
           }
         : r;
@@ -775,6 +799,7 @@ app.post("/spaces/:id/invites", async (c) => {
   const spaceId = c.req.param("id");
   if (!(await isMember(c.env, spaceId, c.get("userId"))))
     return c.json(err("not_found", "Space not found."), 404);
+  if (await isArchived(c.env, spaceId)) return c.json(CLOSED_TO_PEOPLE, 409);
   const token = crypto.randomUUID().replace(/-/g, "");
   const now = Date.now();
   await drizzle(c.env.DB)
@@ -803,7 +828,10 @@ app.post("/invites/:token/accept", async (c) => {
     .get();
   const userId = c.get("userId");
   const role = invite ? await roleIn(c.env, invite.spaceId, userId) : null;
-  if (invite && role && invite.expiresAt.getTime() < Date.now()) {
+  // A link into an archived space is as dead as an expired one: members still get there, nobody else joins.
+  const dead =
+    !invite || invite.expiresAt.getTime() < Date.now() || (await isArchived(c.env, invite.spaceId));
+  if (invite && role && dead) {
     // A stopped or expired link adds and repairs nobody. A member goes to their space only when the list and
     // the room agree they're in. If the room can't be asked, say so rather than guess.
     const inRoom = await room(c.env, invite.spaceId)
@@ -825,7 +853,7 @@ app.post("/invites/:token/accept", async (c) => {
       stillIn = await joinAsSupporter(c.env, invite.spaceId, userId, c.get("userName")).catch(() => true);
     if (stillIn) return c.json({ spaceId: invite.spaceId, spaceName: invite.name, status: "member" });
   }
-  if (!invite || invite.expiresAt.getTime() < Date.now()) {
+  if (!invite || dead) {
     return c.json(err("invite_expired", "This invite link has expired. Ask for a new one."), 410);
   }
   // Someone the owner blocked gets the same answer, but their request goes nowhere.
@@ -918,6 +946,7 @@ app.get("/spaces/:id/requests", async (c) => {
       mutualSpaceId: joinRequests.mutualSpaceId,
       mutualName: spaces.name,
       mutualPurpose: spaces.purpose,
+      mutualArchived: spaces.archived,
     })
     .from(joinRequests)
     .innerJoin(user, eq(user.id, joinRequests.userId))
@@ -926,14 +955,16 @@ app.get("/spaces/:id/requests", async (c) => {
     .orderBy(joinRequests.createdAt)
     .all();
   return c.json({
-    requests: requests.map(({ mutualSpaceId, mutualName, mutualPurpose, currentName, ...r }) => ({
-      ...r,
-      name: shownName(currentName, r.name),
-      mutual:
-        mutualSpaceId && mutualName
-          ? { spaceId: mutualSpaceId, name: mutualName, purpose: mutualPurpose ?? "" }
-          : null,
-    })),
+    requests: requests.map(
+      ({ mutualSpaceId, mutualName, mutualPurpose, mutualArchived, currentName, ...r }) => ({
+        ...r,
+        name: shownName(currentName, r.name),
+        mutual:
+          mutualSpaceId && mutualName && !mutualArchived
+            ? { spaceId: mutualSpaceId, name: mutualName, purpose: mutualPurpose ?? "" }
+            : null,
+      }),
+    ),
   });
 });
 
@@ -1049,6 +1080,9 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
     .parse(await c.req.json().catch(() => ({})));
   const who = and(eq(joinRequests.spaceId, spaceId), eq(joinRequests.userId, c.req.param("userId")));
   const target = c.req.param("userId");
+  // Before the request is taken, so it is still there once the space is back. Declining still works.
+  if (c.req.param("answer") === "approve" && (await isArchived(c.env, spaceId)))
+    return c.json(CLOSED_TO_PEOPLE, 409);
   // Read before taking the request, so a failed read can't cost the owner the request.
   const current = await db.select({ name: user.name }).from(user).where(eq(user.id, target)).get();
   // Approving: the person is noted as a past member first, so that in the moment between taking the request
@@ -1147,11 +1181,14 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
     "They're deleting their account, so they can't be let in now. If they stay, try again in 15 minutes.",
   );
   let refused = false;
+  let archived = false;
   try {
     if (await deletingNow(c.env, userId)) refused = true;
     else if (!(await joinAsSupporter(c.env, spaceId, userId, name, { deliberate: true }))) {
-      // Turned away by a removal, or the account is going away. Only the last keeps the request.
+      // Turned away by a removal, the account going away, or the space being archived just now. Only the
+      // last two keep the request.
       if (await deletingNow(c.env, userId)) refused = true;
+      else if (await isArchived(c.env, spaceId)) archived = true;
       else return c.json({ ok: true });
     }
   } catch {
@@ -1172,8 +1209,8 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
       503,
     );
   }
-  if (refused) {
-    if (await putBack()) return c.json(deleting, 409);
+  if (refused || archived) {
+    if (await putBack()) return c.json(archived ? CLOSED_TO_PEOPLE : deleting, 409);
     return c.json(err("unavailable", "Couldn't keep this request just now. Ask them to ask again."), 503);
   }
   // They're in. A request they made again while this ran has nothing left to ask for (unless they left since).
@@ -1194,6 +1231,8 @@ app.post("/spaces/:id/requests/:userId/:answer{approve|decline}", async (c) => {
       // If it worked, the owner's own request to join that space has nothing left to ask for.
       if (await joinAsSupporter(c.env, back, me, c.get("userName"), { ownerId: userId }))
         await dropIfMember(c.env, back, me);
+      // The space they offered was archived since, so it takes nobody.
+      else if (await isArchived(c.env, back)) return c.json({ ok: true, supportBackJoined: false });
     } catch {
       // The list follows the room. If the room can't be asked, the row goes, so the owner isn't left with a
       // space that may not open. The room may have taken them in and only its answer got lost, so a past
@@ -1431,9 +1470,14 @@ app.post("/discover/:spaceId/offer", async (c) => {
     .get();
   if (iBlocked) return c.json(err("not_found", "That space isn't on Discover any more."), 404);
   if (await inSpace(c.env, spaceId, me)) return c.json({ status: "member" });
+  // Its card comes off Discover when it is archived. This covers the moment before it does.
+  if (await isArchived(c.env, spaceId))
+    return c.json(err("not_found", "That space isn't on Discover any more."), 404);
   const mutualSpaceId = body.data.mutualSpaceId ?? null;
   if (mutualSpaceId && (await roleIn(c.env, mutualSpaceId, me)) !== "owner")
     return c.json(err("invalid", "You can only suggest a space you own."), 400);
+  if (mutualSpaceId && (await isArchived(c.env, mutualSpaceId)))
+    return c.json(err("invalid", "That space is archived, so you can't suggest it."), 400);
   // Every offer counts, answered or not, repeated or not, and whether or not the owner blocked them, so the
   // limit says nothing about a block. The limit is the insert's own condition, so offers arriving together
   // can't pass it, and a refused offer has changed nothing yet. If a later step fails, this one stays

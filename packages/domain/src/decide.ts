@@ -24,7 +24,19 @@ export const NUDGE_SAME_PERSON_MS = 10 * 60_000;
 /** Nobody sends more than this many nudges in an hour. Ones they took back still count, so nudge and undo in a loop stops too. */
 export const NUDGES_PER_HOUR = 5;
 
+/** Why a change to an archived space is turned down. */
+export const ARCHIVED = "This space is archived, so it can't be changed. Its owner can bring it back.";
+
 const reject = (reason: string): Decision => ({ ok: false, reason });
+
+/**
+ * What still works in an archived space: bringing it back, and the two changes that protect a person,
+ * deleting their own item and making it private. Named one by one, so a new command is refused until added.
+ */
+const worksArchived = (command: Command) =>
+  command.type === "space.archive" ||
+  command.type === "item.delete" ||
+  (command.type === "item.visibility" && command.payload.visibility === "owner");
 
 /** A monthly repeat remembers its day of the month, so a short month doesn't move it for good. */
 const withDay = (repeat: Repeat | null, dueOn: string | null | undefined): Repeat | null =>
@@ -37,6 +49,7 @@ const withDay = (repeat: Repeat | null, dueOn: string | null | undefined): Repea
  */
 export function decide(state: SpaceState, command: Command, actorId: UserId): Decision {
   if (!state.members[actorId]) return reject("You're not a member of this space.");
+  if (state.archived && !worksArchived(command)) return reject(ARCHIVED);
   const base = { actorId, commandId: command.id, at: command.at };
   const chat = (
     kind: Message["kind"],
@@ -127,6 +140,13 @@ export function decide(state: SpaceState, command: Command, actorId: UserId): De
       }
       if (Object.keys(changes).length === 0) return { ok: true, events: [] };
       return { ok: true, events: [{ ...base, type: "space.edited", payload: { changes } }] };
+    }
+    case "space.archive": {
+      if (state.members[actorId]?.role !== "owner")
+        return reject("Only the space's owner can archive it or bring it back.");
+      const { archived } = command.payload;
+      if (archived === state.archived) return { ok: true, events: [] };
+      return { ok: true, events: [{ ...base, type: "space.archived", payload: { archived } }] };
     }
     case "item.edit": {
       const item = ownItem(command.payload.itemId);

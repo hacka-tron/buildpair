@@ -78,6 +78,8 @@ export const spaces = sqliteTable("spaces", {
   color: text("color"),
   /** The owner's pick as `icon:<name>` or `emoji:<emoji>` (see `symbolToText`); null means the automatic one. */
   symbol: text("symbol"),
+  /** The owner closed it. Null for a space that was never archived. The room is the authority. */
+  archived: integer("archived", { mode: "boolean" }),
   ownerId: text("owner_id")
     .notNull()
     .references(() => user.id),

@@ -60,6 +60,7 @@ describe("reading server messages", () => {
     const payloads = {
       "space.created": { name: "Life", purpose: "Family" },
       "space.edited": { changes: { color: "teal" } },
+      "space.archived": { archived: true },
       "member.joined": { member: { userId: "maya", role: "owner", name: "Maya" } },
       "member.erased": { userId: "maya" },
       "member.removed": { userId: "maya" },
