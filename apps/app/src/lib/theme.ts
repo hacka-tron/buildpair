@@ -27,6 +27,7 @@ const LIGHT = {
   /** The border of an unticked box or an empty field (the canvas's #8A90A0, a shade deeper so it holds 3 to 1 on the pale tint). */
   control: "#878D9E",
   /** Fills: you, primary buttons, ticks. White text sits on it. */
+  onSolid: "#FFFFFF",
   solid: "#1C34B8",
   /** Borders and focus rings: everyone else, chips that are on. */
   outline: "#1C34B8",
@@ -64,6 +65,7 @@ const DARK: typeof LIGHT = {
   cardBorder: "#262B38",
   onSolid: "#FFFFFF",
   control: "#6B7286",
+  onSolid: "#FFFFFF",
   solid: "#3346DA",
   outline: "#7585F7",
   blueText: "#98A5FF",

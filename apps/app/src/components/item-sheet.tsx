@@ -1,4 +1,4 @@
-import { newId, type SpaceState, weekProgress } from "@buildpair/domain";
+import { newId, type SpaceState } from "@buildpair/domain";
 import type { Item, ReminderChoice } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -17,11 +17,12 @@ import {
   startSave,
   trackNotesSave,
 } from "../lib/notes";
-import { reminderLabel, setReminder, useReminder } from "../lib/reminders";
+import { deviceZone, reminderLabel, setReminder, useReminder } from "../lib/reminders";
 import { dispatchChange, useSpaces } from "../lib/spaces";
 import { radius, space, useColors } from "../lib/theme";
 import { deleteItem, skipItem, toggle } from "../lib/ticks";
 import { usePendingIds } from "../lib/use-space";
+import { HabitDetails } from "./habit-details";
 import { ItemRow, Sheet, Tag } from "./kit";
 import { type Schedule, SchedulePanel } from "./schedule";
 import { Text, TextInput } from "./text";
@@ -272,36 +273,55 @@ export function ItemSheet(props: {
     );
   }
 
-  return (
-    <Sheet visible onClose={close} title={live.title} wide={props.wide}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-        <View
-          style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}
-        >
-          <Tag tone="blue">{live.kind === "todo" ? "To-do" : live.kind === "habit" ? "Habit" : "Goal"}</Tag>
-          <Text style={{ fontSize: 14, color: colors.sub }}>
-            {describe(live, steps, props.today, mine ? edit.saved : null)}
-          </Text>
-          {!shared && live.parentId ? (
-            <Text style={{ fontSize: 14, color: colors.sub }}>· Only you can see this</Text>
-          ) : null}
-          {!mine ? <Text style={{ fontSize: 14, color: colors.sub }}>· {owner}</Text> : null}
-        </View>
-        {changeable ? (
-          <Pressable
-            onPress={() => {
-              setError("");
-              edit.start(live);
-              setMode("edit");
-            }}
-            accessibilityRole="button"
-            hitSlop={8}
-          >
-            <Text style={{ fontSize: 14, fontWeight: "600", color: colors.deep }}>Edit</Text>
-          </Pressable>
-        ) : null}
-      </View>
+  const habit = live.kind === "habit" && mine;
+  const startEdit = () => {
+    setError("");
+    edit.start(live);
+    setMode("edit");
+  };
+  const tick = () => {
+    if (!readyToLeave()) return;
+    const problem = toggle(live, props.today, props.apply);
+    if (problem) setError(problem);
+    else props.onClose();
+  };
 
+  return (
+    <Sheet visible onClose={close} title={live.title} wide={props.wide} habit={habit}>
+      {habit ? (
+        <HabitDetails
+          onClose={close}
+          item={live}
+          today={props.today}
+          view={view}
+          actions={
+            changeable && !mode ? { done: tick, skip: () => setMode("skip"), edit: startEdit } : undefined
+          }
+        />
+      ) : (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+          <View
+            style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}
+          >
+            <Tag tone="blue">{live.kind === "todo" ? "To-do" : live.kind === "habit" ? "Habit" : "Goal"}</Tag>
+            <Text style={{ fontSize: 14, color: colors.sub }}>
+              {describe(live, steps, props.today, mine ? edit.saved : null)}
+            </Text>
+            {!shared && live.parentId ? (
+              <Text style={{ fontSize: 14, color: colors.sub }}>· Only you can see this</Text>
+            ) : null}
+            {!mine ? <Text style={{ fontSize: 14, color: colors.sub }}>· {owner}</Text> : null}
+          </View>
+          {changeable ? (
+            <Pressable onPress={startEdit} accessibilityRole="button" hitSlop={8}>
+              <Text style={{ fontSize: 14, fontWeight: "600", color: colors.deep }}>Edit</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      )}
+      {habit && edit.saved ? (
+        <Text style={{ fontSize: 14, color: colors.sub }}>{reminderLabel(edit.saved, live.dueTime)}</Text>
+      ) : null}
       {mine && !live.parentId ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
           <Text style={{ flex: 1, fontSize: 13, color: colors.sub }}>
@@ -444,28 +464,28 @@ export function ItemSheet(props: {
       ) : changeable ? (
         <View style={{ gap: space.sm }}>
           <ErrorText>{error}</ErrorText>
-          <Button
-            label={
-              doneToday
-                ? "Not done today"
-                : live.kind === "habit"
-                  ? "Done today"
-                  : live.kind === "goal"
-                    ? "Finish goal"
-                    : "Mark done"
-            }
-            kind={doneToday ? "secondary" : "primary"}
-            onPress={() => {
-              if (!readyToLeave()) return;
-              const problem = toggle(live, props.today, props.apply);
-              if (problem) setError(problem);
-              else props.onClose();
-            }}
-          />
+          {!habit || doneToday ? (
+            <Button
+              label={doneToday ? "Not done today" : live.kind === "goal" ? "Finish goal" : "Mark done"}
+              kind={doneToday ? "secondary" : "primary"}
+              onPress={tick}
+            />
+          ) : null}
+          {habit && skippedToday ? (
+            <Button
+              label="Undo skip"
+              kind="secondary"
+              onPress={() => {
+                if (readyToLeave())
+                  run({
+                    type: "item.unskip",
+                    payload: { itemId: live.id, on: props.today, zone: deviceZone() },
+                  });
+              }}
+            />
+          ) : null}
           <View style={{ flexDirection: "row", gap: space.sm }}>
-            {(live.kind === "habit" || (live.repeat && live.dueOn && live.dueOn <= props.today)) &&
-            !doneToday &&
-            !skippedToday ? (
+            {live.repeat && live.dueOn && live.dueOn <= props.today && !doneToday && !skippedToday ? (
               <View style={{ flex: 1 }}>
                 <Button label="Skip" kind="secondary" onPress={() => setMode("skip")} />
               </View>
@@ -636,8 +656,11 @@ function LinkButton(props: { label: string; onPress: () => void; danger?: boolea
 /** `remind`: the reminder on it, for its owner only. */
 function describe(item: Item, steps: Item[], today: string, remind: ReminderChoice | null): string {
   if (item.kind === "habit") {
-    const p = weekProgress(item, today);
-    return `${item.timesPerWeek} times a week · ${p.done} of ${p.target} this week`;
+    return item.doneOn.includes(today)
+      ? "Done today"
+      : item.skippedOn.includes(today)
+        ? "Skipped today"
+        : "Not done today";
   }
   const parts: string[] = [];
   if (item.kind === "goal") {

@@ -1,4 +1,4 @@
-import type { Item, Repeat } from "@buildpair/protocol";
+import type { Item, Message, Repeat } from "@buildpair/protocol";
 
 /** Monday of the week containing `day` (YYYY-MM-DD), as YYYY-MM-DD. */
 export function weekStart(day: string): string {
@@ -23,6 +23,68 @@ const addDays = (day: string, n: number) => {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 };
+
+/** An unfinished week still has time to count, so start with last week in that case. */
+export function weeksInRow(item: Item, today: string): number {
+  const target = item.timesPerWeek;
+  if (!target) return 0;
+  const counts = new Map<string, number>();
+  for (const day of item.doneOn) {
+    if (day > today) continue;
+    const monday = weekStart(day);
+    counts.set(monday, (counts.get(monday) ?? 0) + 1);
+  }
+  let week = weekStart(today);
+  if ((counts.get(week) ?? 0) < target) week = addDays(week, -7);
+  let weeks = 0;
+  while ((counts.get(week) ?? 0) >= target) {
+    weeks++;
+    week = addDays(week, -7);
+  }
+  return weeks;
+}
+
+/** Whole Monday-first rows, with empty places outside the month. */
+export function habitMonth(item: Item, month: string, today: string, added: string) {
+  const first = `${month}-01`;
+  const next = addDays(first, 31).slice(0, 7);
+  const done = new Set(item.doneOn);
+  const rows = [];
+  let count = 0;
+  for (let monday = weekStart(first); monday < `${next}-01`; monday = addDays(monday, 7)) {
+    rows.push(
+      Array.from({ length: 7 }, (_, i) => {
+        const day = addDays(monday, i);
+        if (!day.startsWith(month)) return null;
+        const filled = done.has(day);
+        if (filled) count++;
+        return { day, done: filled };
+      }),
+    );
+  }
+  return {
+    rows,
+    count,
+    previous: month > added.slice(0, 7) ? addDays(first, -1).slice(0, 7) : null,
+    next: next <= today.slice(0, 7) ? next : null,
+  };
+}
+
+/** Habit skips have no line ID on the item. Match the chat time to the person's local day. */
+export function habitSkips(item: Item, messages: Message[], month: string, localDay: (at: string) => string) {
+  const lines = new Map<string, Message>();
+  for (const m of messages) {
+    if (m.kind === "skip" && m.itemId === item.id && m.authorId === item.ownerId) {
+      const day = localDay(m.createdAt);
+      if (!lines.has(day)) lines.set(day, m);
+    }
+  }
+  return item.skippedOn
+    .filter((day) => day.startsWith(month))
+    .sort()
+    .reverse()
+    .map((day) => ({ day, line: lines.get(day) }));
+}
 
 /**
  * The first date a repeating to-do falls on strictly after `after`. A monthly one keeps its day of the

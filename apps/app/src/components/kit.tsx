@@ -638,6 +638,7 @@ export function Sheet({
   children,
   footer,
   wide,
+  habit = false,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -646,8 +647,10 @@ export function Sheet({
   /** Stays in sight under what scrolls (the button that finishes a long form). */
   footer?: ReactNode;
   wide: boolean;
+  habit?: boolean;
 }) {
   const colors = useColors();
+  const side = habit ? (wide ? 26 : 18) : space.xl;
   const insets = useSafeAreaInsets();
   // Earlier screens stay mounted under this one, and a sheet left open there covers nothing here.
   useHoldReminders(useIsFocused() && visible);
@@ -678,14 +681,17 @@ export function Sheet({
               borderRadius: radius.sheet,
               borderBottomLeftRadius: wide ? radius.sheet : 0,
               borderBottomRightRadius: wide ? radius.sheet : 0,
-              padding: space.xl,
-              paddingBottom: space.xl + (wide ? 0 : insets.bottom),
+              paddingHorizontal: side,
+              paddingTop: habit ? (wide ? 22 : 18) : space.xl,
+              paddingBottom: (habit ? (wide ? 26 : 30) : space.xl) + (wide ? 0 : insets.bottom),
               gap: space.lg,
-              width: wide ? 460 : "100%",
+              width: wide ? (habit ? 520 : 460) : "100%",
+              // Keep the extra controls below the approved habit frame, within the same scroll.
+              height: habit ? 642 : undefined,
               maxHeight: "94%",
             }}
           >
-            {!wide ? (
+            {!wide && !habit ? (
               <View
                 style={{
                   alignSelf: "center",
@@ -696,15 +702,21 @@ export function Sheet({
                 }}
               />
             ) : null}
-            <Text style={{ fontSize: 20, fontWeight: "800", color: colors.ink, letterSpacing: -0.4 }}>
-              {title}
-            </Text>
+            {!habit ? (
+              <Text style={{ fontSize: 20, fontWeight: "800", color: colors.ink, letterSpacing: -0.4 }}>
+                {title}
+              </Text>
+            ) : null}
             <ScrollView
               ref={scroll}
               keyboardShouldPersistTaps="handled"
               // Out to the sheet's edges and back in, so nothing (a focus ring, say) is cut off at the sides.
-              style={{ flexGrow: 0, flexShrink: 1, marginHorizontal: -space.xl }}
-              contentContainerStyle={{ gap: space.lg, paddingHorizontal: space.xl, paddingVertical: 2 }}
+              style={{ flexGrow: 0, flexShrink: 1, marginHorizontal: -side }}
+              contentContainerStyle={{
+                gap: space.lg,
+                paddingHorizontal: side,
+                paddingVertical: habit ? 0 : 2,
+              }}
             >
               {children}
             </ScrollView>

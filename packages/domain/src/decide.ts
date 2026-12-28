@@ -8,6 +8,8 @@ import {
   type UnsequencedEvent,
   type UserId,
 } from "@buildpair/protocol";
+import { habitSkips } from "./habits";
+import { isTimeZone } from "./reminders";
 import { type SpaceState, sameSymbol } from "./state";
 
 export type Decision = { ok: true; events: UnsequencedEvent[] } | { ok: false; reason: string };
@@ -290,6 +292,26 @@ export function decide(state: SpaceState, command: Command, actorId: UserId): De
       const { on } = command.payload;
       // Tapped twice, or undone on another device: nothing left to do.
       if (!item.skippedOn.includes(on)) return { ok: true, events: [] };
+      if (item.kind === "habit") {
+        // Habits have no due date to restore. The zone is only needed to identify today's line.
+        const { zone } = command.payload;
+        if (!zone || !isTimeZone(zone) || item.status !== "open")
+          return reject("That skip can't be taken back.");
+        const clock = new Intl.DateTimeFormat("sv-SE", { timeZone: zone });
+        const localDay = (at: string) => clock.format(new Date(at));
+        if (localDay(command.at) !== on) return reject("Only today's skip can be taken back.");
+        const skip = habitSkips(item, state.messages, on.slice(0, 7), localDay).find((s) => s.day === on);
+        return {
+          ok: true,
+          events: [
+            {
+              ...base,
+              type: "item.unskipped",
+              payload: { itemId: item.id, on, dueOn: item.dueOn, messageId: skip?.line?.id ?? null },
+            },
+          ],
+        };
+      }
       // The old date comes from what the room saw when it applied the skip, never from the command.
       const record = state.skippedFrom[item.id]?.[on];
       if (!record) return reject("That skip is too old to take back.");
