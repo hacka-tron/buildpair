@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { pressedState } from "../lib/accessibility";
 import { isBigEmoji } from "../lib/big-emoji";
 import { effectFor } from "../lib/celebrate";
-import { chatRows, sharesCard } from "../lib/chat";
+import { chatRows, raisedCell, sharesCard } from "../lib/chat";
 import { chatBox } from "../lib/chat-box";
 import { HIGH_FIVE } from "../lib/cheers";
 import { clockTime, localToday, personName } from "../lib/format";
@@ -60,8 +60,7 @@ function ChatCell({
 }
 
 let raisedKey: string | null = null;
-/** The message that raised it. Lines in one card share a cell, so one letting go must not drop another's menu. */
-let raisedBy: string | null = null;
+const updateRaised = raisedCell();
 const raisedListeners = new Set<() => void>();
 const subscribeRaised = (l: () => void) => {
   raisedListeners.add(l);
@@ -71,9 +70,7 @@ const subscribeRaised = (l: () => void) => {
 };
 /** Put a row above the others while its bar is open, and put it back after. */
 function setRaised(key: string, by: string, on: boolean) {
-  if (!on && raisedBy !== by) return;
-  raisedBy = on ? by : null;
-  const next = on ? key : null;
+  const next = updateRaised(key, by, on);
   if (raisedKey === next) return;
   raisedKey = next;
   for (const l of raisedListeners) l();

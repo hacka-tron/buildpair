@@ -1,6 +1,6 @@
 import type { Message } from "@buildpair/protocol";
 import { describe, expect, it } from "vitest";
-import { chatRows, newMessages, runs, sharesCard } from "./chat";
+import { chatRows, newMessages, raisedCell, runs, sharesCard } from "./chat";
 
 let seq = 0;
 const line = (
@@ -17,6 +17,30 @@ const line = (
   itemId: null,
   createdAt: at,
   ...over,
+});
+
+describe("raisedCell", () => {
+  it("restores A when the pointer brushes B and returns before A closes", () => {
+    const raise = raisedCell();
+    expect(raise("a", "a", true)).toBe("a");
+    expect(raise("b", "b", true)).toBe("b");
+    // A stayed open, so only B reports a change on the way back.
+    expect(raise("b", "b", false)).toBe("a");
+    expect(raise("a", "a", false)).toBeNull();
+  });
+
+  it("keeps a shared card raised until both lines let go in either order", () => {
+    for (const [first, last] of [
+      ["a", "b"],
+      ["b", "a"],
+    ] as const) {
+      const raise = raisedCell();
+      raise("card", "a", true);
+      raise("card", "b", true);
+      expect(raise("card", first, false)).toBe("card");
+      expect(raise("card", last, false)).toBeNull();
+    }
+  });
 });
 
 describe("chat runs", () => {

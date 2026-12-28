@@ -1,6 +1,16 @@
 import type { Item, Message } from "@buildpair/protocol";
 import { localToday } from "./format";
 
+/** Bars can overlap while the pointer moves. Keep each line, even when several share a card. */
+export function raisedCell() {
+  const lines = new Map<string, string>();
+  return (cell: string, line: string, on: boolean) => {
+    lines.delete(line);
+    if (on) lines.set(line, cell);
+    return [...lines.values()].at(-1) ?? null;
+  };
+}
+
 /** How close together two lines from one person must be to group under one avatar. */
 const RUN_GAP_MS = 5 * 60_000;
 
