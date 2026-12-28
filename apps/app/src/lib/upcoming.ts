@@ -25,6 +25,7 @@ export function plusDays(date: string, n: number): string {
 /**
  * Your open, dated things for the next `count` days, by day: to-dos, goal steps and goals' deadlines.
  * Anything late lands on the first day. Only your own items; others' are theirs to plan.
+ * A step shows only while its goal is open, as on Today.
  */
 export function upcoming(
   spaces: readonly SpaceSummary[],
@@ -41,6 +42,8 @@ export function upcoming(
     if (!view) continue;
     for (const item of Object.values(view.items)) {
       if (item.ownerId !== userId || item.status !== "open") continue;
+      // Closing a goal leaves its steps open. A goal this device doesn't have counts as not open.
+      if (item.parentId && view.items[item.parentId]?.status !== "open") continue;
       const base = { spaceId: s.id, spaceName: view.name || s.name, item };
       if (item.kind === "habit") {
         habits.push({ ...base, late: false });
