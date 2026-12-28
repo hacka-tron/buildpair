@@ -24,6 +24,7 @@ import { PageHeader, Shell, useWide } from "../components/shell";
 import { Text, TextInput } from "../components/text";
 import { Button, ErrorText } from "../components/ui";
 import type { SpaceSummary } from "../lib/api";
+import { noSpaces } from "../lib/archived";
 import { authClient } from "../lib/auth";
 import { useBlockedState } from "../lib/blocks";
 import { cheersByItem } from "../lib/cheers";
@@ -96,7 +97,7 @@ function Today() {
   const today = localToday();
   const { data: session } = authClient.useSession();
   const userId = session?.user.id ?? "";
-  const { spaces, error } = useSpaces();
+  const { spaces, all, error } = useSpaces();
   const ids = useMemo(() => (spaces ?? []).map((s) => s.id), [spaces]);
   const views = useVisibleViews(ids, userId);
   const confirmed = useConfirmedSeqs(ids, userId);
@@ -362,7 +363,8 @@ function Today() {
               <QuietLine person={yourPeople.quiet[0]} onSayHi={sayHi} />
             )
           ) : null}
-          {spaces && spaces.length === 0 ? <FirstRun /> : null}
+          {noSpaces(all) === "none" ? <FirstRun /> : null}
+          {noSpaces(all) === "archived" ? <AllArchived /> : null}
           {late.length ? (
             <View
               style={{
@@ -625,6 +627,22 @@ function metaFor(item: Item, today: string, view: SpaceState | undefined) {
   }
   if (item.repeat) return repeatsLine(item.repeat);
   return undefined;
+}
+
+/** Every space is archived: not a new account, so it says where they are. */
+function AllArchived() {
+  const colors = useColors();
+  return (
+    <Card style={{ paddingVertical: space.xl, gap: space.md, marginTop: space.lg }}>
+      <Text style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>Your spaces are archived</Text>
+      <Text style={{ fontSize: 14, color: colors.sub, lineHeight: 20 }}>
+        Nothing in them was deleted. You'll find them under Archived on the Spaces tab.
+      </Text>
+      <View style={{ alignSelf: "flex-start" }}>
+        <Button label="Go to Spaces" onPress={() => router.push("/spaces")} />
+      </View>
+    </Card>
+  );
 }
 
 function FirstRun() {

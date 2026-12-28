@@ -25,6 +25,7 @@ import {
   resetInvites,
   sendReport,
 } from "../../lib/api";
+import { isArchived, waitingToJoin } from "../../lib/archived";
 import { authClient } from "../../lib/auth";
 import { block, unblock, useBlocked } from "../../lib/blocks";
 import { cheersByItem } from "../../lib/cheers";
@@ -84,7 +85,8 @@ export default function SpaceScreen() {
   }, [hiParam, inviteParam]);
   const [settings, setSettings] = useState(false);
   const isOwner = view.members[userId]?.role === "owner";
-  const waiting = isOwner ? (summary?.requests ?? 0) : 0;
+  const archived = isArchived(view, summary);
+  const waiting = waitingToJoin(isOwner, archived, summary?.requests);
   // Worked out from the shared state alone, so every member sees the same number. `today` is a
   // dependency only so it is worked out again when the day rolls over.
   const spark = useMemo(() => {
@@ -203,7 +205,18 @@ export default function SpaceScreen() {
   const selection = useSelection();
   // X starts selecting, when there is something of yours to select. The bar stops it.
   const selectable = open.some((i) => i.ownerId === userId && i.status === "open");
-  useShortcuts({ x: !selection.active && selectable ? selection.start : undefined }, useIsFocused());
+  useShortcuts(
+    { x: !archived && !selection.active && selectable ? selection.start : undefined },
+    useIsFocused(),
+  );
+  // Archived while something that changes the space was open: it closes, and doesn't reopen if brought back.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when it becomes archived.
+  useEffect(() => {
+    if (!archived) return;
+    setSettings(false);
+    setInviting(false);
+    selection.clear();
+  }, [archived]);
   const peopleDescription = peopleSummary(
     others.map((m) => m.name),
     blockedOthers,
@@ -219,6 +232,7 @@ export default function SpaceScreen() {
   const people = (uids: readonly string[]) => uids.map((u) => ({ id: u, name: personName(view, u) }));
   const itemsPanel = (
     <ItemsPanel
+      readOnly={archived}
       items={open}
       finishedToday={finishedToday}
       finished={finishedBefore}
@@ -261,9 +275,10 @@ export default function SpaceScreen() {
       wide={wide}
       // Opened from "Say hi" on Today: the message box is ready to type in. Nothing is sent by itself.
       focusOnOpen={focusBox.current}
+      readOnly={archived}
       header={wide ? undefined : itemsPanel}
       empty={
-        view.seq > 0 && blocksKnown && aloneInSpace(view, userId) ? (
+        !archived && view.seq > 0 && blocksKnown && aloneInSpace(view, userId) ? (
           <EmptySpace
             wide={wide}
             hasItems={items.length > 0}
@@ -296,6 +311,12 @@ export default function SpaceScreen() {
           <BlockedNotice />
         </View>
       )}
+      {archived ? (
+        <ArchivedNotice
+          isOwner={isOwner || summary?.role === "owner"}
+          onBringBack={() => run({ type: "space.archive", payload: { archived: false } })}
+        />
+      ) : null}
       {problem ? (
         <Pressable
           onPress={() => {
@@ -339,7 +360,7 @@ export default function SpaceScreen() {
         }}
         apply={(change) => applyChange(id, userId, change)}
       />
-      {inviteSheet}
+      {archived ? null : inviteSheet}
       {person ? (
         <PersonSheet
           key={`${person.userId}-${person.messageId ?? ""}`}
@@ -351,6 +372,7 @@ export default function SpaceScreen() {
           isOwner={isOwner}
           blocked={blocked.has(person.userId)}
           isMe={person.userId === userId}
+          archived={archived}
           onNudge={() => {
             setPerson(null);
             nudge(person.userId);
@@ -363,6 +385,7 @@ export default function SpaceScreen() {
         <Sheet visible onClose={() => setPeopleOpen(false)} title="People" wide={false}>
           {blocksKnown ? (
             <People
+              readOnly={archived}
               members={members}
               blocked={blocked}
               online={online}
@@ -384,7 +407,7 @@ export default function SpaceScreen() {
           )}
         </Sheet>
       ) : null}
-      {settings ? (
+      {settings && !archived ? (
         <SpaceSettings
           spaceId={id}
           name={name}
@@ -398,7 +421,7 @@ export default function SpaceScreen() {
           onSaved={(patch) => patchSpace(id, patch)}
         />
       ) : null}
-      {selection.active ? (
+      {selection.active && !archived ? (
         <SelectionBar
           picked={selection.picked}
           today={today}
@@ -449,19 +472,21 @@ export default function SpaceScreen() {
   ) : null;
   const subtitle = phoneSeparators({ people: peopleKnown, flame: Boolean(flame), status: Boolean(status) });
   const waitingLabel = waiting ? `Invite people, ${waiting} waiting to join` : "Invite people";
-  const settingsButton = isOwner ? (
-    <Pressable
-      onPress={() => setSettings(true)}
-      accessibilityRole="button"
-      accessibilityLabel="Space settings"
-      style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-    >
-      {/* The canvas's settings icon is two horizontal sliders: this glyph's vertical ones, turned. */}
-      <View style={{ transform: [{ rotate: "90deg" }] }}>
-        <Icon name="sliders" size={22} color={colors.ink} />
-      </View>
-    </Pressable>
-  ) : null;
+  // Its changes are all refused in an archived space, where "Bring it back" is the one thing to do.
+  const settingsButton =
+    isOwner && !archived ? (
+      <Pressable
+        onPress={() => setSettings(true)}
+        accessibilityRole="button"
+        accessibilityLabel="Space settings"
+        style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+      >
+        {/* The canvas's settings icon is two horizontal sliders: this glyph's vertical ones, turned. */}
+        <View style={{ transform: [{ rotate: "90deg" }] }}>
+          <Icon name="sliders" size={22} color={colors.ink} />
+        </View>
+      </Pressable>
+    ) : null;
 
   if (wide) {
     const faces = shownMembers(members, userId, blocked).sort(
@@ -519,10 +544,12 @@ export default function SpaceScreen() {
               ) : null}
             </View>
           ) : null}
-          <Button
-            label={waiting ? `Invite · ${waiting} waiting` : "Invite"}
-            onPress={() => setInviting(true)}
-          />
+          {archived ? null : (
+            <Button
+              label={waiting ? `Invite · ${waiting} waiting` : "Invite"}
+              onPress={() => setInviting(true)}
+            />
+          )}
           {settingsButton}
         </View>
         {errorBar}
@@ -535,6 +562,7 @@ export default function SpaceScreen() {
             {itemsPanel}
             {blocksKnown ? (
               <People
+                readOnly={archived}
                 members={members}
                 blocked={blocked}
                 online={online}
@@ -607,32 +635,34 @@ export default function SpaceScreen() {
               {status}
             </Text>
           </Pressable>
-          <Pressable
-            onPress={() => setInviting(true)}
-            accessibilityRole="button"
-            accessibilityLabel={waitingLabel}
-            style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-          >
-            <Icon name="user-plus" size={22} color={colors.ink} />
-            {waiting ? (
-              <View
-                style={{
-                  position: "absolute",
-                  top: 4,
-                  right: 2,
-                  minWidth: 18,
-                  height: 18,
-                  borderRadius: 9,
-                  paddingHorizontal: 4,
-                  backgroundColor: colors.solid,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <Text style={{ color: "#fff", fontSize: 11, fontWeight: "700" }}>{waiting}</Text>
-              </View>
-            ) : null}
-          </Pressable>
+          {archived ? null : (
+            <Pressable
+              onPress={() => setInviting(true)}
+              accessibilityRole="button"
+              accessibilityLabel={waitingLabel}
+              style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+            >
+              <Icon name="user-plus" size={22} color={colors.ink} />
+              {waiting ? (
+                <View
+                  style={{
+                    position: "absolute",
+                    top: 4,
+                    right: 2,
+                    minWidth: 18,
+                    height: 18,
+                    borderRadius: 9,
+                    paddingHorizontal: 4,
+                    backgroundColor: colors.solid,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text style={{ color: "#fff", fontSize: 11, fontWeight: "700" }}>{waiting}</Text>
+                </View>
+              ) : null}
+            </Pressable>
+          )}
           {settingsButton}
         </View>
         {errorBar}
@@ -669,8 +699,37 @@ function finishedMeta(item: Item, today: string): string {
   return `Done ${text === "Yesterday" ? "yesterday" : text}`;
 }
 
+/** Says the space is archived, under its header, with the owner's way back. */
+function ArchivedNotice(props: { isOwner: boolean; onBringBack: () => void }) {
+  const colors = useColors();
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: space.md,
+        paddingVertical: space.sm,
+        paddingHorizontal: space.lg,
+        backgroundColor: colors.tint,
+      }}
+    >
+      <Text
+        accessibilityRole="alert"
+        style={{ flex: 1, minWidth: 200, fontSize: 14, lineHeight: 20, color: colors.noteInk }}
+      >
+        This space is archived. Nothing new can be added.
+        {props.isOwner ? "" : " Only its owner can bring it back."}
+      </Text>
+      {props.isOwner ? <Button label="Bring it back" onPress={props.onBringBack} /> : null}
+    </View>
+  );
+}
+
 /** The space's to-do list: the goal on top (wide screens), "To do", the rows, then "Add to this space". */
 function ItemsPanel(props: {
+  /** An archived space: rows open but don't tick, swipe or select, and there's no add field. */
+  readOnly: boolean;
   /** False while others' to-dos are held back: "Nothing here yet" would be untrue. */
   blocksKnown: boolean;
   /** Whether the space has loaded: before that it has no to-dos yet, so "Nothing here yet" would be untrue. */
@@ -725,10 +784,11 @@ function ItemsPanel(props: {
       today={props.today}
       onToggle={() => props.onToggle(item)}
       onOpen={() => props.onOpen(item)}
-      swipe={{ ...props.swipeFor(item), background: colors.bg }}
+      readOnly={props.readOnly}
+      swipe={props.readOnly ? undefined : { ...props.swipeFor(item), background: colors.bg }}
       meta={meta}
       cheers={cheers}
-      selection={selectable ? props.selectionFor(item) : undefined}
+      selection={selectable && !props.readOnly ? props.selectionFor(item) : undefined}
     />
   );
   const nothing = props.items.length + props.finishedToday.length + props.finished.length === 0;
@@ -763,29 +823,31 @@ function ItemsPanel(props: {
             : null}
         </View>
       ) : null}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 14, minHeight: 48 }}>
-        <Icon name="plus" size={24} color={colors.blueText} />
-        <TextInput
-          ref={input}
-          value={title}
-          onChangeText={setTitle}
-          onSubmitEditing={add}
-          submitBehavior="submit"
-          // The web only reads this one; without it the box loses focus after each add.
-          blurOnSubmit={false}
-          placeholder="Add to this space"
-          placeholderTextColor={colors.blueText}
-          accessibilityLabel={`Add to ${props.spaceName || "this space"}`}
-          style={{
-            flex: 1,
-            minHeight: 44,
-            fontSize: 17,
-            color: colors.ink,
-            fontWeight: "700",
-            outlineColor: colors.outline,
-          }}
-        />
-      </View>
+      {props.readOnly ? null : (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 14, minHeight: 48 }}>
+          <Icon name="plus" size={24} color={colors.blueText} />
+          <TextInput
+            ref={input}
+            value={title}
+            onChangeText={setTitle}
+            onSubmitEditing={add}
+            submitBehavior="submit"
+            // The web only reads this one; without it the box loses focus after each add.
+            blurOnSubmit={false}
+            placeholder="Add to this space"
+            placeholderTextColor={colors.blueText}
+            accessibilityLabel={`Add to ${props.spaceName || "this space"}`}
+            style={{
+              flex: 1,
+              minHeight: 44,
+              fontSize: 17,
+              color: colors.ink,
+              fontWeight: "700",
+              outlineColor: colors.outline,
+            }}
+          />
+        </View>
+      )}
     </>
   );
   return (
@@ -867,6 +929,8 @@ function itemMeta(item: Item, today: string, view: SpaceState): string | undefin
 }
 
 function People(props: {
+  /** An archived space: nobody to invite and no nudge ending to set. Leaving still works. */
+  readOnly: boolean;
   members: { userId: string; name: string; role: string }[];
   /** People you blocked stay listed, marked, so they can be unblocked or removed. */
   blocked: ReadonlySet<string>;
@@ -913,7 +977,7 @@ function People(props: {
                 ? undefined
                 : isBlocked
                   ? `${m.name}, blocked: unblock or remove`
-                  : `${m.name}: nudge, report, block or remove`
+                  : `${m.name}: ${props.readOnly ? "" : "nudge, "}report, block or remove`
             }
             style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44 }}
           >
@@ -927,14 +991,18 @@ function People(props: {
           </Pressable>
         );
       })}
-      <Pressable
-        onPress={props.onInvite}
-        accessibilityRole="button"
-        style={{ minHeight: 44, justifyContent: "center" }}
-      >
-        <Text style={{ fontSize: 14, fontWeight: "600", color: colors.deep }}>+ Invite people</Text>
-      </Pressable>
-      {me ? <EndingEditor key={props.ending} ending={props.ending} onSave={props.onEnding} /> : null}
+      {props.readOnly ? null : (
+        <Pressable
+          onPress={props.onInvite}
+          accessibilityRole="button"
+          style={{ minHeight: 44, justifyContent: "center" }}
+        >
+          <Text style={{ fontSize: 14, fontWeight: "600", color: colors.deep }}>+ Invite people</Text>
+        </Pressable>
+      )}
+      {me && !props.readOnly ? (
+        <EndingEditor key={props.ending} ending={props.ending} onSave={props.onEnding} />
+      ) : null}
       {me?.role === "supporter" ? (
         leaving ? (
           <View style={{ gap: space.sm }}>
@@ -982,6 +1050,8 @@ function PersonSheet(props: {
   isOwner: boolean;
   blocked: boolean;
   isMe: boolean;
+  /** No nudging in an archived space. Report, block and remove still work. */
+  archived: boolean;
   /** The way to nudge that works without a double tap. */
   onNudge: () => void;
   wide: boolean;
@@ -1074,7 +1144,7 @@ function PersonSheet(props: {
       ) : (
         <>
           <ProfileSummary userId={props.userId} self={false} />
-          {props.member && !props.blocked && !props.isMe ? (
+          {props.member && !props.blocked && !props.isMe && !props.archived ? (
             <Button label={`Nudge ${props.name} 👋`} onPress={props.onNudge} />
           ) : null}
           <Button label={`Report ${props.name}`} kind="secondary" onPress={() => setMode("report")} />

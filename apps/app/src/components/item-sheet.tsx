@@ -4,6 +4,7 @@ import type { Change } from "@buildpair/sync";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { ApiError, moveItem, type SpaceSummary } from "../lib/api";
+import { canChange, visibilityOffer } from "../lib/archived";
 import { useBlocked } from "../lib/blocks";
 import { dueLabel, personName } from "../lib/format";
 import { addedByLine } from "../lib/hold-back";
@@ -60,7 +61,10 @@ export function ItemSheet(props: {
 }) {
   const colors = useColors();
   const { item, view } = props;
-  const [mode, setMode] = useState<Mode>(props.startInEdit ? "edit" : null);
+  const [chosenMode, setMode] = useState<Mode>(props.startInEdit ? "edit" : null);
+  // An archived space has no forms, also one that was open when it was archived.
+  const archived = Boolean(view?.archived);
+  const mode = archived ? null : chosenMode;
   const edit = useEdit(item, props.userId);
   const [text, setText] = useState("");
   const [step, setStep] = useState("");
@@ -93,7 +97,8 @@ export function ItemSheet(props: {
 
   if (!item || !live) return null;
   const mine = live.ownerId === props.userId;
-  const open = live.status === "open";
+  const changeable = canChange(live, props.userId, archived);
+  const offer = visibilityOffer(live, props.userId, archived);
   const shared = live.visibility === "space";
   const doneToday = (live.kind === "habit" || Boolean(live.repeat)) && live.doneOn.includes(props.today);
   const skippedToday = live.skippedOn.includes(props.today);
@@ -125,7 +130,7 @@ export function ItemSheet(props: {
   };
   // Saved when you leave the field, like Things and Reminders.
   const saveNotes = () => {
-    if (mine && open && choice === "save") sendNotes();
+    if (changeable && choice === "save") sendNotes();
   };
   const takeSavedNotes = () => {
     setNotes(live.notes);
@@ -135,7 +140,7 @@ export function ItemSheet(props: {
   // Before anything that leaves the sheet or acts on the item: save the typed notes, or say why they
   // can't be left yet. Stays where it is, so a form being filled in is not thrown away.
   const readyToLeave = (): boolean => {
-    if (!(mine && open)) return true;
+    if (!changeable) return true;
     const step = leaveStep(choice);
     if (step === "go") return true;
     if (step === "save") return sendNotes();
@@ -148,7 +153,7 @@ export function ItemSheet(props: {
 
   // The two versions of the notes, to choose between. Shown in every view of the sheet.
   const conflictBox =
-    mine && open && choice === "conflict" ? (
+    changeable && choice === "conflict" ? (
       <View
         style={{
           gap: space.sm,
@@ -198,7 +203,7 @@ export function ItemSheet(props: {
     const others = (spaces ?? []).filter((sp) => sp.id !== props.spaceId);
     const moveTo = async (toSpaceId: string) => {
       // The server moves what it has, so notes still on their way would be lost.
-      const notesOnTheWay = mine && open && (choice === "save" || choice === "wait");
+      const notesOnTheWay = changeable && (choice === "save" || choice === "wait");
       if (!readyToLeave()) return;
       if (notesOnTheWay) return setError(WAIT_NOTES);
       setMoving(true);
@@ -282,7 +287,7 @@ export function ItemSheet(props: {
           ) : null}
           {!mine ? <Text style={{ fontSize: 14, color: colors.sub }}>· {owner}</Text> : null}
         </View>
-        {mine && open ? (
+        {changeable ? (
           <Pressable
             onPress={() => {
               setError("");
@@ -304,24 +309,23 @@ export function ItemSheet(props: {
               ? "Everyone in this space can see this."
               : "Only you can see this. Its check-offs don't post to the chat."}
           </Text>
-          <Pressable
-            onPress={() =>
-              run({
-                type: "item.visibility",
-                payload: { itemId: live.id, visibility: shared ? "owner" : "space" },
-              })
-            }
-            accessibilityRole="button"
-            hitSlop={8}
-          >
-            <Text style={{ fontSize: 14, fontWeight: "600", color: colors.deep }}>
-              {shared ? "Make private" : "Share with the space"}
-            </Text>
-          </Pressable>
+          {offer ? (
+            <Pressable
+              onPress={() =>
+                run({ type: "item.visibility", payload: { itemId: live.id, visibility: offer } })
+              }
+              accessibilityRole="button"
+              hitSlop={8}
+            >
+              <Text style={{ fontSize: 14, fontWeight: "600", color: colors.deep }}>
+                {offer === "owner" ? "Make private" : "Share with the space"}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
 
-      {mine && open ? (
+      {changeable ? (
         <>
           <TextInput
             value={notes}
@@ -364,7 +368,10 @@ export function ItemSheet(props: {
               }}
             >
               <Text style={{ fontSize: 14, color: colors.ink }}>
-                This was closed while you were typing, so these notes could not be saved. What you typed:
+                {archived
+                  ? "This space was archived while you were typing, so these notes could not be saved."
+                  : "This was closed while you were typing, so these notes could not be saved."}{" "}
+                What you typed:
               </Text>
               <Text selectable style={{ fontSize: 14, lineHeight: 20, color: colors.sub }}>
                 {notes.trim()}
@@ -379,7 +386,7 @@ export function ItemSheet(props: {
           <Text style={{ fontSize: 13, fontWeight: "700", color: colors.ink, marginBottom: 4 }}>Steps</Text>
           {steps.length === 0 ? (
             <Text style={{ fontSize: 13, color: colors.faint, paddingVertical: space.sm }}>
-              No steps yet. Break the goal into a few things you can tick off.
+              {archived ? "No steps." : "No steps yet. Break the goal into a few things you can tick off."}
             </Text>
           ) : null}
           {steps.map((s) => (
@@ -387,11 +394,11 @@ export function ItemSheet(props: {
               key={s.id}
               item={s}
               today={props.today}
-              readOnly={!mine || !open}
+              readOnly={!changeable}
               onToggle={() => setError(toggle(s, props.today, props.apply) ?? "")}
             />
           ))}
-          {mine && open ? (
+          {changeable ? (
             <TextInput
               value={step}
               onChangeText={setStep}
@@ -434,7 +441,7 @@ export function ItemSheet(props: {
           onBack={() => setMode(null)}
           onConfirm={confirm}
         />
-      ) : mine && open ? (
+      ) : changeable ? (
         <View style={{ gap: space.sm }}>
           <ErrorText>{error}</ErrorText>
           <Button
@@ -484,6 +491,14 @@ export function ItemSheet(props: {
             ) : null}
             <LinkButton label="Delete" danger onPress={remove} />
           </View>
+        </View>
+      ) : archived ? (
+        <View style={{ gap: space.sm }}>
+          <ErrorText>{error}</ErrorText>
+          <Text style={{ fontSize: 13, color: colors.faint }}>
+            This space is archived, so it can't be changed.
+          </Text>
+          {mine ? <LinkButton label="Delete" danger onPress={remove} /> : null}
         </View>
       ) : mine ? (
         <View style={{ gap: space.sm }}>
