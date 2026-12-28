@@ -25,6 +25,10 @@ const KNOWN_TEXTS = new Set([
   "Durable Object storage operation exceeded timeout which caused object to be reset.",
   "Durable Object is overloaded. Too many requests queued.",
   "Durable Object is overloaded. Requests queued for too long.",
+  "Durable Object is overloaded. Too much data queued.",
+  "Durable Object is overloaded. Too many requests for the same object within a 10 second window.",
+  "Your account is generating too much load on Durable Objects. Please back off and try again later.",
+  "Your account is doing too many concurrent storage operations. Please back off and try again later.",
 ]);
 /** The same, for texts with a number, a setting's name or Cloudflare's own reference in them. */
 const KNOWN_SHAPES = [
@@ -73,7 +77,8 @@ const FRAME = new RegExp(`^ {4}at (?:${NAME} \\(${PLACE}\\)|(?:async )?${PLACE})
 /**
  * The lines of a stack that say where, without what comes after a `?` in an address. A stack starts with the message
  * as it was when the error was made, which may have lines that look like places. So if it doesn't start with the
- * message the error has now, the two can't be told apart and nothing is kept.
+ * message the error has now, the two can't be told apart and nothing is kept. Code here must not shorten the message
+ * of an error it caught, since the rest would then count as part of the stack.
  */
 function framesOf(e: Thrown): string[] {
   const stack = text(e.stack);
