@@ -1576,7 +1576,7 @@ app.post("/me/blocks", async (c) => {
   return c.json({ ok: true });
 });
 
-/** ?1 is the person blocking, ?2 the other. Exported so a test can check that it reads no table whole. */
+/** ?1 is the person blocking, ?2 the other, ?3 the oldest an open invitation can be. Exported so a test can check that it reads no table whole. */
 export const MAY_BLOCK = `WITH ties AS (
      SELECT space_id, user_id FROM memberships WHERE user_id IN (?1, ?2)
      UNION SELECT space_id, user_id FROM past_memberships WHERE user_id IN (?1, ?2)
@@ -1585,15 +1585,17 @@ export const MAY_BLOCK = `WITH ties AS (
      EXISTS (SELECT 1 FROM ties a JOIN ties b ON b.space_id = a.space_id WHERE a.user_id = ?1 AND b.user_id = ?2)
      OR EXISTS (SELECT 1 FROM memberships o JOIN join_requests r ON r.space_id = o.space_id AND r.user_id = ?2 WHERE o.user_id = ?1 AND o.role = 'owner')
      OR EXISTS (SELECT 1 FROM listings WHERE owner_id = ?2)
+     OR EXISTS (SELECT 1 FROM invitations WHERE user_id = ?1 AND inviter_id = ?2 AND created_at > ?3)
      OR EXISTS (SELECT 1 FROM blocks WHERE blocker_id = ?1 AND blocked_id = ?2)`;
 
 /**
  * Whether `me` may block `them`: they share or once shared a space, they asked to join a space `me` owns, they own
- * a space listed in Discover (a listing is public, so this tells nobody anything new), or `me` already blocked
+ * a space listed in Discover (a listing is public, so this tells nobody anything new), an invitation of theirs
+ * is open and reaches `me` (so someone who shares nothing with them can stop more), or `me` already blocked
  * them (so blocking again, a retry after a lost reply, works).
  */
 async function mayBlock(env: Env, me: string, them: string): Promise<boolean> {
-  const row = await env.DB.prepare(MAY_BLOCK).bind(me, them).first();
+  const row = await env.DB.prepare(MAY_BLOCK).bind(me, them, weekAgo().getTime()).first();
   return Boolean(row);
 }
 

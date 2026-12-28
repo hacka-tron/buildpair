@@ -11,6 +11,8 @@ type Received = {
   purpose: string;
   symbol: unknown;
   from: string;
+  fromUserId: string;
+  fromOwner: boolean;
   sentAt: number;
 };
 type Sent = {
@@ -370,6 +372,8 @@ describe("answering", () => {
       purpose: "Family",
       symbol: null,
       from: maya.name,
+      fromUserId: maya.id,
+      fromOwner: true,
       sentAt: expect.any(Number),
     });
     // Invited is not in.
@@ -432,6 +436,17 @@ describe("answering", () => {
     await join(maya.client, priya.client, home);
     expect(await (await accept(priya, home)).json()).toMatchObject({ status: "member" });
     expect(await sent(maya, home)).toEqual(before);
+  });
+
+  it("says before answering whether the owner or a supporter invited", async () => {
+    const { maya, home, priya } = await known();
+    const sam = await person("sam");
+    await join(maya.client, priya.client, home);
+    await inviteId(priya, home, sam);
+    expect(await inbox(sam)).toMatchObject([{ from: priya.name, fromOwner: false }]);
+    // The owner's comes first once there is one.
+    await inviteId(maya, home, sam);
+    expect(await inbox(sam)).toMatchObject([{ from: maya.name, fromOwner: true }]);
   });
 
   it("asks the owner first when a supporter did the inviting", async () => {
@@ -795,5 +810,88 @@ describe("someone the owner removed", () => {
     expect(await sent(maya, home)).toEqual(before);
     expect((await accept(jordan, home)).status).toBe(410);
     expect(await inSpace(jordan, home)).toBe(false);
+  });
+});
+
+describe("blocking who invited you", () => {
+  const tryBlock = async (who: Person, them: Person) =>
+    (await who.client.post("/me/blocks", { userId: them.id })).status;
+  const blockedBy = async (who: Person) =>
+    ((await (await who.client.get("/me/blocks")).json()) as { blocks: { userId: string }[] }).blocks.map(
+      (b) => b.userId,
+    );
+  /** Maya's invitation to Sam, who shares nothing with her. */
+  async function stranger() {
+    const ctx = await setup();
+    const sam = await person("sam");
+    await inviteId(ctx.maya, ctx.home, sam);
+    return { ...ctx, sam };
+  }
+
+  it("works with an open invitation and no space in common, and the inviter can't tell", async () => {
+    const { maya, home, sam } = await stranger();
+    const [got] = await inbox(sam);
+    expect(got?.fromUserId).toBe(maya.id);
+    const before = await sent(maya, home);
+    await block(sam, maya);
+    expect(await sent(maya, home)).toEqual(before);
+    expect(await inbox(sam)).toEqual([]);
+    expect((await accept(sam, home)).status).toBe(410);
+    // Again, as after a lost reply.
+    expect(await tryBlock(sam, maya)).toBe(200);
+    expect(await blockedBy(sam)).toEqual([maya.id]);
+    // Sending it again answers and lists as before, and reaches nobody.
+    expect((await takeBack(maya, home, before[0]!.id)).status).toBe(200);
+    expect(await answer(await inviteId(maya, home, sam))).toEqual({
+      status: 200,
+      body: { status: "invited" },
+    });
+    expect((await sent(maya, home)).map((s) => s.buildpairId)).toEqual([before[0]!.buildpairId]);
+    expect(await inbox(sam)).toEqual([]);
+  });
+
+  it("is refused without an invitation, and for one that reaches someone else", async () => {
+    const { maya, sam } = await stranger();
+    const lee = await person("lee");
+    expect(await tryBlock(lee, maya)).toBe(404);
+    // The invitation runs one way: it gives the sender nothing.
+    expect(await tryBlock(maya, sam)).toBe(404);
+    expect(await blockedBy(lee)).toEqual([]);
+    expect(await blockedBy(maya)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "taken back",
+      async (maya: Person, home: string) => {
+        const [one] = await sent(maya, home);
+        await takeBack(maya, home, one!.id);
+      },
+    ],
+    [
+      "declined",
+      async (_maya: Person, home: string, sam: Person) => {
+        await decline(sam, home);
+      },
+    ],
+    [
+      "a week old",
+      async (_maya: Person, home: string) => {
+        await env.DB.prepare("UPDATE invitations SET created_at = ? WHERE space_id = ?")
+          .bind(Date.now() - 7 * 86_400_000 - 1000, home)
+          .run();
+      },
+    ],
+    [
+      "ended by archiving",
+      async (maya: Person, home: string) => {
+        await archive(maya, home, true);
+      },
+    ],
+  ])("is refused once the invitation is %s", async (_name, end) => {
+    const { maya, home, sam } = await stranger();
+    await end(maya, home, sam);
+    expect(await tryBlock(sam, maya)).toBe(404);
+    expect(await blockedBy(sam)).toEqual([]);
   });
 });

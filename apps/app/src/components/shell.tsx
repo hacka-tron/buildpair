@@ -3,8 +3,10 @@ import { type ReactNode, useEffect, useMemo } from "react";
 import { AccessibilityInfo, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { currentPageState } from "../lib/accessibility";
+import { newestInvitation, openInvitations } from "../lib/add-people";
 import { authClient } from "../lib/auth";
 import { useBlockedState } from "../lib/blocks";
+import { useInvitations } from "../lib/invitations";
 import { useNewActivity } from "../lib/seen";
 import { signOut } from "../lib/sign-out";
 import { useConfirmedSeqs, useSpaces } from "../lib/spaces";
@@ -262,7 +264,16 @@ function Sidebar({ active }: { active: Section }) {
   const confirmed = useConfirmedSeqs(ids, session?.user.id ?? "");
   const { blocked, loaded: blocksKnown } = useBlockedState();
   const unread = useUnread(ids, views, session?.user.id ?? "", blocked, blocksKnown);
-  const newActivity = useNewActivity(spaces, views, confirmed, session?.user.id ?? "", blocked, blocksKnown);
+  const invitations = useInvitations(session?.user.id ?? "");
+  const newActivity = useNewActivity(
+    spaces,
+    views,
+    confirmed,
+    session?.user.id ?? "",
+    blocked,
+    blocksKnown,
+    newestInvitation(openInvitations(invitations.list, blocked)),
+  );
   const activeSpace = typeof active === "object" ? active.spaceId : null;
   const name = session?.user.name || session?.user.email || "";
   return (

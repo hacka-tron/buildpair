@@ -1,6 +1,7 @@
 import type { SpaceState } from "@buildpair/domain";
 import type { InboxClientMessage, InboxMessage, ReadPositions } from "@buildpair/protocol";
 import { useEffect, useSyncExternalStore } from "react";
+import { isNewInvitation } from "./add-people";
 import type { SpaceSummary } from "./api";
 import { seenKey, seenUnsentKey } from "./seen-key";
 import { kvStorage } from "./storage";
@@ -263,6 +264,8 @@ export function useNewActivity(
   userId: string,
   blocked: ReadonlySet<string>,
   known = true,
+  /** When the newest invitation waiting for this person was sent (0 with none). It counts as a join request does. */
+  invitedAt = 0,
 ): boolean {
   const seen = useSeen(userId);
   useEffect(() => {
@@ -271,5 +274,9 @@ export function useNewActivity(
     startFromNow(positions, requestsAt);
   }, [known, list, confirmed, seen.ready, seen.synced]);
   if (!known || !list || !seen.ready || !seen.synced) return false;
-  return activity(list, views, userId, blocked).some((e) => isNewEntry(e, seen));
+  // Invitations are never counted as seen from the start: one still waiting for an answer shows until looked at.
+  return (
+    isNewInvitation(invitedAt, seen.requests) ||
+    activity(list, views, userId, blocked).some((e) => isNewEntry(e, seen))
+  );
 }
