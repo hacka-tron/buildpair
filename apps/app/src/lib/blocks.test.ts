@@ -34,6 +34,7 @@ vi.mock("./storage", () => ({
 import {
   block,
   blockedPeople,
+  blockedSection,
   blocksSnapshot,
   refreshBlocks,
   resetBlocks,
@@ -372,5 +373,47 @@ describe("the names of the people you blocked", () => {
     api.listBlocks.mockResolvedValueOnce({});
     await refreshBlocks();
     expect(blocksSnapshot()).toMatchObject({ loaded: false, failed: true });
+  });
+
+  it("ask at once when the connection is back after a later refresh failed", async () => {
+    api.listBlocks.mockResolvedValueOnce(named(["j", "Jordan"]));
+    await refreshBlocks();
+    retryBlocksNow();
+    expect(api.listBlocks).toHaveBeenCalledTimes(1);
+    api.listBlocks.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(named(["s", "Sam"]));
+    await refreshBlocks();
+    retryBlocksNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(shown()).toEqual(["Sam"]);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(api.listBlocks).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("the Blocked people section", () => {
+  const jordan: [string, string] = ["j", "Jordan"];
+  // [list known, last try failed, IDs, names] and [section there, "couldn't load" line, rows]
+  it.each<[boolean, boolean, string[], [string, string][], [boolean, boolean, number]]>([
+    [false, false, [], [], [false, false, 0]],
+    [false, true, [], [], [true, true, 0]],
+    [true, false, [], [], [false, false, 0]],
+    [true, true, [], [], [false, false, 0]],
+    // The last one just unblocked: the name is still in memory.
+    [true, false, [], [jordan], [false, false, 0]],
+    [true, true, [], [jordan], [false, false, 0]],
+    [true, false, ["j"], [], [false, false, 0]],
+    [true, true, ["j"], [], [true, true, 0]],
+    [true, false, ["j"], [jordan], [true, false, 1]],
+    [true, true, ["j"], [jordan], [true, false, 1]],
+    [true, false, ["j", "s"], [jordan], [true, false, 1]],
+    [true, true, ["j", "s"], [jordan], [true, true, 1]],
+    // Blocked before the list was ever known.
+    [false, false, ["j"], [], [false, false, 0]],
+    [false, true, ["j"], [], [true, true, 0]],
+    [false, false, ["j"], [jordan], [true, false, 1]],
+    [false, true, ["j"], [jordan], [true, true, 1]],
+  ])("known %s, failed %s, IDs %j, names %j", (loaded, failed, ids, names, [there, line, rows]) => {
+    const s = blockedSection({ blocked: new Set(ids), loaded, names: new Map(names), failed });
+    expect([s.there, s.couldNotLoad, s.people.length]).toEqual([there, line, rows]);
   });
 });

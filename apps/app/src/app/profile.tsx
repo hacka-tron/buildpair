@@ -121,7 +121,7 @@ export default function Profile() {
         {user?.id ? <BlockedPeople key={`blocked ${user.id}`} onGone={toAccount} /> : null}
 
         <Block style={{ gap: space.md }}>
-          <View ref={account} tabIndex={-1}>
+          <View ref={account} tabIndex={-1} accessible accessibilityRole="header">
             <Text style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>Account</Text>
           </View>
           <View style={{ gap: 2 }}>

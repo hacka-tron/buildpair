@@ -2,7 +2,7 @@ import { useFocusEffect } from "expo-router";
 import { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Platform, View } from "react-native";
 import { ApiError, drawnPerson } from "../lib/api";
-import { blockedPeople, refreshBlocks, unblock, useBlockedState } from "../lib/blocks";
+import { blockedSection, refreshBlocks, unblock, useBlockedState } from "../lib/blocks";
 import { space, useColors } from "../lib/theme";
 import { notify } from "../lib/ticks";
 import { Avatar, Block } from "./kit";
@@ -25,7 +25,7 @@ export function BlockedPeople(props: {
 }) {
   const colors = useColors();
   const state = useBlockedState();
-  const people = blockedPeople(state);
+  const { people, unnamed, couldNotLoad, there } = blockedSection(state);
   const title = useRef<Title>(null);
   /** On their way to the server. A second tap does nothing, and the button stays on so it keeps the keyboard. */
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
@@ -42,7 +42,6 @@ export function BlockedPeople(props: {
     }, []),
   );
   // Someone blocked just now, elsewhere in the app, has no name here yet.
-  const unnamed = people.length < state.blocked.size;
   useEffect(() => {
     if (unnamed) void refreshBlocks();
   }, [unnamed]);
@@ -85,15 +84,10 @@ export function BlockedPeople(props: {
     }
   };
 
-  // The names, or nobody known, can't be vouched for while the server doesn't answer.
-  const error =
-    state.failed && (unnamed || !people.length)
-      ? "Couldn't load the people you blocked. Check your connection. This page keeps trying."
-      : "";
-  if (!people.length && !error) return null;
+  if (!there) return null;
   return (
     <Block style={{ gap: space.md }}>
-      <View ref={title} tabIndex={-1}>
+      <View ref={title} tabIndex={-1} accessible accessibilityRole="header">
         <Text style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>Blocked people</Text>
       </View>
       {people.length ? (
@@ -120,7 +114,11 @@ export function BlockedPeople(props: {
           <ErrorText>{errors[p.id]}</ErrorText>
         </View>
       ))}
-      <ErrorText>{error}</ErrorText>
+      <ErrorText>
+        {couldNotLoad
+          ? "Couldn't load the people you blocked. Check your connection. This page keeps trying."
+          : ""}
+      </ErrorText>
     </Block>
   );
 }

@@ -139,9 +139,9 @@ export function refreshBlocks(): Promise<void> {
   return request;
 }
 
-/** The app came back online or to the front: if the server hasn't answered yet, ask now (even with a kept list). */
+/** The app came back online or to the front: if the server hasn't answered yet, or not the last time, ask now (even with a kept list). */
 export function retryBlocksNow() {
-  if (fresh || loading) return;
+  if ((fresh && !failed) || loading) return;
   if (retryTimer) clearTimeout(retryTimer);
   retryTimer = null;
   void refreshBlocks();
@@ -197,6 +197,18 @@ export const blockedPeople = (s: typeof snapshot) =>
     .filter((id) => s.names.has(id))
     .map((id) => ({ id, name: s.names.get(id) || "Someone" }))
     .sort((a, b) => a.name.localeCompare(b.name));
+
+/**
+ * What your profile shows about the people you blocked. The section is there for names to list, or to say they
+ * could not be loaded. That is said only when something is missing: the list itself, or a name on it. A list
+ * known to be empty stays out of sight, also when asking again fails.
+ */
+export function blockedSection(s: typeof snapshot) {
+  const people = blockedPeople(s);
+  const unnamed = people.length < s.blocked.size;
+  const couldNotLoad = s.failed && (!s.loaded || unnamed);
+  return { people, unnamed, couldNotLoad, there: people.length > 0 || couldNotLoad };
+}
 
 const subscribe = (l: () => void) => {
   listeners.add(l);
