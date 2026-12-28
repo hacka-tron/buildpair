@@ -62,11 +62,95 @@
         flex: 1;
       }
     </style>
+    <style>
+      #load-error {
+        position: fixed;
+        inset: 0;
+        align-content: center;
+        text-align: center;
+        font: 1rem "Schibsted Grotesk", sans-serif;
+        background: #fff;
+        color: #151a26;
+      }
+      #load-error button {
+        font: inherit;
+        font-weight: 700;
+        padding: 12px 24px;
+        border: 0;
+        border-radius: 12px;
+        background: #1c34b8;
+        color: #fff;
+        cursor: pointer;
+      }
+      @media (prefers-color-scheme: dark) {
+        #load-error {
+          background: #000;
+          color: #f2f4f8;
+        }
+        #load-error button {
+          background: #3346da;
+        }
+      }
+    </style>
   </head>
 
   <body>
     <noscript> You need to enable JavaScript to run this app. </noscript>
     <!-- The root element for your Expo app. -->
     <div id="root"></div>
+    <div id="load-error" hidden>
+      <p>Buildpair couldn’t load.</p>
+      <button type="button">Try again</button>
+    </div>
+    <script>
+      (() => {
+        const key = "buildpair-load-tries";
+        const root = document.getElementById("root");
+        const message = document.getElementById("load-error");
+        let timer;
+
+        function reset() {
+          try {
+            sessionStorage.removeItem(key);
+          } catch {
+            // Storage may be blocked.
+          }
+        }
+
+        function failed(event) {
+          // A missing script fires on the element. HTML parsed as JavaScript throws on window.
+          const url = event.target instanceof HTMLScriptElement ? event.target.src : event.filename;
+          if (!url?.startsWith(`${location.origin}/_expo/`)) return;
+          window.removeEventListener("error", failed, true);
+          try {
+            const tries = Number(sessionStorage.getItem(key));
+            if (tries >= 0 && tries < 3) {
+              sessionStorage.setItem(key, String(tries + 1));
+              timer = setTimeout(() => location.reload(), 1000 * 2 ** tries);
+              return;
+            }
+          } catch {
+            // Without a persistent count, only retry by hand.
+          }
+          message.hidden = false;
+        }
+
+        message.querySelector("button").onclick = () => {
+          reset();
+          location.reload();
+        };
+        window.addEventListener("error", failed, true);
+        // Expo mounts a spinner before the first screen's script arrives. Wait for the screen text.
+        const observer = new MutationObserver(() => {
+          if (!root.textContent.trim()) return;
+          observer.disconnect();
+          window.removeEventListener("error", failed, true);
+          clearTimeout(timer);
+          message.hidden = true;
+          reset();
+        });
+        observer.observe(root, { childList: true, subtree: true });
+      })();
+    </script>
   </body>
 </html>
