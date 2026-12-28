@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { pressedState } from "../lib/accessibility";
 import { isBigEmoji } from "../lib/big-emoji";
 import { effectFor } from "../lib/celebrate";
-import { chatRows } from "../lib/chat";
+import { chatRows, sharesCard } from "../lib/chat";
 import { chatBox } from "../lib/chat-box";
 import { HIGH_FIVE } from "../lib/cheers";
 import { clockTime, localToday, personName } from "../lib/format";
@@ -60,6 +60,8 @@ function ChatCell({
 }
 
 let raisedKey: string | null = null;
+/** The message that raised it. Lines in one card share a cell, so one letting go must not drop another's menu. */
+let raisedBy: string | null = null;
 const raisedListeners = new Set<() => void>();
 const subscribeRaised = (l: () => void) => {
   raisedListeners.add(l);
@@ -68,9 +70,12 @@ const subscribeRaised = (l: () => void) => {
   };
 };
 /** Put a row above the others while its bar is open, and put it back after. */
-function setRaised(key: string, on: boolean) {
-  if (on ? raisedKey === key : raisedKey !== key) return;
-  raisedKey = on ? key : null;
+function setRaised(key: string, by: string, on: boolean) {
+  if (!on && raisedBy !== by) return;
+  raisedBy = on ? by : null;
+  const next = on ? key : null;
+  if (raisedKey === next) return;
+  raisedKey = next;
   for (const l of raisedListeners) l();
 }
 
@@ -150,7 +155,7 @@ export function Chat(props: {
         readUpTo: props.readUpTo,
         openedAt: props.openedAt,
         dayLabel,
-        isGoal: (m) => !!m.itemId && props.view.items[m.itemId]?.kind === "goal",
+        sharesCard: (m) => sharesCard(props.view.items, m),
       }),
     [props.view.messages, props.view.items, props.blocked, props.userId, props.readUpTo, props.openedAt],
   );
@@ -363,6 +368,7 @@ export function Chat(props: {
                 titleOf={titleOf}
                 cheered={[...new Set(r.messages.flatMap((m) => reactionsOf(m)[HIGH_FIVE] ?? []))]}
                 nameFor={props.nameFor}
+                onToggle={() => setPicker(null)}
               >
                 {(m) => renderMessage(m, true, true, r.key)}
               </FinishedCard>
@@ -667,15 +673,19 @@ function FinishedCard(props: {
   titleOf: (m: Message) => string | undefined;
   cheered: string[];
   nameFor: (id: string) => string;
+  /** A reaction bar left open on a line goes with it. */
+  onToggle: () => void;
   children: (message: Message) => ReactNode;
 }) {
   const colors = useColors();
   const [open, setOpen] = useState(false);
   const { messages, mine, author } = props;
+  const from = clockTime(messages[0]!.createdAt);
+  const to = clockTime(messages.at(-1)!.createdAt);
   return (
     <View
       style={{
-        ...(props.wide ? { width: "100%", maxWidth: 740, alignSelf: "center" } : { marginHorizontal: 14 }),
+        ...(props.wide ? { width: "100%" } : { marginHorizontal: 14 }),
         marginTop: 16,
         borderWidth: 1.5,
         borderColor: colors.cardBorder,
@@ -693,7 +703,7 @@ function FinishedCard(props: {
           </Text>
           <Text numberOfLines={2} style={{ fontSize: 13, color: colors.sub, lineHeight: 17 }}>
             {open
-              ? `${clockTime(messages[0]!.createdAt)} to ${clockTime(messages.at(-1)!.createdAt)}`
+              ? [...new Set([from, to])].join(" to ")
               : messages.map((m) => props.titleOf(m) ?? m.body).join(", ")}
           </Text>
         </View>
@@ -701,7 +711,10 @@ function FinishedCard(props: {
           accessibilityRole="button"
           aria-expanded={open}
           accessibilityLabel={`${open ? "Hide" : "Show"} ${mine ? "your" : `${author}'s`} finished items`}
-          onPress={() => setOpen((value) => !value)}
+          onPress={() => {
+            props.onToggle();
+            setOpen((value) => !value);
+          }}
           style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
         >
           <Icon name={open ? "chevron-down" : "chevron-right"} size={20} />
@@ -800,12 +813,12 @@ function MessageRow(props: {
   );
   // While its bar shows, the message sits above its own pills and time, so the More menu covers them.
   const lifted = hovered || props.picking ? 20 : 0;
-  const id = props.groupKey ?? m.id;
+  const cell = props.groupKey ?? m.id;
   useEffect(() => {
     if (!lifted) return;
-    setRaised(id, true);
-    return () => setRaised(id, false);
-  }, [id, lifted]);
+    setRaised(cell, m.id, true);
+    return () => setRaised(cell, m.id, false);
+  }, [cell, m.id, lifted]);
   // On a finished item's card the high fives are the squares beside the tick, so they aren't pills too.
   const pills =
     m.kind === "completion"
