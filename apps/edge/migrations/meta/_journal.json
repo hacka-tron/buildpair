@@ -99,6 +99,13 @@
       "when": 1798486277649,
       "tag": "0013_parallel_meteorite",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1798488743391,
+      "tag": "0014_white_talon",
+      "breakpoints": true
     }
   ]
 }
