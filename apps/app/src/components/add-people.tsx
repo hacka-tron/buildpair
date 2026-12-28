@@ -27,7 +27,7 @@ import { onRequestsChanged } from "../lib/request-notices";
 import { refreshSpaces, useSpaces } from "../lib/spaces";
 import { radius, space, useColors } from "../lib/theme";
 import { useVisibleViews } from "../lib/visible-spaces";
-import { Avatar, BlockedNotice, Icon, Sheet } from "./kit";
+import { Avatar, BlockedNotice, Icon, Sheet, SheetTitle } from "./kit";
 import { Text, TextInput } from "./text";
 import { Button, ErrorText } from "./ui";
 
@@ -173,29 +173,7 @@ export function AddPeople(props: {
       wide={props.wide}
       drawn
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-        <Text
-          accessibilityRole="header"
-          style={{
-            flex: 1,
-            fontSize: 24,
-            lineHeight: 29,
-            letterSpacing: -0.72,
-            fontWeight: "800",
-            color: colors.ink,
-          }}
-        >
-          Add people to {props.spaceName}
-        </Text>
-        <Pressable
-          onPress={props.onClose}
-          accessibilityRole="button"
-          accessibilityLabel="Close"
-          style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-        >
-          <Icon name="x" size={22} color={colors.ink} />
-        </Pressable>
-      </View>
+      <SheetTitle title={`Add people to ${props.spaceName}`} onClose={props.onClose} />
       {isOwner ? <Requests spaceId={spaceId} visible={visible} /> : null}
       <View>
         <Text style={{ fontSize: 14, fontWeight: "600", color: colors.ink, marginBottom: 6 }}>

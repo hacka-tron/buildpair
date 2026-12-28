@@ -71,6 +71,7 @@ function browser(over: Partial<{ permission: Permission; supported: boolean; key
       if (out instanceof Error) throw out;
       return out;
     }) as PushEnv["api"],
+    zone: () => "Europe/Berlin",
     owner: {
       get: async () => b.owner,
       set: async (id) => {
@@ -139,7 +140,7 @@ describe("turning it on", () => {
     expect(b.log).toEqual(["ask", "register", "subscribe", "for:65"]);
     expect(b.calls.at(-1)).toEqual({
       path: "/me/push",
-      body: { endpoint: b.sub!.endpoint, keys: { p256dh: "pub", auth: "auth" } },
+      body: { endpoint: b.sub!.endpoint, keys: { p256dh: "pub", auth: "auth" }, zone: "Europe/Berlin" },
       as: "maya",
     });
     expect(b.owner).toBe("maya");

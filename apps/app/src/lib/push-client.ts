@@ -48,6 +48,8 @@ export type PushEnv = {
   /** The service worker if it was started before, without starting it. */
   existing(): Promise<Registration | null>;
   api<T>(path: string, init?: { method?: "GET" | "POST"; body?: unknown; as?: string }): Promise<T>;
+  /** The device's time zone, for quiet hours, when it says one. */
+  zone(): string | undefined;
   /** Who turned notifications on in this browser (one person at a time), kept on the device. */
   owner: { get(): Promise<string | null>; set(id: string): Promise<void>; clear(): Promise<void> };
 };
@@ -112,7 +114,8 @@ export function createPush(env: PushEnv) {
   /** Tell the server about this browser (again is fine). */
   function save(userId: string, sub: Subscription) {
     const keys = sub.toJSON().keys;
-    return env.api("/me/push", { method: "POST", as: userId, body: { endpoint: sub.endpoint, keys } });
+    const body = { endpoint: sub.endpoint, keys, zone: env.zone() };
+    return env.api("/me/push", { method: "POST", as: userId, body });
   }
 
   /** Work out what to show. Never asks the browser anything. */

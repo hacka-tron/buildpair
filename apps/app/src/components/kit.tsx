@@ -733,6 +733,36 @@ export function Sheet({
   );
 }
 
+/** The heading of a `drawn` sheet, with its way out. */
+export function SheetTitle({ title, onClose }: { title: string; onClose: () => void }) {
+  const colors = useColors();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+      <Text
+        accessibilityRole="header"
+        style={{
+          flex: 1,
+          fontSize: 24,
+          lineHeight: 29,
+          letterSpacing: -0.72,
+          fontWeight: "800",
+          color: colors.ink,
+        }}
+      >
+        {title}
+      </Text>
+      <Pressable
+        onPress={onClose}
+        accessibilityRole="button"
+        accessibilityLabel="Close"
+        style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+      >
+        <Icon name="x" size={22} color={colors.ink} />
+      </Pressable>
+    </View>
+  );
+}
+
 export function ChipRow({ label, children }: { label: string; children: ReactNode }) {
   const colors = useColors();
   return (

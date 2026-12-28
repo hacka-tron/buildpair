@@ -30,6 +30,7 @@ import { sendEmail } from "./email";
 import { assertConfig, type Env, isEmailAllowed, SLOW_DOWN, testLogin, withinLimit } from "./env";
 import { addInvitationRoutes, endBlocked, endForLeaver } from "./invitations";
 import { keyed } from "./keyed";
+import { MuteChange, NoticeChange } from "./notices";
 import { readSubscription } from "./push";
 import { address, type CodeDeps, requestReset, resetWithCode } from "./reset-codes";
 import { safeError } from "./safe-error";
@@ -621,7 +622,9 @@ app.get("/me/push", async (c) => c.json({ key: await myHub(c).pushKey() }));
 
 app.post("/me/push", async (c) => {
   const sub = readSubscription(await jsonBody(c));
-  const saved = sub ? await myHub(c).pushSubscribe(sub.endpoint, sub.keys) : false;
+  const saved = sub
+    ? await myHub(c).pushSubscribe(sub.endpoint, sub.keys, { userId: c.get("userId"), zone: sub.zone })
+    : false;
   if (!saved)
     return c.json(
       err("push_refused", "This browser can't get notifications from Buildpair. Try another browser."),
@@ -642,6 +645,41 @@ app.post("/me/push/check", async (c) => {
   const on =
     typeof endpoint === "string" && endpoint.length <= MAX_ENDPOINT && (await myHub(c).pushHas(endpoint));
   return c.json({ on });
+});
+
+/** What this person wants to be told, and when (notices.ts). Theirs alone, for all their browsers. */
+app.get("/me/notifications", async (c) => {
+  const mine = await drizzle(c.env.DB)
+    .select({ id: memberships.spaceId })
+    .from(memberships)
+    .where(eq(memberships.userId, c.get("userId")))
+    .all();
+  return c.json(await myHub(c).noticeState(mine.map((m) => m.id)));
+});
+
+app.post("/me/notifications", async (c) => {
+  const body = NoticeChange.safeParse(await jsonBody(c));
+  if (!body.success) return c.json(err("invalid", "Couldn't read that change. Try again."), 400);
+  const state = await myHub(c).saveNotices(c.get("userId"), body.data.set, body.data.zone);
+  if (!state)
+    return c.json(
+      err("invalid", "Quiet hours can't start and end at the same time. Pick another time."),
+      400,
+    );
+  return c.json(state);
+});
+
+/** Mute a space for yourself. Nobody in it is told. */
+app.post("/me/notifications/mute", async (c) => {
+  const body = MuteChange.safeParse(await jsonBody(c));
+  if (!body.success) return c.json(err("invalid", "Couldn't read that change. Try again."), 400);
+  const { spaceId, muted, zone } = body.data;
+  if (muted && !(await inSpace(c.env, spaceId, c.get("userId"))))
+    return c.json(err("not_found", "Space not found."), 404);
+  const state = await myHub(c).muteSpace(c.get("userId"), spaceId, muted, zone);
+  if (!state)
+    return c.json(err("too_many", "You've muted a lot of spaces. Unmute one you no longer need."), 409);
+  return c.json(state);
 });
 
 app.get("/spaces", async (c) => {

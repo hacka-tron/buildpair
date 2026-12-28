@@ -13,14 +13,7 @@ import { authClient } from "../lib/auth";
 import { signOut, signOutDeleted } from "../lib/sign-out";
 import { useSpaces } from "../lib/spaces";
 import { space, useColors } from "../lib/theme";
-
-const deviceZone = () => {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || null;
-  } catch {
-    return null;
-  }
-};
+import { knownZone } from "../lib/zone";
 
 /** Your profile: name, what you're building and time zone; then the account (email, password, sign out). */
 export default function Profile() {
@@ -34,7 +27,7 @@ export default function Profile() {
   const [saved, setSaved] = useState("");
   const [error, setError] = useState("");
   const zone = user?.timeZone ?? null;
-  const here = deviceZone();
+  const here = knownZone() ?? null;
 
   const account = useRef<Title>(null);
   const toAccount = useCallback(() => focusTitle(account.current), []);

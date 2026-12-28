@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { drawnFor } from "./api";
 import { resetBlocks } from "./blocks";
 import { resetInvitations } from "./invitations";
+import { resetNotices } from "./notices";
 import { resetReminders } from "./reminders";
 import { resetSpaces } from "./spaces";
 import { flushDeletes, notify } from "./ticks";
@@ -27,6 +28,7 @@ export function usePerson(userId: string, answered: boolean): boolean {
       resetReminders();
       resetSpaces();
       resetInvitations();
+      resetNotices();
       if (userId) notify("Someone else is signed in now. What was typed before is gone.");
     }
     setSettled(userId);

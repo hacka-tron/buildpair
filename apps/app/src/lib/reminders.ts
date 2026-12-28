@@ -11,6 +11,7 @@ import { dueLabel, localToday, timeLabel } from "./format";
 import { remindersKey, remindersUnsentKey } from "./reminders-key";
 import { kvStorage } from "./storage";
 import { dropReminders, notify, remind } from "./ticks";
+import { knownZone } from "./zone";
 
 /**
  * This person's reminders, by item. They live in their UserHub and are nobody else's business, so they are not part
@@ -28,8 +29,8 @@ const listeners = new Set<() => void>();
 
 const FULL = "That's more reminders than Buildpair can keep. Take one off something else first.";
 
-/** The device's time zone ("Europe/Berlin"). */
-export const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+/** The device's time zone, or UTC when it doesn't say. */
+export const deviceZone = () => knownZone() ?? "UTC";
 
 const emit = () => {
   for (const l of listeners) l();

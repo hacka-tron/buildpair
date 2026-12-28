@@ -19,6 +19,7 @@ vi.mock("./config", () => ({ API_URL: "http://api.test" }));
 vi.mock("./auth", () => ({ authHeaders: async () => ({}) }));
 vi.mock("./blocks", () => ({ resetBlocks: () => log.push("blocks reset") }));
 vi.mock("./invitations", () => ({ resetInvitations: () => log.push("invitations reset") }));
+vi.mock("./notices", () => ({ resetNotices: () => log.push("notices reset") }));
 vi.mock("./reminders", () => ({ resetReminders: () => log.push("reminders reset") }));
 vi.mock("./spaces", () => ({ resetSpaces: () => log.push("spaces reset") }));
 vi.mock("./ticks", () => ({
@@ -61,6 +62,7 @@ it("keeps the screens when someone signs in or out, or the same person is checke
     "reminders reset",
     "spaces reset",
     "invitations reset",
+    "notices reset",
   ]);
 });
 
@@ -75,6 +77,7 @@ it("draws nobody's screens until the earlier person's things are put away, then 
     "reminders reset",
     "spaces reset",
     "invitations reset",
+    "notices reset",
     "notice: Someone else is signed in now. What was typed before is gone.",
   ]);
 });
@@ -89,6 +92,7 @@ it("forgets the earlier person's lists when the session ends some other way, wit
     "reminders reset",
     "spaces reset",
     "invitations reset",
+    "notices reset",
   ]);
 });
 
