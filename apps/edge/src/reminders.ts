@@ -29,8 +29,11 @@ export const reminderRetryDelay = (tries: number) =>
 
 /** What a room says about one item, to the person who has a reminder on it (see `reminderFacts` in the room). */
 export type ReminderFact =
-  /** Theirs and still here. `open` is false when it is finished, skipped for that day or won't be done. */
-  | { at: "here"; open: boolean; dueOn: string | null; dueTime: string | null }
+  /**
+   * Theirs and still here. `open` is false when it is finished, skipped for that day or won't be done, and while
+   * its space is archived (`held`: the reminder is kept, however long that lasts).
+   */
+  | { at: "here"; open: boolean; held?: boolean; dueOn: string | null; dueTime: string | null }
   | { at: "moved"; to: string }
   /** On its way to another space, which hasn't answered yet. */
   | { at: "moving" }
@@ -409,7 +412,7 @@ export class ReminderAgenda {
 
   /** Finished, with its time more than a day ago: reopening can't bring this reminder back, so it goes. */
   private over(row: Row, fact: Extract<ReminderFact, { at: "here" }>, zone: string, now: number): boolean {
-    if (fact.open) return false;
+    if (fact.open || fact.held) return false;
     return !fact.dueOn || reminderAt(fact.dueOn, fact.dueTime, row.choice, zone) < now - REMINDER_CHECK_MS;
   }
 }

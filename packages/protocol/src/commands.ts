@@ -49,6 +49,11 @@ export const EditSpace = cmd(
 );
 
 /**
+ * Close a space for everyone (nothing in it changes, nothing is lost), or bring it back. Owners only.
+ */
+export const ArchiveSpace = cmd("space.archive", z.object({ archived: z.boolean() }));
+
+/**
  * Make an item "only visible to me", or share it with the space again. Goals take their steps with
  * them; steps follow their goal and can't be changed alone.
  */
@@ -102,6 +107,7 @@ export const Command = z.discriminatedUnion("type", [
   EditItem,
   SetItemVisibility,
   EditSpace,
+  ArchiveSpace,
   CompleteItem,
   ReopenItem,
   DeleteItem,

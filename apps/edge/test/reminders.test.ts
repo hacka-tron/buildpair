@@ -90,6 +90,8 @@ async function device(who: Person, zone = NY) {
   return { ws, received, send, waitFor, hello, set, due };
 }
 
+const stubOf = (spaceId: string) => env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(spaceId));
+
 const rows = (who: Person) =>
   runInDurableObject(who.hub, (_h, state) =>
     state.storage.sql.exec<Row>("SELECT * FROM reminders ORDER BY item_id").toArray(),
@@ -925,5 +927,53 @@ describe("the hub's other uses", () => {
     expect(await tables()).toEqual([]);
     expect(await counter.attempt()).toBe(0);
     expect(await alarm(maya.hub)).toBe(mayas);
+  });
+});
+
+describe("a reminder in an archived space", () => {
+  const archive = (archived: boolean) => ({ type: "space.archive", payload: { archived } }) as Payload;
+
+  it("stays quiet, and fires once the space is back if its time is still ahead", async () => {
+    const { maya, home, phone, itemId } = await setup();
+    await run(maya, home, archive(true));
+    await pokes(maya);
+    expect(await nextAt(maya)).toBeNull();
+    await goTo(maya, "2027-01-04T19:00:00Z");
+    await run(maya, home, archive(false));
+    await pokes(maya);
+    expect(await nextAt(maya)).toBe("2027-01-04T19:30");
+    await goTo(maya, "2027-01-04T19:30:00Z");
+    await phone.waitFor((m) => m.t === "due");
+    expect(phone.due()).toBe(1);
+    expect(await rows(maya)).toEqual([expect.objectContaining({ item_id: itemId })]);
+  });
+
+  it("does not fire during the archive even when the news of it was lost", async () => {
+    const { maya, home, phone } = await setup();
+    await runInDurableObject(stubOf(home), (room) =>
+      without(room, "USER_HUB", () =>
+        room.runCommand(command({ type: "space.archive", payload: { archived: true } }), maya.id),
+      ),
+    );
+    await goTo(maya, "2027-01-04T19:30:00Z");
+    expect(phone.due()).toBe(0);
+    expect(await stubOf(home).reminderItem(maya.id, (await rows(maya))[0]!.item_id as string)).toMatchObject({
+      open: false,
+    });
+  });
+
+  it("is kept through a long archive, and a time that passed meanwhile is not shown late", async () => {
+    const { maya, home, phone, itemId } = await setup("30m", { repeat: { kind: "days", every: 1 } });
+    await run(maya, home, archive(true));
+    await pokes(maya);
+    await goTo(maya, "2027-01-08T20:00:00Z");
+    expect(await rows(maya)).toHaveLength(1);
+    await run(maya, home, archive(false));
+    await pokes(maya);
+    expect(phone.due()).toBe(0);
+    // The repeating to-do moves on, and its reminder with it.
+    await run(maya, home, { type: "item.complete", payload: { itemId, on: "2027-01-08" } } as Payload);
+    await pokes(maya);
+    expect(await nextAt(maya)).toBe("2027-01-09T19:30");
   });
 });

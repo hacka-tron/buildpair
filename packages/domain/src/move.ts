@@ -14,6 +14,7 @@ export function decideMoveOut(
   base: { commandId: string; at: string },
 ): { ok: true; items: Item[]; event: UnsequencedEvent } | Reject {
   if (!state.members[actorId]) return { ok: false, reason: "You're not a member of this space." };
+  if (state.archived) return { ok: false, reason: "This space is archived, so nothing can move out of it." };
   const item = state.items[itemId];
   if (!item) return { ok: false, reason: "That item no longer exists." };
   if (item.ownerId !== actorId)
@@ -43,6 +44,8 @@ export function decideArrive(
   base: { commandId: string; at: string },
 ): { ok: true; events: UnsequencedEvent[] } | Reject {
   if (!state.members[actorId]) return { ok: false, reason: "You're not a member of the space you picked." };
+  if (state.archived)
+    return { ok: false, reason: "The space you picked is archived, so nothing can move into it." };
   if (items.length === 0 || items.some((i) => i.ownerId !== actorId))
     return { ok: false, reason: "Only the person who added this item can move it." };
   if (items.some((i) => state.items[i.id]))

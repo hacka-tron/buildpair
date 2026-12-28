@@ -28,6 +28,8 @@ export const SpaceEdited = ev(
     }),
   }),
 );
+/** The owner closed the space to changes (`archived`), or brought it back. */
+export const SpaceArchived = ev("space.archived", z.object({ archived: z.boolean() }));
 export const MemberJoined = ev("member.joined", z.object({ member: Member }));
 /**
  * Someone deleted their account. They leave the space, and their items, messages and reactions go with
@@ -128,6 +130,7 @@ export const NudgeEndingSet = ev("nudge.ending", z.object({ text: StoredEnding }
 export const SpaceEvent = z.discriminatedUnion("type", [
   SpaceCreated,
   SpaceEdited,
+  SpaceArchived,
   MemberJoined,
   MemberErased,
   MemberRemoved,

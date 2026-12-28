@@ -68,6 +68,8 @@ export interface SpaceSummary {
   /** Picked by the owner; null or missing means the automatic symbol. */
   symbol?: SpaceSymbol | null;
   role: "owner" | "supporter";
+  /** The owner closed it. Left out by an older server. */
+  archived?: boolean;
   /** Owners only: how many people are asking to join. */
   requests?: number;
   /** Owners only: when the newest of them asked, in milliseconds on the server's clock (0 when none). Left out by an older server. */

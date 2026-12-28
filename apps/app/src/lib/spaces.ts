@@ -1,9 +1,10 @@
-import type { SpaceState } from "@buildpair/domain";
-import type { Change } from "@buildpair/sync";
+import { ARCHIVED, type SpaceState } from "@buildpair/domain";
+import type { Change, SpaceSync } from "@buildpair/sync";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { createSpace, listSpaces, type SpaceSummary } from "./api";
 import { authClient } from "./auth";
 import { onRequestsChanged } from "./request-notices";
+import { notify } from "./ticks";
 import { getSync, stopSpaceSyncs } from "./use-space";
 
 /** The signed-in person's spaces, shared by the sidebar, the Spaces tab and Today. */
@@ -18,11 +19,53 @@ let reloadAfter = false;
 let owner = "";
 let generation = 0;
 const listeners = new Set<() => void>();
-let snapshot: { spaces: SpaceSummary[] | null; error: string; gone: string[] } = { spaces, error, gone };
+let snapshot = makeSnapshot();
+
+/** `spaces` is what lists and pickers show, without the archived ones. `all` has those too. */
+function makeSnapshot() {
+  return { spaces: spaces && spaces.filter((s) => !s.archived), all: spaces, error, gone };
+}
 
 function emit() {
-  snapshot = { spaces, error, gone };
+  snapshot = makeSnapshot();
   for (const l of listeners) l();
+}
+
+/** The syncs listened to, by space ID, with how to stop. */
+const followed = new Map<string, () => void>();
+/** Refused changes that were said out loud (command IDs), so each is said once. */
+const told = new Set<string>();
+
+/**
+ * Keeps a sync for every space, archived ones too: that is how archiving and bringing back arrive while the
+ * app is open, and how a change made offline still gets sent, and answered.
+ */
+function follow() {
+  if (!owner) return;
+  for (const s of spaces ?? []) {
+    const sync = getSync(s.id, owner);
+    if (!followed.has(s.id))
+      followed.set(
+        s.id,
+        sync.subscribe(() => heard(s.id, sync)),
+      );
+    // The list and this device's copy disagree: one of them is behind, so the room is asked.
+    const { view } = sync.getSnapshot();
+    if (view.seq > 0 && view.archived !== Boolean(s.archived)) sync.catchUp();
+  }
+}
+
+function heard(id: string, sync: SpaceSync) {
+  const { caughtUp, view, error: refused } = sync.getSnapshot();
+  // An archived space is in no list, so its own screen may never be opened to read why.
+  if (refused?.reason === ARCHIVED && !told.has(refused.commandId)) {
+    told.add(refused.commandId);
+    notify(`A change in ${view.name} wasn't saved. ${ARCHIVED}`);
+  }
+  const summary = spaces?.find((s) => s.id === id);
+  // A copy that hasn't caught up may be older than the list.
+  if (!summary || !caughtUp || view.seq === 0 || view.archived === Boolean(summary.archived)) return;
+  patchSpace(id, { archived: view.archived, ...(view.archived ? { listed: false } : {}) });
 }
 
 export function refreshSpaces(): Promise<void> {
@@ -33,6 +76,7 @@ export function refreshSpaces(): Promise<void> {
       if (mine !== generation) return;
       spaces = res.spaces;
       error = "";
+      follow();
     })
     .catch((e: Error) => {
       if (mine !== generation) return;
@@ -63,14 +107,15 @@ onRequestsChanged(reloadForNotice);
 export async function addSpace(name: string, purpose: string): Promise<SpaceSummary> {
   const created = await createSpace(name, purpose);
   spaces = [created, ...(spaces ?? []).filter((s) => s.id !== created.id)];
+  follow();
   emit();
   return created;
 }
 
-/** Update one space in the list at once (after its owner renames it or changes its symbol). */
+/** Update one space in the list at once (after its owner renames it, changes its symbol or archives it). */
 export function patchSpace(
   id: string,
-  patch: Partial<Pick<SpaceSummary, "name" | "purpose" | "color" | "symbol">>,
+  patch: Partial<Pick<SpaceSummary, "name" | "purpose" | "color" | "symbol" | "archived" | "listed">>,
 ) {
   if (!spaces) return;
   spaces = spaces.map((s) => (s.id === id ? { ...s, ...patch } : s));
@@ -92,7 +137,7 @@ export function useSpaceSummary(id: string): SpaceSummary | undefined {
     () => snapshot,
     () => snapshot,
   );
-  return snap.spaces?.find((s) => s.id === id);
+  return snap.all?.find((s) => s.id === id);
 }
 
 /** Forget everything on sign-out so the next person starts clean. */
@@ -109,7 +154,10 @@ function clear() {
   spaces = null;
   error = "";
   gone = [];
-  snapshot = { spaces, error, gone };
+  for (const off of followed.values()) off();
+  followed.clear();
+  told.clear();
+  snapshot = makeSnapshot();
 }
 
 /** Called with the signed-in person's ID; a different person (or none) starts from nothing. */

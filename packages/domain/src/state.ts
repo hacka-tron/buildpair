@@ -18,6 +18,8 @@ export interface SpaceState {
   color: SpaceColor | null;
   /** Picked by the owner; null means the automatic symbol, worked out from the space's ID. */
   symbol: SpaceSymbol | null;
+  /** The owner closed it: it can be read, but takes no changes or new people until they bring it back. */
+  archived: boolean;
   members: Record<UserId, Member>;
   /** userId -> the name of someone who left or was removed, so their old messages still say who wrote them. */
   former: Record<UserId, string>;
@@ -65,6 +67,7 @@ export function emptySpace(): SpaceState {
     purpose: "",
     color: null,
     symbol: null,
+    archived: false,
     members: {},
     former: {},
     items: {},
@@ -155,6 +158,9 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
       if (symbol !== undefined) next.symbol = readSymbol(symbol);
       break;
     }
+    case "space.archived":
+      next.archived = event.payload.archived;
+      break;
     case "member.joined":
       next.members = setKey(state.members, event.payload.member.userId, event.payload.member);
       next.former = dropKey(state.former, event.payload.member.userId);
@@ -561,6 +567,7 @@ export function normalizeSpace(state: SpaceState): SpaceState {
     ...state,
     color: state.color ?? null,
     symbol: readSymbol(state.symbol),
+    archived: state.archived ?? false,
     former: state.former ?? {},
     tickLines: state.tickLines ?? {},
     rolledFrom: state.rolledFrom ?? {},

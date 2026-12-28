@@ -216,7 +216,8 @@ function DeleteAccount() {
   const colors = useColors();
   const { data: session } = authClient.useSession();
   const userId = session?.user.id ?? "";
-  const { spaces } = useSpaces();
+  // Archived spaces too: deleting your account deletes those you own.
+  const { all: spaces } = useSpaces();
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
