@@ -401,6 +401,8 @@ export function addInvitationRoutes(app: Hono<App>, joining: Joining) {
         purpose: row.purpose,
         symbol: symbolFromText(row.symbol),
         from: row.from.trim() || "Someone",
+        // So the person invited can block them. Only the inviter's own ID, never anything about their spaces.
+        fromUserId: row.invitation.inviterId,
         sentAt: createdAt.getTime(),
       });
     }

@@ -365,7 +365,7 @@ describe("card 146: the offer limit", () => {
 describe("card 247: looking people up when blocking", () => {
   it("has no full table scan left in the check", async () => {
     const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN ${MAY_BLOCK}`)
-      .bind("a", "b")
+      .bind("a", "b", 0)
       .all<{ detail: string }>();
     // "SCAN a" reads the two people's own rows, which the query just collected through the indexes. No
     // table is read whole.

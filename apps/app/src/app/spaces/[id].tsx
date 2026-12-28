@@ -3,7 +3,8 @@ import type { Item } from "@buildpair/protocol";
 import type { Change } from "@buildpair/sync";
 import { router, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, View } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from "react-native";
+import { AddPeople } from "../../components/add-people";
 import { Chat } from "../../components/chat";
 import { GoalCard, GoalStrip } from "../../components/goal";
 import { ItemSheet } from "../../components/item-sheet";
@@ -15,16 +16,7 @@ import { Shell, useWide } from "../../components/shell";
 import { SpaceSettings } from "../../components/space-settings";
 import { Text, TextInput, type TextInputHandle } from "../../components/text";
 import { Button, ErrorText } from "../../components/ui";
-import {
-  answerRequest,
-  createInvite,
-  type JoinRequest,
-  listRequests,
-  type ReportReason,
-  removeMember,
-  resetInvites,
-  sendReport,
-} from "../../lib/api";
+import { type ReportReason, removeMember, sendReport } from "../../lib/api";
 import { isArchived, waitingToJoin } from "../../lib/archived";
 import { authClient } from "../../lib/auth";
 import { block, unblock, useBlocked } from "../../lib/blocks";
@@ -41,7 +33,6 @@ import {
   shownMembers,
   spacePeople,
 } from "../../lib/hold-back";
-import { onRequestsChanged } from "../../lib/request-notices";
 import { useShortcuts } from "../../lib/shortcuts";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
 import { sparkFor, sparkLabel } from "../../lib/spark";
@@ -333,9 +324,11 @@ export default function SpaceScreen() {
   );
 
   const inviteSheet = (
-    <InviteSheet
+    <AddPeople
+      key={id}
       spaceId={id}
       spaceName={name}
+      view={view}
       isOwner={isOwner}
       visible={inviting}
       wide={wide}
@@ -1177,182 +1170,6 @@ function PersonSheet(props: {
           <ErrorText>{error}</ErrorText>
         </>
       )}
-    </Sheet>
-  );
-}
-
-function InviteSheet(props: {
-  spaceId: string;
-  spaceName: string;
-  isOwner: boolean;
-  visible: boolean;
-  wide: boolean;
-  onClose: () => void;
-}) {
-  const colors = useColors();
-  const [link, setLink] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [requests, setRequests] = useState<JoinRequest[]>([]);
-  const [answering, setAnswering] = useState("");
-  const { spaceId, isOwner, visible } = props;
-  // Read when the sheet opens, and again on every notice for this space (or after a reconnect, which names none).
-  useEffect(() => {
-    if (!visible || !isOwner) return;
-    const load = () =>
-      listRequests(spaceId)
-        .then((r) => setRequests(r.requests))
-        .catch((e: Error) => setError(e.message));
-    load();
-    const off = onRequestsChanged((id) => {
-      if (!id || id === spaceId) load();
-    });
-    return () => {
-      off();
-    };
-  }, [spaceId, isOwner, visible]);
-  const make = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      setLink((await createInvite(props.spaceId)).url);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const answer = async (who: string, choice: "approve" | "decline", supportBack = false) => {
-    setAnswering(who);
-    setError("");
-    try {
-      const done = await answerRequest(props.spaceId, who, choice, supportBack);
-      setRequests((r) => r.filter((x) => x.userId !== who));
-      void refreshSpaces();
-      if (done.supportBackJoined === false)
-        setError("They're in. We couldn't add you to their space just now, so ask them for a link.");
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setAnswering("");
-    }
-  };
-  const reset = async () => {
-    setError("");
-    try {
-      await resetInvites(props.spaceId);
-      setLink("");
-      setCopied(false);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-  const share = async () => {
-    if (Platform.OS === "web") {
-      try {
-        await navigator.clipboard.writeText(link);
-        setCopied(true);
-      } catch {
-        setError("Couldn't copy. Select the link and copy it yourself.");
-      }
-      return;
-    }
-    await Share.share({ message: `Join my space "${props.spaceName}" on Buildpair: ${link}` });
-  };
-  return (
-    <Sheet
-      visible={props.visible}
-      onClose={props.onClose}
-      title={`Invite to ${props.spaceName}`}
-      wide={props.wide}
-    >
-      <Text style={{ fontSize: 14, color: colors.sub, lineHeight: 20 }}>
-        {props.isOwner
-          ? "People who open the link ask to join. You approve each one. Once in, they see what's here (except things you've kept to yourself) and can chat."
-          : "People who open the link ask to join. The owner approves each one."}
-      </Text>
-      {link ? (
-        <>
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: space.sm,
-              backgroundColor: colors.tint,
-              borderRadius: radius.control,
-              padding: space.md,
-            }}
-          >
-            <Icon name="link" size={16} color={colors.noteInk} />
-            <Text
-              selectable
-              numberOfLines={1}
-              style={{ flex: 1, fontSize: 14, fontWeight: "600", color: colors.noteInk }}
-            >
-              {link}
-            </Text>
-          </View>
-          <Button
-            label={Platform.OS === "web" ? (copied ? "Copied" : "Copy link") : "Share link"}
-            onPress={share}
-          />
-        </>
-      ) : (
-        <Button label="Make an invite link" onPress={make} busy={busy} />
-      )}
-      {props.isOwner && requests.length ? (
-        <View style={{ gap: space.sm }}>
-          <Text style={{ fontSize: 13, fontWeight: "700", color: colors.ink }}>Asking to join</Text>
-          {requests.map((r) => (
-            <View key={r.userId} style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-              <Avatar id={r.userId} name={r.name} size={28} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ fontSize: 14, color: colors.ink }}>{r.name}</Text>
-                {r.note ? (
-                  <Text numberOfLines={3} style={{ fontSize: 12, color: colors.sub }}>
-                    From Discover: "{r.note}"
-                  </Text>
-                ) : null}
-                {r.mutual ? (
-                  <Text numberOfLines={2} style={{ fontSize: 12, color: colors.sub }}>
-                    Suggests supporting each other: {r.mutual.name}, {r.mutual.purpose}
-                  </Text>
-                ) : null}
-                {r.mutual ? (
-                  <Pressable
-                    onPress={() => answer(r.userId, "approve", true)}
-                    disabled={answering === r.userId}
-                    accessibilityRole="button"
-                    hitSlop={6}
-                  >
-                    <Text style={{ fontSize: 12, fontWeight: "700", color: colors.deep }}>
-                      Let in and support {r.mutual.name} back
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-              <Button
-                label="Decline"
-                kind="secondary"
-                disabled={answering === r.userId}
-                onPress={() => answer(r.userId, "decline")}
-              />
-              <Button
-                label="Let in"
-                disabled={answering === r.userId}
-                onPress={() => answer(r.userId, "approve")}
-              />
-            </View>
-          ))}
-        </View>
-      ) : null}
-      {props.isOwner ? (
-        <Pressable onPress={reset} accessibilityRole="button" hitSlop={8} style={{ alignSelf: "center" }}>
-          <Text style={{ fontSize: 13, fontWeight: "600", color: colors.deep }}>Stop all old links</Text>
-        </Pressable>
-      ) : null}
-      <ErrorText>{error}</ErrorText>
     </Sheet>
   );
 }

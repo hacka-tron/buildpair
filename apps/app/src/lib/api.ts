@@ -170,3 +170,38 @@ export interface PersonProfile {
 export const getProfile = (userId: string) => api<PersonProfile>(`/people/${userId}`);
 export const setCompliment = (userId: string, tag: ComplimentTag, on: boolean) =>
   api<{ ok: true }>(`/people/${userId}/compliments`, { method: "POST", body: { tag, on } });
+
+/** Your own Buildpair ID, which you hand to someone so they can invite you. */
+export const getBuildpairId = () => api<{ buildpairId: string }>("/me/buildpair-id");
+/** Invite someone you share a space with (`userId`), or whoever holds an exact Buildpair ID. */
+export const invitePerson = (spaceId: string, who: { userId: string } | { buildpairId: string }) =>
+  api<{ status: "invited" | "member" }>(`/spaces/${spaceId}/invitations`, { method: "POST", body: who });
+export interface SentInvitation {
+  id: string;
+  /** Someone picked by name. One sent to an ID carries only the ID that was typed. */
+  person: { userId: string; name: string } | null;
+  buildpairId: string | null;
+  sentAt: number;
+}
+export const listSentInvitations = (spaceId: string) =>
+  api<{ invitations: SentInvitation[] }>(`/spaces/${spaceId}/invitations`);
+export const takeBackInvitation = (spaceId: string, invitationId: string) =>
+  api<{ ok: true }>(`/spaces/${spaceId}/invitations/${invitationId}/remove`, { method: "POST" });
+export interface Invitation {
+  spaceId: string;
+  name: string;
+  purpose: string;
+  symbol: SpaceSymbol | null;
+  from: string;
+  /** Whom to block. Left out by an older server. */
+  fromUserId?: string;
+  sentAt: number;
+}
+export const listInvitations = () => api<{ invitations: Invitation[] }>("/me/invitations");
+export const acceptInvitation = (spaceId: string) =>
+  api<{ spaceId: string; spaceName: string; status: "member" | "requested" }>(
+    `/me/invitations/${spaceId}/accept`,
+    { method: "POST" },
+  );
+export const declineInvitation = (spaceId: string) =>
+  api<{ ok: true }>(`/me/invitations/${spaceId}/decline`, { method: "POST" });

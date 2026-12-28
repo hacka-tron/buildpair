@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
+import { BuildpairId } from "../components/buildpair-id";
 import { Avatar, BackLink, Block } from "../components/kit";
 import { NotificationsSetting } from "../components/notifications";
 import { ProfileSummary } from "../components/profile-summary";
@@ -119,6 +120,7 @@ export default function Profile() {
             <Text style={{ fontSize: 12, fontWeight: "600", color: colors.sub }}>Email</Text>
             <Text style={{ fontSize: 15, color: colors.ink }}>{user?.email}</Text>
           </View>
+          {user?.id ? <BuildpairId key={user.id} /> : null}
           <Button label="Sign out" kind="secondary" onBlock onPress={() => void signOut()} />
           <LegalLinks />
         </Block>
