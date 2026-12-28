@@ -1,7 +1,14 @@
 import type { SpaceState } from "@buildpair/domain";
 import { useEffect, useMemo, useState } from "react";
 import { AppState, Platform, Pressable, Share, View } from "react-native";
-import { knownFrom, matchesName, readBuildpairId, startsAsId, suggestions } from "../lib/add-people";
+import {
+  knownFrom,
+  matchesName,
+  readBuildpairId,
+  sendsOnEnter,
+  startsAsId,
+  suggestions,
+} from "../lib/add-people";
 import {
   ApiError,
   answerRequest,
@@ -150,8 +157,11 @@ export function AddPeople(props: {
       setBusy("");
     }
   };
+  const sendId = () => {
+    if (id && !idWaiting && !busy) void invite({ buildpairId: id }, id);
+  };
   const submit = () => {
-    if (id && !idWaiting) void invite({ buildpairId: id }, id);
+    if (sendsOnEnter(typed, found.length > 0 || shownSent.some((s) => s.person))) sendId();
   };
   const nobody = !found.length && !shownSent.length && !id;
 
@@ -237,7 +247,7 @@ export function AddPeople(props: {
             accessibilityLabel={`Invite the person with ID ${id}`}
             busy={busy === id}
             disabled={Boolean(busy)}
-            onPress={submit}
+            onPress={sendId}
           />
         </PersonRow>
       ) : startsAsId(typed) && !id && !shownSent.length ? (

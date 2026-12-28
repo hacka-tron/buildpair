@@ -1,6 +1,7 @@
 import { router } from "expo-router";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
+import { invitationNote } from "../lib/add-people";
 import { acceptInvitation, declineInvitation, type Invitation } from "../lib/api";
 import { block, unblock } from "../lib/blocks";
 import { dropInvitation, refreshInvitations } from "../lib/invitations";
@@ -102,7 +103,7 @@ export function InvitationRow(props: {
           />
         </View>
         <Text style={{ fontSize: 14, color: colors.sub, marginTop: 8 }}>
-          {i.from} is not told if you say no.
+          {invitationNote(i.from, i.fromOwner)}
         </Text>
         {!who ? null : blocking ? (
           <View style={{ gap: space.sm, marginTop: space.sm }}>

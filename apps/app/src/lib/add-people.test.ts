@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  invitationNote,
   isNewInvitation,
   knownFrom,
   matchesName,
   newestInvitation,
   openInvitations,
   readBuildpairId,
+  seenUpTo,
+  sendsOnEnter,
   startsAsId,
   suggestions,
 } from "./add-people";
@@ -98,5 +101,40 @@ describe("what counts on the bell", () => {
   it("doesn't count one from someone you just blocked", () => {
     const list = [{ fromUserId: "a" }, { fromUserId: "b" }, {}];
     expect(openInvitations(list, new Set(["a"]))).toEqual([{ fromUserId: "b" }, {}]);
+  });
+});
+
+describe("Enter in the name field", () => {
+  it("sends an ID that looks like one and matches nobody", () => {
+    for (const typed of ["BP-ABCD-EFGH-JKMN", "bpabcdefghjkmn", "abcd-efgh-jkmn", "2222 3333 4444"])
+      expect(sendsOnEnter(typed, false)).toBe(true);
+  });
+  it("never sends while a person matches", () => {
+    expect(sendsOnEnter("BP-ABCD-EFGH-JKMN", true)).toBe(false);
+    expect(sendsOnEnter("Fernandez Ray", true)).toBe(false);
+  });
+  it("never sends twelve plain letters, which may be a name", () => {
+    for (const name of ["Fernandez Ray", "Sandra Meyers"]) {
+      expect(readBuildpairId(name)).not.toBeNull();
+      expect(sendsOnEnter(name, false)).toBe(false);
+    }
+  });
+});
+
+describe("how far Activity marks as seen", () => {
+  it("is the newest of both, and nowhere while invitations couldn't be read", () => {
+    expect(seenUpTo(true, 5, 9)).toBe(9);
+    expect(seenUpTo(true, 9, 0)).toBe(9);
+    expect(seenUpTo(false, 9, 0)).toBeUndefined();
+  });
+});
+
+describe("the line under an invitation", () => {
+  it("says the owner still decides only when a supporter invited", () => {
+    expect(invitationNote("Sam", false)).toBe(
+      "If you join, the owner still has to say yes. Sam is not told if you say no.",
+    );
+    for (const owner of [true, undefined])
+      expect(invitationNote("Sam", owner)).toBe("Sam is not told if you say no.");
   });
 });

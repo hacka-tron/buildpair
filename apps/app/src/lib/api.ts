@@ -195,6 +195,8 @@ export interface Invitation {
   from: string;
   /** Whom to block. Left out by an older server. */
   fromUserId?: string;
+  /** The owner invited you, so joining lets you in. Left out by an older server. */
+  fromOwner?: boolean;
   sentAt: number;
 }
 export const listInvitations = () => api<{ invitations: Invitation[] }>("/me/invitations");

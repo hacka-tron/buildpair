@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
-import { type Invitation, listInvitations } from "./api";
+import { ApiError, type Invitation, listInvitations } from "./api";
 import { onRequestsChanged } from "./request-notices";
 
 /**
@@ -9,15 +9,19 @@ import { onRequestsChanged } from "./request-notices";
  */
 export interface Invitations {
   list: readonly Invitation[];
-  /** A first answer is in, a failed one included: an older server has no invitations. */
+  /** A first answer is in, a failed one included, so the rest of Activity doesn't wait for it. */
   loaded: boolean;
+  /** The last answer was the server's word. An older server's "no such thing" counts, a failure doesn't. */
+  real: boolean;
 }
-const NONE: Invitations = { list: [], loaded: false };
+const NONE: Invitations = { list: [], loaded: false, real: false };
 let owner = "";
 let snapshot = NONE;
 let loading: Promise<void> | null = null;
 /** Asked again while a load was running, which may have missed it, so one more follows. */
 let again = false;
+/** Bumped when an invitation is taken off the screen: an answer asked for before that would bring it back. */
+let version = 0;
 const listeners = new Set<() => void>();
 
 function set(next: Invitations) {
@@ -38,13 +42,17 @@ export function refreshInvitations(userId = owner): Promise<void> {
     again = true;
     return loading;
   }
+  const asked = version;
+  const current = () => owner === userId && asked === version;
   const request: Promise<void> = listInvitations()
     .then((r) => {
-      if (owner === userId) set({ list: r.invitations ?? [], loaded: true });
+      if (current()) set({ list: r.invitations ?? [], loaded: true, real: true });
     })
-    .catch(() => {
-      // Keep what there was. The rest of Activity shows either way.
-      if (owner === userId) set({ list: snapshot.list, loaded: true });
+    .catch((e: unknown) => {
+      if (!current()) return;
+      // An older server has no invitations. Any other failure keeps what there was.
+      if (e instanceof ApiError && e.status === 404) set({ list: [], loaded: true, real: true });
+      else set({ list: snapshot.list, loaded: true, real: false });
     })
     .finally(() => {
       if (loading !== request) return;
@@ -61,9 +69,22 @@ onRequestsChanged(() => void refreshInvitations());
 
 /** Takes an answered invitation off the screen at once, then asks the server again. */
 export function dropInvitation(spaceId: string) {
+  version += 1;
   set({ ...snapshot, list: snapshot.list.filter((i) => i.spaceId !== spaceId) });
   void refreshInvitations();
 }
+
+/** Forget everything on sign-out, or when someone else is here now. */
+export function resetInvitations() {
+  version += 1;
+  owner = "";
+  loading = null;
+  again = false;
+  set(NONE);
+}
+
+/** What is known right now, without React (what the hook returns). */
+export const invitationsSnapshot = () => snapshot;
 
 const subscribe = (l: () => void) => {
   listeners.add(l);

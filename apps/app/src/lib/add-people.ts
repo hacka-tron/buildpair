@@ -84,3 +84,26 @@ export const newestInvitation = (list: readonly { sentAt: number }[]) =>
  */
 export const isNewInvitation = (sentAt: number, seenRequests: number | undefined) =>
   seenRequests !== undefined && sentAt > seenRequests;
+
+/**
+ * Whether pressing Enter sends what was typed as an ID. Never when it matches someone's name, and never for
+ * twelve plain letters, which may well be a name ("Sandra Meyers"): without BP, a dash or a digit, only the
+ * Invite button beside the ID sends it.
+ */
+export function sendsOnEnter(typed: string, matchesSomeone: boolean): boolean {
+  if (matchesSomeone || !readBuildpairId(typed)) return false;
+  return /[\d\p{Pd}]/u.test(typed) || typed.replace(/\s/g, "").length === 14;
+}
+
+/**
+ * How far Activity marks join requests and invitations as seen. Nowhere while the invitations couldn't be
+ * read, since one nobody saw would be passed over for good.
+ */
+export const seenUpTo = (invitationsRead: boolean, requestsAt: number, invitedAt: number) =>
+  invitationsRead ? Math.max(requestsAt, invitedAt) : undefined;
+
+/** The quiet line under an invitation. An older server doesn't say who invited, so nothing is said about it. */
+export function invitationNote(from: string, fromOwner: boolean | undefined): string {
+  const untold = `${from} is not told if you say no.`;
+  return fromOwner === false ? `If you join, the owner still has to say yes. ${untold}` : untold;
+}

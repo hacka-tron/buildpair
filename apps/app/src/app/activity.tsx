@@ -7,7 +7,7 @@ import { Panel } from "../components/people";
 import { PageHeader, pageStyle, Shell, useWide } from "../components/shell";
 import { Text } from "../components/text";
 import { ErrorText } from "../components/ui";
-import { isNewInvitation, newestInvitation, openInvitations } from "../lib/add-people";
+import { isNewInvitation, newestInvitation, openInvitations, seenUpTo } from "../lib/add-people";
 import { authClient } from "../lib/auth";
 import { useBlockedState } from "../lib/blocks";
 import { ago } from "../lib/format";
@@ -53,8 +53,8 @@ export default function Activity() {
   useEffect(() => {
     if (!lookable) return;
     const { positions, requestsAt } = positionsNow(spaces ?? [], confirmed);
-    markSeen(positions, Math.max(requestsAt, invitedAt));
-  }, [lookable, spaces, confirmed, invitedAt]);
+    markSeen(positions, seenUpTo(invitations.real, requestsAt, invitedAt));
+  }, [lookable, spaces, confirmed, invitedAt, invitations.real]);
   const open = (id: string) => router.push({ pathname: "/spaces/[id]", params: { id } });
 
   return (
@@ -62,7 +62,7 @@ export default function Activity() {
       <ScrollView contentContainerStyle={{ ...pageStyle(wide), gap: space.sm }}>
         <View>
           {!wide ? <BackLink /> : null}
-          <PageHeader title="Activity" sub="Requests and reactions aimed at you" />
+          <PageHeader title="Activity" sub="Invitations, requests and reactions aimed at you" />
         </View>
         <ErrorText>{error}</ErrorText>
         <View accessibilityLiveRegion="polite" aria-live="polite">

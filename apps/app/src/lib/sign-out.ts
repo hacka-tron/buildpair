@@ -1,5 +1,6 @@
 import { authClient } from "./auth";
 import { resetBlocks } from "./blocks";
+import { resetInvitations } from "./invitations";
 import { leavePush } from "./push";
 import { resetReminders } from "./reminders";
 import { resetSeen } from "./seen";
@@ -17,6 +18,7 @@ export async function signOut() {
   resetBlocks();
   resetReminders();
   resetSeen();
+  resetInvitations();
   try {
     // This browser stops getting notifications first, on its own side, and then the server is told (if it can be).
     await leavePush(leaving || undefined).catch(() => undefined);

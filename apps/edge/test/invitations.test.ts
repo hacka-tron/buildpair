@@ -12,6 +12,7 @@ type Received = {
   symbol: unknown;
   from: string;
   fromUserId: string;
+  fromOwner: boolean;
   sentAt: number;
 };
 type Sent = {
@@ -372,6 +373,7 @@ describe("answering", () => {
       symbol: null,
       from: maya.name,
       fromUserId: maya.id,
+      fromOwner: true,
       sentAt: expect.any(Number),
     });
     // Invited is not in.
@@ -434,6 +436,17 @@ describe("answering", () => {
     await join(maya.client, priya.client, home);
     expect(await (await accept(priya, home)).json()).toMatchObject({ status: "member" });
     expect(await sent(maya, home)).toEqual(before);
+  });
+
+  it("says before answering whether the owner or a supporter invited", async () => {
+    const { maya, home, priya } = await known();
+    const sam = await person("sam");
+    await join(maya.client, priya.client, home);
+    await inviteId(priya, home, sam);
+    expect(await inbox(sam)).toMatchObject([{ from: priya.name, fromOwner: false }]);
+    // The owner's comes first once there is one.
+    await inviteId(maya, home, sam);
+    expect(await inbox(sam)).toMatchObject([{ from: maya.name, fromOwner: true }]);
   });
 
   it("asks the owner first when a supporter did the inviting", async () => {
