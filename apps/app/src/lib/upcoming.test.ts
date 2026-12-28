@@ -3,6 +3,7 @@ import type { Item } from "@buildpair/protocol";
 import { describe, expect, it } from "vitest";
 import type { SpaceSummary } from "./api";
 import { plusDays, upcoming } from "./upcoming";
+import { dayUnder, moveDate } from "./upcoming-move";
 
 const ID = (n: number) => `01JZ8Q2V9W3X4Y5Z6A7B8C9D${String(n).padStart(2, "0")}`;
 const item = (n: number, p: Partial<Item>): Item => ({
@@ -74,5 +75,76 @@ describe("upcoming", () => {
     expect(listed({ status: "wont" })).toEqual([]);
     // Not on this device: hidden, as Today hides it.
     expect(listed(null)).toEqual([]);
+  });
+});
+
+describe("moving in Upcoming", () => {
+  const from = "2026-12-28";
+  const dates = ["2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01"];
+  const list = { left: 0, right: 500, top: 10, bottom: 900 };
+  /** Days as drawn, 40 tall and 10 apart, the one a drop would go to 100 taller. */
+  const drawn = (target: string | null) => {
+    let top = 0;
+    return dates.map((date) => {
+      const box = { left: 20, right: 480, top, bottom: top + (date === target ? 140 : 40) };
+      top = box.bottom + 10;
+      return { date, box };
+    });
+  };
+
+  it("finds the visible day under the pointer, its gap included, and nothing outside", () => {
+    const at = (x: number, y: number) => dayUnder(x, y, list, drawn(null), null);
+    expect(at(20, 10)).toBe(dates[0]);
+    expect(at(200, 45)).toBe(dates[0]);
+    expect(at(200, 50)).toBe(dates[1]);
+    expect(at(200, 9)).toBeNull();
+    expect(at(480, 60)).toBeNull();
+    expect(at(200, 190)).toBeNull();
+    expect(dayUnder(200, 60, { ...list, bottom: 60 }, drawn(null), null)).toBeNull();
+  });
+
+  it("offers every other day on a slow drag down and back up, although the one it's over grows", () => {
+    for (const own of [null, dates[1]!]) {
+      let over: string | null = null;
+      const seen: string[] = [];
+      const others = dates.filter((d) => d !== own);
+      const go = (y: number) => {
+        // A few frames at rest, each drawn after the answer before it.
+        const answers = [0, 1, 2, 3].map(() => {
+          over = dayUnder(200, y, list, drawn(over === own ? null : over), over);
+          return over;
+        });
+        expect(new Set(answers.slice(1)).size).toBe(1);
+        if (over && over !== own && over !== seen.at(-1)) seen.push(over);
+      };
+      for (let y = 10; y < 400; y += 3) go(y);
+      expect(seen).toEqual(others);
+      seen.length = 0;
+      for (let y = 400; y >= 10; y -= 3) go(y);
+      expect(seen).toEqual([...others].reverse());
+    }
+  });
+
+  it("moves an overdue repeating to-do and back without writing its time or other fields", () => {
+    const repeat = { kind: "days", every: 2 } as const;
+    const todo = item(1, { dueOn: from, dueTime: "09:30", repeat });
+    const to = "2026-12-30";
+    expect(moveDate(todo, "me", to)).toEqual({
+      change: { type: "item.edit", payload: { itemId: todo.id, dueOn: to, repeat } },
+      undo: { type: "item.edit", payload: { itemId: todo.id, dueOn: from, repeat } },
+    });
+    expect(moveDate(todo, "me", from)).toBeNull();
+    expect(moveDate(todo, "me", null)).toBeNull();
+  });
+
+  it("moves your open dated goals and steps, never habits or someone else's rows", () => {
+    const goal = item(1, { kind: "goal", dueOn: from });
+    const move = (props: Partial<Item>) => moveDate({ ...goal, ...props }, "me", "2026-12-30");
+    expect(move({})?.change.payload).toEqual({ itemId: goal.id, dueOn: "2026-12-30" });
+    expect(move({ kind: "todo", parentId: ID(2) })).not.toBeNull();
+    expect(move({ kind: "habit" })).toBeNull();
+    expect(move({ status: "done" })).toBeNull();
+    expect(move({ ownerId: "other" })).toBeNull();
+    expect(move({ dueOn: null })).toBeNull();
   });
 });
