@@ -63,6 +63,15 @@ function readCode(typed: string): string | null {
   return CODE.test(code) ? code : null;
 }
 
+/** A failed query's error carries its values, and errors get logged, so one that holds an ID is replaced. */
+async function hidden<T>(query: () => PromiseLike<T>): Promise<T> {
+  try {
+    return await query();
+  } catch {
+    throw new Error("A Buildpair ID query failed");
+  }
+}
+
 /** This person's ID, made on the first read. Two first reads at once keep whichever was written first. */
 async function ownCode(env: Env, userId: string): Promise<string> {
   const db = drizzle(env.DB);
@@ -73,10 +82,16 @@ async function ownCode(env: Env, userId: string): Promise<string> {
       .where(eq(buildpairIds.userId, userId))
       .get();
     if (row) return row.code;
-    await db.insert(buildpairIds).values({ userId, code: newCode() }).onConflictDoNothing();
+    await hidden(() => db.insert(buildpairIds).values({ userId, code: newCode() }).onConflictDoNothing());
   }
   throw new Error("Couldn't make a Buildpair ID");
 }
+
+/** Picks out invitations a block stands in the way of, were they to reach `userId`: between the two, either way, or by the space's owner. */
+const blockedFor = (userId: string) => `EXISTS (SELECT 1 FROM blocks
+  WHERE (blocker_id = invitations.inviter_id AND blocked_id = ${userId})
+    OR (blocker_id = ${userId} AND blocked_id = invitations.inviter_id)
+    OR (blocker_id = (SELECT owner_id FROM spaces WHERE id = invitations.space_id) AND blocked_id = ${userId}))`;
 
 /** Whether a block stands in the way: between the two, either way, or by the space's owner. */
 async function blockedFrom(env: Env, spaceId: string, inviterId: string, userId: string) {
@@ -206,11 +221,13 @@ export function addInvitationRoutes(app: Hono<App>, joining: Joining) {
     const db = drizzle(env.DB);
     let person: string | null = target;
     if (byId) {
-      const row = await db
-        .select({ userId: buildpairIds.userId })
-        .from(buildpairIds)
-        .where(eq(buildpairIds.code, target))
-        .get();
+      const row = await hidden(() =>
+        db
+          .select({ userId: buildpairIds.userId })
+          .from(buildpairIds)
+          .where(eq(buildpairIds.code, target))
+          .get(),
+      );
       person = row?.userId ?? null;
     } else {
       if (!(await shares(env, me, target)))
@@ -250,19 +267,16 @@ export function addInvitationRoutes(app: Hono<App>, joining: Joining) {
       await db.delete(invitations).where(eq(invitations.spaceId, spaceId));
       return c.json(joining.closed, 409);
     }
-    if (reaches && (await blockedFrom(env, spaceId, me, reaches)))
-      await db
-        .update(invitations)
-        .set({ userId: null })
-        .where(
-          and(
-            eq(invitations.spaceId, spaceId),
-            eq(invitations.inviterId, me),
-            eq(invitations.target, target),
-          ),
-        );
+    // Run whoever it reaches, nobody included, so a real ID costs the same statements as an unknown one.
+    const stopped = await env.DB.prepare(
+      `UPDATE invitations SET user_id = NULL
+       WHERE space_id = ? AND inviter_id = ? AND target = ? AND ${blockedFor("invitations.user_id")}`,
+    )
+      .bind(spaceId, me, target)
+      .run();
     // Not waited for, so it adds no time that would set a real person apart.
-    else if (reaches && made.meta.changes) c.executionCtx.waitUntil(tell(env, reaches, spaceId));
+    if (reaches && made.meta.changes && !stopped.meta.changes)
+      c.executionCtx.waitUntil(tell(env, reaches, spaceId));
     return c.json({ status: "invited" });
   });
 
@@ -396,6 +410,22 @@ export function addInvitationRoutes(app: Hono<App>, joining: Joining) {
   const mine = (c: Context<App>, spaceId: string) =>
     and(eq(invitations.userId, c.get("userId")), eq(invitations.spaceId, spaceId));
 
+  /**
+   * Takes your invitations for a space away from you in one statement, and says which they were. The rows stay,
+   * reaching nobody, so an inviter's list doesn't change by it.
+   */
+  const claim = (c: Context<App>, spaceId: string) =>
+    drizzle(c.env.DB).update(invitations).set({ userId: null }).where(mine(c, spaceId)).returning();
+
+  /**
+   * Once you're in (or have asked to be), the ones picked by name are finished. One sent to your ID stays on
+   * the inviter's list for its week, like one sent to an ID nobody has.
+   */
+  async function spend(env: Env, rows: (typeof invitations.$inferSelect)[]) {
+    const named = rows.filter((row) => !row.byId).map((row) => row.id);
+    if (named.length) await drizzle(env.DB).delete(invitations).where(inArray(invitations.id, named));
+  }
+
   app.post("/me/invitations/:spaceId/accept", async (c) => {
     const env = c.env;
     const me = c.get("userId");
@@ -404,9 +434,28 @@ export function addInvitationRoutes(app: Hono<App>, joining: Joining) {
     const space = () => db.select({ name: spaces.name }).from(spaces).where(eq(spaces.id, spaceId)).get();
     const answer = async (status: "member" | "requested") =>
       c.json({ spaceId, spaceName: (await space())?.name ?? "", status });
+    const unavailable = () =>
+      c.json({ error: "Couldn't reach the space just now. Try joining again.", code: "unavailable" }, 503);
+    // Only a space you have a list row or an invitation for is asked about.
+    const tied = await env.DB.prepare(
+      `SELECT 1 FROM memberships WHERE space_id = ?1 AND user_id = ?2
+       UNION ALL SELECT 1 FROM invitations WHERE space_id = ?1 AND user_id = ?2`,
+    )
+      .bind(spaceId, me)
+      .first();
+    if (!tied) return c.json(GONE, 410);
+    // The room itself, not the list: a failed join can leave a list row, which must not pass for being in.
+    const inRoom = await joining
+      .room(env, spaceId)
+      .isMember(me)
+      .then(
+        (is) => is,
+        () => null,
+      );
+    if (inRoom === null) return unavailable();
     // Accepted already, on this device or another.
-    if (await inSpace(env, spaceId, me)) {
-      await db.delete(invitations).where(mine(c, spaceId));
+    if (inRoom) {
+      await spend(env, await claim(c, spaceId));
       return answer("member");
     }
     const [open] = await waitingFor(env, me, spaceId);
@@ -417,16 +466,18 @@ export function addInvitationRoutes(app: Hono<App>, joining: Joining) {
       code: "account_deleting",
     };
     if (await deletingNow(env, me)) return c.json(deleting, 409);
-    // Taking the rows is the claim, as with a join request: of an accept, another accept, a decline and a take
-    // back at once, only the one that gets them acts.
-    const claimed = await db.delete(invitations).where(mine(c, spaceId)).returning();
+    // Of an accept, another accept, a decline and a take back at once, only the one that gets them acts.
+    const claimed = await claim(c, spaceId);
+    // Gives back only what is still there and reaching nobody: one taken back, swept by an archive or ended by
+    // the inviter leaving has no row any more, and a block made meanwhile is looked for in the same statement.
     const putBack = async () => {
-      for (const row of claimed)
-        await db
-          .insert(invitations)
-          .values(row)
-          .onConflictDoNothing()
-          // The space or an account went meanwhile, and the invitation with it.
+      for (const { id } of claimed)
+        await env.DB.prepare(
+          `UPDATE invitations SET user_id = ?1 WHERE id = ?2 AND user_id IS NULL AND NOT ${blockedFor("?1")}`,
+        )
+          .bind(me, id)
+          .run()
+          // Your account went meanwhile.
           .catch(() => undefined);
     };
     if (!claimed.some((row) => row.id === open.invitation.id)) {
@@ -440,6 +491,7 @@ export function addInvitationRoutes(app: Hono<App>, joining: Joining) {
       // The owner's invitation is their approval. Anyone else's works like their link: the owner still decides.
       if (open.invitation.inviterId !== open.ownerId) {
         const status = await joining.askToJoin(env, spaceId, me, c.get("userName"));
+        await spend(env, claimed);
         c.executionCtx.waitUntil(tell(env, me, spaceId));
         return answer(status);
       }
@@ -452,11 +504,11 @@ export function addInvitationRoutes(app: Hono<App>, joining: Joining) {
     } catch {
       // Every step is safe to repeat, so the invitation goes back for another try.
       await putBack();
-      return c.json(
-        { error: "Couldn't reach the space just now. Try joining again.", code: "unavailable" },
-        503,
-      );
+      // Takes away the list row a half-done join left, which would read as joined on the inviter's list.
+      await inSpace(env, spaceId, me).catch(() => undefined);
+      return unavailable();
     }
+    await spend(env, claimed);
     await joining.dropIfMember(env, spaceId, me);
     c.executionCtx.waitUntil(tell(env, me, spaceId));
     return answer("member");

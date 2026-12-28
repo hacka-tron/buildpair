@@ -1,6 +1,6 @@
 import { env, SELF } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { INVITATIONS_PER_DAY } from "../src/invitations";
 import { type Client, command, join, PASSWORD, signIn } from "./helpers";
 
@@ -182,7 +182,66 @@ describe("Buildpair ID", () => {
   });
 });
 
+/** Every statement the database is asked to prepare while `fn` runs. */
+async function statements(fn: () => Promise<unknown>) {
+  const spy = vi.spyOn(env.DB, "prepare");
+  try {
+    await fn();
+    return spy.mock.calls.map(([sql]) => sql);
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+describe("a failing database", () => {
+  /** Fails the statements that match, as D1 would, while `fn` runs. Returns what was logged. */
+  async function logged(match: RegExp, fn: () => Promise<Response>) {
+    const real = env.DB.prepare.bind(env.DB);
+    const fail = async () => {
+      throw new Error("D1_ERROR: database is down");
+    };
+    const broken = { bind: () => broken, all: fail, raw: fail, run: fail, first: fail };
+    const prepare = vi
+      .spyOn(env.DB, "prepare")
+      .mockImplementation((sql) => (match.test(sql) ? (broken as never) : real(sql)));
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect((await fn()).status).toBe(500);
+      return log.mock.calls
+        .flat()
+        .map((a) => (a instanceof Error ? `${a.message} ${a.stack} ${String(a.cause)}` : String(a)))
+        .join(" ");
+    } finally {
+      prepare.mockRestore();
+      log.mockRestore();
+    }
+  }
+
+  it("never puts a Buildpair ID in the log", async () => {
+    const { maya, home } = await setup();
+    const made = await logged(/insert into "buildpair_ids"/i, () => maya.client.get("/me/buildpair-id"));
+    expect(made).toContain("Buildpair ID");
+    expect(made).not.toMatch(/[2-9A-HJKMNP-Z]{12}/);
+    await codeOf(maya);
+    const looked = await logged(/"buildpair_ids"\."code" = /, () =>
+      invite(maya, home, { buildpairId: "BP-2222-3333-4444" }),
+    );
+    expect(looked).toContain("Buildpair ID");
+    expect(looked).not.toContain("222233334444");
+  });
+});
+
 describe("inviting", () => {
+  it("asks the database the same things for a real ID and for nobody's", async () => {
+    const { maya, home } = await setup();
+    const real = await codeOf(await person("real"));
+    await codeOf(maya);
+    const run = (buildpairId: string) => statements(() => invite(maya, home, { buildpairId }));
+    const nobody = await run("BP-2222-3333-4444");
+    expect(nobody.length).toBeGreaterThan(5);
+    expect(await run(real)).toEqual(nobody);
+  });
+
   it("answers and lists the same for any ID, whoever or nobody it belongs to", async () => {
     const { maya, home } = await setup();
     const real = await person("real");
@@ -332,7 +391,47 @@ describe("answering", () => {
     });
     expect(await joins(maya, home, priya)).toBe(1);
     expect(await inbox(priya)).toEqual([]);
+    // Sent to an ID, so it stays "waiting", as one to an ID nobody has would.
+    expect(await sent(maya, home)).toMatchObject([{ buildpairId: await codeOf(priya) }]);
+  });
+
+  it("leaves a supporter's list of IDs alone when a real one accepts", async () => {
+    const { maya, home, priya } = await known();
+    const jordan = await person("jordan");
+    await join(maya.client, jordan.client, home);
+    await inviteId(jordan, home, priya);
+    await invite(jordan, home, { buildpairId: "BP-2222-3333-4444" });
+    const before = await sent(jordan, home);
+    expect(before).toHaveLength(2);
+    expect(await (await accept(priya, home)).json()).toMatchObject({ status: "requested" });
+    expect(await sent(jordan, home)).toEqual(before);
+    expect(await inbox(priya)).toEqual([]);
+    // Again, now as someone who is in.
+    await maya.client.post(`/spaces/${home}/requests/${priya.id}/approve`);
+    expect(await (await accept(priya, home)).json()).toMatchObject({ status: "member" });
+    expect(await sent(jordan, home)).toEqual(before);
+  });
+
+  it("leaves a supporter's ID invitation when the person joins on the owner's by name", async () => {
+    const { maya, home, priya } = await known();
+    const jordan = await person("jordan");
+    await join(maya.client, jordan.client, home);
+    await inviteId(jordan, home, priya);
+    await invite(maya, home, { userId: priya.id });
+    const before = await sent(jordan, home);
+    expect(await (await accept(priya, home)).json()).toMatchObject({ status: "member" });
+    expect(await sent(jordan, home)).toEqual(before);
     expect(await sent(maya, home)).toEqual([]);
+    expect(await count("SELECT count(*) n FROM invitations WHERE user_id = ?", priya.id)).toBe(0);
+  });
+
+  it("leaves it too when someone already in by a link accepts", async () => {
+    const { maya, home, priya } = await known();
+    await inviteId(maya, home, priya);
+    const before = await sent(maya, home);
+    await join(maya.client, priya.client, home);
+    expect(await (await accept(priya, home)).json()).toMatchObject({ status: "member" });
+    expect(await sent(maya, home)).toEqual(before);
   });
 
   it("asks the owner first when a supporter did the inviting", async () => {
@@ -460,6 +559,66 @@ describe("answering", () => {
     }
     expect(await inSpace(priya, home)).toBe(false);
     expect(await inbox(priya)).toHaveLength(1);
+  });
+
+  const down = async (): Promise<never> => {
+    throw new Error("unreachable");
+  };
+  const allDown = { addMember: down, isMember: down, isArchived: down };
+
+  it("touches nothing and says so while the room can't be reached", async () => {
+    const { maya, home, priya } = await known();
+    await invite(maya, home, { userId: priya.id });
+    await withRoom(allDown, async () => {
+      for (let i = 0; i < 2; i++) expect((await accept(priya, home)).status).toBe(503);
+    });
+    expect(
+      await count("SELECT count(*) n FROM memberships WHERE space_id = ? AND user_id = ?", home, priya.id),
+    ).toBe(0);
+    expect((await accept(priya, home)).status).toBe(200);
+    expect(await inSpace(priya, home)).toBe(true);
+  });
+
+  it("doesn't take a list row left by a failed join for being in", async () => {
+    const { maya, home, priya } = await known();
+    await invite(maya, home, { userId: priya.id });
+    await withRoom({ addMember: down }, async () => {
+      expect((await accept(priya, home)).status).toBe(503);
+    });
+    await withRoom(allDown, async () => {
+      expect((await accept(priya, home)).status).toBe(503);
+    });
+    expect(await inbox(priya)).toHaveLength(1);
+    expect(await inSpace(priya, home)).toBe(false);
+    expect((await accept(priya, home)).status).toBe(200);
+    expect(await inSpace(priya, home)).toBe(true);
+  });
+
+  it("brings back nothing that ended while the room was failing", async () => {
+    for (const end of ["take back", "archive", "block"] as const) {
+      const { maya, home, priya } = await known();
+      await invite(maya, home, { userId: priya.id });
+      await inviteId(maya, home, priya);
+      const list = await sent(maya, home);
+      await withRoom(
+        {
+          addMember: async () => {
+            if (end === "take back") for (const i of list) await takeBack(maya, home, i.id);
+            else if (end === "archive") await archive(maya, home, true);
+            else await block(priya, maya);
+            throw new Error("unreachable");
+          },
+        },
+        async () => {
+          expect((await accept(priya, home)).status, end).toBe(503);
+        },
+      );
+      if (end === "archive") await archive(maya, home, false);
+      if (end === "block") await priya.client.post(`/me/blocks/${maya.id}/remove`);
+      expect(await inbox(priya), end).toEqual([]);
+      expect((await accept(priya, home)).status, end).toBe(410);
+      expect(await sent(maya, home), end).toEqual(end === "block" ? list : []);
+    }
   });
 
   it("waits, and lets nobody in, while the invited person's account is being deleted", async () => {
