@@ -1800,18 +1800,122 @@ describe("undoing a skip, and tidying repeating to-do records", () => {
     expect(arrived.items[itemId]?.skippedOn).toEqual(days.slice(-2));
   });
 
-  it("leaves habits and one-off to-dos as they were", () => {
-    const habit = newId();
-    let s = run(
-      space(),
-      cmd({ type: "item.create", payload: { itemId: habit, kind: "habit", title: "Run", timesPerWeek: 3 } }),
-    ).state;
-    for (let n = 10; n <= 14; n++)
-      s = run(s, cmd({ type: "item.complete", payload: { itemId: habit, on: `2026-10-${n}` } })).state;
-    expect(s.items[habit]?.doneOn).toHaveLength(5);
-    expect(s.skippedFrom[habit]).toBeUndefined();
-    s = skip(s, habit, "2026-10-15").state;
-    expect(unskip(s, habit, "2026-10-15").ok).toBe(false);
+  const makeHabit = () => {
+    const itemId = newId();
+    const payload = { itemId, kind: "habit" as const, title: "Run", timesPerWeek: 3 };
+    return { itemId, s: run(space(), cmd({ type: "item.create", payload })).state };
+  };
+  const skipLines = (s: SpaceState) => s.messages.filter((m) => m.kind === "skip").map((m) => m.body);
+
+  it("keeps every tick and skip day of a habit", () => {
+    const { itemId, s: start } = makeHabit();
+    let s = start;
+    for (let n = 10; n <= 19; n++) {
+      s = tick(s, itemId, `2026-10-${n}`).state;
+      s = run(
+        s,
+        at(`2026-10-${n}T10:00:00.000Z`, {
+          type: "item.skip",
+          payload: { itemId, on: `2026-10-${n}`, reason: null },
+        }),
+      ).state;
+    }
+    expect(s.items[itemId]?.doneOn).toHaveLength(10);
+    expect(s.items[itemId]?.skippedOn).toHaveLength(10);
+    // What Undo needs is kept for a week, as for a repeating to-do. An older skip stays, and says so.
+    expect(Object.keys(s.skippedFrom[itemId] ?? {})).toEqual(
+      ["13", "14", "15", "16", "17", "18", "19"].map((n) => `2026-10-${n}`),
+    );
+    expect(unskip(s, itemId, "2026-10-12")).toEqual({
+      ok: false,
+      reason: "That skip is too old to take back.",
+    });
+    expect(unskip(s, itemId, "2026-10-13").ok).toBe(true);
+  });
+
+  it("undoes a habit's skip with only the line it posted", () => {
+    const { itemId, s } = makeHabit();
+    const say = (k: SpaceState, on: string, reason: string) =>
+      run(k, cmd({ type: "item.skip", payload: { itemId, on, reason } })).state;
+    let k = say(s, "2026-10-11", "rain");
+    k = say(k, DAY, "tired");
+    k = run(k, cmd({ type: "item.update", payload: { itemId, body: "Back soon" } })).state;
+    const back = apply(k, unskip(k, itemId));
+    expect(back.items[itemId]).toEqual({ ...k.items[itemId], skippedOn: ["2026-10-11"] });
+    expect(back.messages).toEqual(k.messages.filter((m) => m.body !== "tired"));
+    expect(back.messages).toHaveLength(k.messages.length - 1);
+    // It can be skipped, and undone, again.
+    const again = say(back, DAY, "still tired");
+    expect(skipLines(apply(again, unskip(again, itemId)))).toEqual(["rain"]);
+  });
+
+  it("lets nobody else undo a habit's skip, and does nothing the second time or from a second device", () => {
+    const { itemId, s } = makeHabit();
+    const skipped = skip(s, itemId).state;
+    expect(unskip(skipped, itemId, DAY, "jordan")).toMatchObject({ ok: false });
+    expect(unskip(skipped, itemId, DAY, "stranger")).toMatchObject({ ok: false });
+    const first = unskip(skipped, itemId);
+    expect(first.ok && first.events).toHaveLength(1);
+    expect(unskip(apply(skipped, first), itemId)).toEqual({ ok: true, events: [] });
+  });
+
+  it("undoes a habit's skip after an edit or a tick and keeps those, but not once the habit is closed", () => {
+    const { itemId, s } = makeHabit();
+    let k = skip(s, itemId).state;
+    k = run(k, cmd({ type: "item.edit", payload: { itemId, title: "Jog", timesPerWeek: 2 } })).state;
+    k = tick(k, itemId, DAY).state;
+    const back = apply(k, unskip(k, itemId));
+    expect(back.items[itemId]).toMatchObject({ title: "Jog", timesPerWeek: 2, doneOn: [DAY], skippedOn: [] });
+    expect(doneLines(back)).toBe(1);
+    const closed = run(k, cmd({ type: "item.wont", payload: { itemId, reason: null } })).state;
+    expect(unskip(closed, itemId)).toEqual({
+      ok: false,
+      reason: "This habit has changed since you skipped it, so the skip can't be taken back.",
+    });
+  });
+
+  it("undoes a private habit's skip, which posted no line, for its owner alone", () => {
+    const { itemId, s } = makeHabit();
+    const p = run(s, cmd({ type: "item.visibility", payload: { itemId, visibility: "owner" } })).state;
+    const skipped = skip(p, itemId).state;
+    expect(skipLines(skipped)).toEqual([]);
+    const d = unskip(skipped, itemId);
+    if (!d.ok) throw new Error(d.reason);
+    const [e] = sequence(d.events, skipped.seq);
+    expect(e).toMatchObject({ type: "item.unskipped", payload: { dueOn: null, messageId: null } });
+    const after = apply(skipped, d);
+    expect(after.items[itemId]?.skippedOn).toEqual([]);
+    expect(after.messages).toEqual(skipped.messages);
+    expect(canSee(after, "jordan", e!)).toBe(false);
+    expect(viewFor(skipped, "jordan").skippedFrom[itemId]).toBeUndefined();
+  });
+
+  it("refuses to undo a habit's skip once it moved to another space, and forgets the record here", () => {
+    const { itemId, s } = makeHabit();
+    const skipped = skip(s, itemId).state;
+    expect(skipped.skippedFrom[itemId]).toBeDefined();
+    const base = { commandId: newId(), at: AT };
+    const out = decideMoveOut(skipped, itemId, "maya", base);
+    if (!out.ok) throw new Error(out.reason);
+    const here = applyEvents(skipped, sequence([out.event], skipped.seq));
+    expect(here.skippedFrom[itemId]).toBeUndefined();
+    expect(unskip(here, itemId).ok).toBe(false);
+    const other = space();
+    const arrive = decideArrive(other, out.items, "maya", base);
+    if (!arrive.ok) throw new Error(arrive.reason);
+    const there = applyEvents(other, sequence(arrive.events, other.seq));
+    expect(there.items[itemId]?.skippedOn).toEqual([DAY]);
+    expect(unskip(there, itemId)).toEqual({ ok: false, reason: "That skip is too old to take back." });
+  });
+
+  it("refuses a habit's skip a saved copy has no record of, and still applies the room's undo to it", () => {
+    const { itemId, s } = makeHabit();
+    const skipped = skip(s, itemId).state;
+    // What an app from before habits kept a record holds after the same events.
+    const old = normalizeSpace(JSON.parse(JSON.stringify({ ...skipped, skippedFrom: {} })));
+    expect(unskip(old, itemId)).toEqual({ ok: false, reason: "That skip is too old to take back." });
+    const d = unskip(skipped, itemId);
+    expect(apply(old, d)).toEqual(apply(skipped, d));
   });
 
   it("reads a copy saved before skippedFrom existed, and says so for a skip it has no record of", () => {

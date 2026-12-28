@@ -157,4 +157,37 @@ describe("snapshots", () => {
     expect(woken.loaded).toEqual(woken.replayed);
     expect(Object.values(woken.loaded.reactedSeq[messageId] ?? {})).toHaveLength(1);
   });
+
+  it("rebuilds from the log when the copy was saved before habits kept what Undo of a skip needs", async () => {
+    const maya = await signIn(`maya-${newId()}@example.com`);
+    const { id: spaceId } = (await (
+      await maya.post("/spaces", { name: "Life", purpose: "Family" })
+    ).json()) as { id: string };
+    const itemId = newId();
+    await maya.post(`/spaces/${spaceId}/commands`, {
+      commands: [
+        command({ type: "item.create", payload: { itemId, kind: "habit", title: "Run", timesPerWeek: 3 } }),
+        command({ type: "item.skip", payload: { itemId, on: "2026-10-12", reason: null } }),
+      ],
+    });
+    const stub = env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(spaceId));
+    await runInDurableObject(stub, async (room: SpaceRoom, state) => {
+      const inside = room as unknown as Inside;
+      inside.state = null;
+      const old = { ...applyEvents(emptySpace(), inside.readLog()), skippedFrom: {} };
+      state.storage.sql.exec(
+        "INSERT OR REPLACE INTO snapshot (id, seq, v, data) VALUES (1, ?, ?, ?)",
+        old.seq,
+        PROTOCOL_VERSION * 100 + 5,
+        JSON.stringify(old),
+      );
+      inside.state = null;
+    });
+    const undo = (await (
+      await maya.post(`/spaces/${spaceId}/commands`, {
+        commands: [command({ type: "item.unskip", payload: { itemId, on: "2026-10-12" } })],
+      })
+    ).json()) as { results: { ok: boolean }[] };
+    expect(undo.results[0]?.ok).toBe(true);
+  });
 });
