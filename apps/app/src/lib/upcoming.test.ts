@@ -3,7 +3,7 @@ import type { Item } from "@buildpair/protocol";
 import { describe, expect, it } from "vitest";
 import type { SpaceSummary } from "./api";
 import { plusDays, upcoming } from "./upcoming";
-import { dropDay, moveDate } from "./upcoming-move";
+import { dayUnder, moveDate } from "./upcoming-move";
 
 const ID = (n: number) => `01JZ8Q2V9W3X4Y5Z6A7B8C9D${String(n).padStart(2, "0")}`;
 const item = (n: number, p: Partial<Item>): Item => ({
@@ -79,21 +79,50 @@ describe("upcoming", () => {
 });
 
 describe("moving in Upcoming", () => {
-  const list = { left: 0, right: 500, top: 10, bottom: 100 };
-  const days = [
-    { date: "2026-12-29", box: { left: 20, right: 480, top: 0, bottom: 40 } },
-    { date: "2026-12-30", box: { left: 20, right: 480, top: 50, bottom: 120 } },
-  ];
   const from = "2026-12-28";
-  it("hits visible days, excluding gaps, clipped parts, margins and the source day", () => {
-    const at = (x: number, y: number) => dropDay(x, y, list, days, from);
-    expect(at(20, 10)).toBe("2026-12-29");
-    expect(at(200, 50)).toBe("2026-12-30");
-    expect(at(200, 40)).toBeNull();
+  const dates = ["2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01"];
+  const list = { left: 0, right: 500, top: 10, bottom: 900 };
+  /** Days as drawn, 40 tall and 10 apart, the one a drop would go to 100 taller. */
+  const drawn = (target: string | null) => {
+    let top = 0;
+    return dates.map((date) => {
+      const box = { left: 20, right: 480, top, bottom: top + (date === target ? 140 : 40) };
+      top = box.bottom + 10;
+      return { date, box };
+    });
+  };
+
+  it("finds the visible day under the pointer, its gap included, and nothing outside", () => {
+    const at = (x: number, y: number) => dayUnder(x, y, list, drawn(null), null);
+    expect(at(20, 10)).toBe(dates[0]);
+    expect(at(200, 45)).toBe(dates[0]);
+    expect(at(200, 50)).toBe(dates[1]);
     expect(at(200, 9)).toBeNull();
-    expect(at(200, 100)).toBeNull();
     expect(at(480, 60)).toBeNull();
-    expect(dropDay(200, 60, list, days, "2026-12-30")).toBeNull();
+    expect(at(200, 190)).toBeNull();
+    expect(dayUnder(200, 60, { ...list, bottom: 60 }, drawn(null), null)).toBeNull();
+  });
+
+  it("offers every other day on a slow drag down and back up, although the one it's over grows", () => {
+    for (const own of [null, dates[1]!]) {
+      let over: string | null = null;
+      const seen: string[] = [];
+      const others = dates.filter((d) => d !== own);
+      const go = (y: number) => {
+        // A few frames at rest, each drawn after the answer before it.
+        const answers = [0, 1, 2, 3].map(() => {
+          over = dayUnder(200, y, list, drawn(over === own ? null : over), over);
+          return over;
+        });
+        expect(new Set(answers.slice(1)).size).toBe(1);
+        if (over && over !== own && over !== seen.at(-1)) seen.push(over);
+      };
+      for (let y = 10; y < 400; y += 3) go(y);
+      expect(seen).toEqual(others);
+      seen.length = 0;
+      for (let y = 400; y >= 10; y -= 3) go(y);
+      expect(seen).toEqual([...others].reverse());
+    }
   });
 
   it("moves an overdue repeating to-do and back without writing its time or other fields", () => {

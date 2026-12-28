@@ -14,7 +14,7 @@ import { touching } from "../lib/swipe";
 import { useColors } from "../lib/theme";
 import { notify } from "../lib/ticks";
 import type { Day, DayEntry } from "../lib/upcoming";
-import { canMove, dropDay, moveDate } from "../lib/upcoming-move";
+import { canMove, dayUnder, moveDate } from "../lib/upcoming-move";
 import { ContextMenu } from "./context-menu";
 import { ItemRow } from "./kit";
 
@@ -81,8 +81,10 @@ export function useUpcomingMove(
     const listeners = new AbortController();
     const options = { signal: listeners.signal };
     const cancel = () => setStart(null);
-    const hit = () =>
-      dropDay(
+    let over: string | null = null;
+    /** The day a drop would move it to: the one under the pointer, unless it's there already. */
+    const hit = () => {
+      over = dayUnder(
         x,
         y,
         list.getBoundingClientRect(),
@@ -90,8 +92,10 @@ export function useUpcomingMove(
           date: el.dataset.day!,
           box: el.getBoundingClientRect(),
         })),
-        source(),
+        over,
       );
+      return over === source() ? null : over;
+    };
     const track = () => {
       const box = list.getBoundingClientRect();
       if (x >= box.left && x < box.right && y >= box.top && y < box.bottom) {
@@ -234,7 +238,7 @@ export function useUpcomingMove(
           border: `1.5px solid ${colors.outline}`,
           borderRadius: 14,
           padding: "2px 16px 2px 44px",
-          boxShadow: `0 10px 28px ${colors.ink}33`,
+          boxShadow: "0 10px 28px rgba(15,20,40,0.2)",
         }}
       >
         <svg

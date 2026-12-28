@@ -6,17 +6,24 @@ export const canMove = (item: Item, userId: string) =>
 
 type Box = { left: number; right: number; top: number; bottom: number };
 
-export function dropDay(
+/**
+ * The day under the pointer, or null. `over` is the day this said last. That day is drawn taller, which pushes
+ * the ones below it down, and they jump back up when it lets go. So going down past it always means the next
+ * day, or a slow drag would skip every other one. The gap under a day belongs to that day for the same reason.
+ */
+export function dayUnder(
   x: number,
   y: number,
   list: Box,
   days: { date: string; box: Box }[],
-  from: string | null,
-) {
-  const inside = (b: Box) => x >= b.left && x < b.right && y >= b.top && y < b.bottom;
-  if (!inside(list)) return null;
-  const day = days.find((d) => inside(d.box));
-  return day && day.date !== from ? day.date : null;
+  over: string | null,
+): string | null {
+  if (x < list.left || x >= list.right || y < list.top || y >= list.bottom) return null;
+  const end = (i: number) => days[i + 1]?.box.top ?? days[i]!.box.bottom;
+  const last = days.findIndex((d) => d.date === over);
+  const i = last >= 0 && y >= end(last) ? last + 1 : days.findIndex((d, i) => y >= d.box.top && y < end(i));
+  const day = days[i];
+  return day && x >= day.box.left && x < day.box.right ? day.date : null;
 }
 
 export function moveDate(item: Item, userId: string, to: string | null) {
