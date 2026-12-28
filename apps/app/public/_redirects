@@ -1,4 +1,4 @@
-# Keep these in step with src/app so missing scripts get a real 404.
+# The app's screens, answered with its page. Keep in step with src/app. One left out still opens, with a 404.
 /activity / 200
 /activity/ / 200
 /discover / 200

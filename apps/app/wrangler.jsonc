@@ -1,9 +1,11 @@
 {
-  // The web app is static files served from Cloudflare. Only app routes fall back to index.html (public/_redirects).
+  // The web app is static files served from Cloudflare. App routes answer with index.html (public/_redirects).
+  // Anything else is a 404 that carries the same page (404.html, a copy made by build:web), so a route missing from
+  // that list still opens, and a script that is not there is never run as if it were one.
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "buildpair-web",
   "compatibility_date": "2026-09-25",
-  "assets": { "directory": "./dist", "not_found_handling": "none" },
+  "assets": { "directory": "./dist", "not_found_handling": "404-page" },
   "env": {
     "staging": {
       "name": "buildpair-web-staging",
