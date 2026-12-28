@@ -1,0 +1,16 @@
+# The app's screens, answered with its page. Keep in step with src/app. One left out still opens, with a 404.
+/activity / 200
+/activity/ / 200
+/discover / 200
+/discover/ / 200
+/profile / 200
+/profile/ / 200
+/sign-in / 200
+/sign-in/ / 200
+/spaces / 200
+/supporting / 200
+/supporting/ / 200
+/upcoming / 200
+/upcoming/ / 200
+/join/* / 200
+/spaces/* / 200

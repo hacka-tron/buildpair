@@ -639,6 +639,7 @@ export function Sheet({
   footer,
   wide,
   habit = false,
+  drawn = false,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -647,10 +648,14 @@ export function Sheet({
   /** Stays in sight under what scrolls (the button that finishes a long form). */
   footer?: ReactNode;
   wide: boolean;
+  /** A habit's sheet: `drawn`, and always as tall as its frame. */
   habit?: boolean;
+  /** The body draws its own heading, in an approved frame's spacing and width, with no handle. */
+  drawn?: boolean;
 }) {
   const colors = useColors();
-  const side = habit ? (wide ? 26 : 18) : space.xl;
+  const own = habit || drawn;
+  const side = own ? (wide ? 26 : 18) : space.xl;
   const insets = useSafeAreaInsets();
   // Earlier screens stay mounted under this one, and a sheet left open there covers nothing here.
   useHoldReminders(useIsFocused() && visible);
@@ -682,16 +687,16 @@ export function Sheet({
               borderBottomLeftRadius: wide ? radius.sheet : 0,
               borderBottomRightRadius: wide ? radius.sheet : 0,
               paddingHorizontal: side,
-              paddingTop: habit ? (wide ? 22 : 18) : space.xl,
-              paddingBottom: (habit ? (wide ? 26 : 30) : space.xl) + (wide ? 0 : insets.bottom),
+              paddingTop: own ? (wide ? 22 : 18) : space.xl,
+              paddingBottom: (own ? (wide ? 26 : 30) : space.xl) + (wide ? 0 : insets.bottom),
               gap: space.lg,
-              width: wide ? (habit ? 520 : 460) : "100%",
+              width: wide ? (own ? 520 : 460) : "100%",
               // Keep the extra controls below the approved habit frame, within the same scroll.
               height: habit ? 642 : undefined,
               maxHeight: "94%",
             }}
           >
-            {!wide && !habit ? (
+            {!wide && !own ? (
               <View
                 style={{
                   alignSelf: "center",
@@ -702,7 +707,7 @@ export function Sheet({
                 }}
               />
             ) : null}
-            {!habit ? (
+            {!own ? (
               <Text style={{ fontSize: 20, fontWeight: "800", color: colors.ink, letterSpacing: -0.4 }}>
                 {title}
               </Text>
@@ -715,7 +720,7 @@ export function Sheet({
               contentContainerStyle={{
                 gap: space.lg,
                 paddingHorizontal: side,
-                paddingVertical: habit ? 0 : 2,
+                paddingVertical: own ? 0 : 2,
               }}
             >
               {children}
