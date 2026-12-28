@@ -39,6 +39,7 @@ export function SpaceSettings(props: {
   const [choosing, setChoosing] = useState(false);
   const [listed, setListed] = useState(props.listed);
   const [listing, setListingBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const toggleListing = async () => {
     setListingBusy(true);
     setError("");
@@ -62,6 +63,30 @@ export function SpaceSettings(props: {
     props.onSaved({ name: name.trim(), purpose: purpose.trim(), color: props.color, symbol });
     props.onClose();
   };
+  const archive = () => {
+    const problem = props.apply({ type: "space.archive", payload: { archived: true } });
+    if (problem) return setError(problem);
+    props.onClose();
+  };
+  if (confirming)
+    return (
+      <Sheet visible onClose={props.onClose} title="Archive this space?" wide={props.wide}>
+        <Text style={{ fontSize: 14, color: colors.ink, lineHeight: 20 }}>
+          It closes for everyone in it. Nothing is deleted, and you can bring it back from Archived on the
+          Spaces tab.
+        </Text>
+        <ErrorText>{error}</ErrorText>
+        <Button label="Archive" onPress={archive} />
+        <Button
+          label="Cancel"
+          kind="secondary"
+          onPress={() => {
+            setError("");
+            setConfirming(false);
+          }}
+        />
+      </Sheet>
+    );
   return (
     <Sheet visible onClose={props.onClose} title="Space settings" wide={props.wide}>
       <Field label="Name" value={name} onChangeText={setName} maxLength={60} />
@@ -125,6 +150,16 @@ export function SpaceSettings(props: {
       ) : null}
       <ErrorText>{error}</ErrorText>
       <Button label="Save" onPress={save} disabled={!name.trim() || !purpose.trim()} />
+      <Pressable
+        onPress={() => {
+          setError("");
+          setConfirming(true);
+        }}
+        accessibilityRole="button"
+        style={{ alignSelf: "center", minHeight: 44, justifyContent: "center" }}
+      >
+        <Text style={{ fontSize: 14, fontWeight: "600", color: colors.deep }}>Archive this space</Text>
+      </Pressable>
     </Sheet>
   );
 }

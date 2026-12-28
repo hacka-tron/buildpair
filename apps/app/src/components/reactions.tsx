@@ -72,7 +72,8 @@ function BarEmoji(props: { emoji: string; onPress: () => void }) {
 export function ReactionBar(props: {
   visible: boolean;
   side: "left" | "right";
-  onReact: (emoji: string) => void;
+  /** Missing where nothing can be added (an archived space): the bar is then only More. */
+  onReact?: (emoji: string) => void;
   /** Missing for your own messages. */
   onReport?: () => void;
   /** The message's words, for "Copy text" in the More menu. */
@@ -94,7 +95,8 @@ export function ReactionBar(props: {
       },
     );
   }, [props.visible, v]);
-  if (!mounted) return null;
+  const { onReact } = props;
+  if (!mounted || (!onReact && !props.onReport && !(props.text && COPYABLE))) return null;
   return (
     <Animated.View
       onPointerEnter={props.onHoverIn}
@@ -124,9 +126,7 @@ export function ReactionBar(props: {
         ],
       }}
     >
-      {QUICK_REACTIONS.map((e) => (
-        <BarEmoji key={e} emoji={e} onPress={() => props.onReact(e)} />
-      ))}
+      {onReact ? QUICK_REACTIONS.map((e) => <BarEmoji key={e} emoji={e} onPress={() => onReact(e)} />) : null}
       {/* Less common actions wait behind More, like Teams, so Report isn't one slip away from a reaction. */}
       <Pressable
         onPress={() => setMenu((m) => !m)}
@@ -195,7 +195,8 @@ function Pill(props: {
   mine: boolean;
   names: string;
   bounce: boolean;
-  onPress: () => void;
+  /** Missing when reactions can't change: the pill only says what's there. */
+  onPress?: () => void;
 }) {
   const colors = useColors();
   const pop = useRef(new Animated.Value(props.bounce ? 0 : 1)).current;
@@ -235,8 +236,10 @@ function Pill(props: {
         onHoverOut={() => setTip(false)}
         // 28 tall to look like the canvas, 44 to touch.
         hitSlop={{ top: 8, bottom: 8, left: 2, right: 2 }}
-        accessibilityRole="button"
-        {...pressedState(props.mine)}
+        accessibilityRole={props.onPress ? "button" : "image"}
+        {...pressedState(props.onPress ? props.mine : undefined)}
+        // Not a keyboard stop when there is nothing to press.
+        {...(props.onPress ? {} : { tabIndex: -1 as const })}
         accessibilityLabel={`${props.emoji} ${props.users.length}, from ${props.names}`}
         style={({ pressed }: { pressed: boolean }) => ({
           flexDirection: "row",
@@ -249,7 +252,7 @@ function Pill(props: {
           borderWidth: 1.5,
           borderColor: props.mine ? colors.outline : colors.line,
           backgroundColor: props.mine ? colors.tint : colors.card,
-          transform: [{ scale: pressed ? 0.92 : 1 }],
+          transform: [{ scale: pressed && props.onPress ? 0.92 : 1 }],
         })}
       >
         <Animated.View style={{ transform: [{ scale: emojiScale }] }}>
@@ -272,7 +275,7 @@ export function ReactionSummary(props: {
   userId: string;
   nameOf: (userId: string) => string;
   align: "flex-start" | "flex-end";
-  onReact: (emoji: string) => void;
+  onReact?: (emoji: string) => void;
 }) {
   const first = useRef<Record<string, number> | null>(null);
   if (first.current === null)
@@ -300,7 +303,7 @@ export function ReactionSummary(props: {
           mine={users.includes(props.userId)}
           names={users.map(props.nameOf).join(", ")}
           bounce={first.current?.[emoji] !== users.length}
-          onPress={() => props.onReact(emoji)}
+          onPress={props.onReact && (() => props.onReact?.(emoji))}
         />
       ))}
     </View>

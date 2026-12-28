@@ -100,6 +100,8 @@ export function Chat(props: {
   header?: React.ReactElement;
   /** Put the cursor in the message box when the chat opens (from "Say hi"). */
   focusOnOpen?: boolean;
+  /** An archived space: the lines read as before, with no box, reactions, high fives or nudges. */
+  readOnly?: boolean;
   /** Shown in place of the chat while it has no lines (just you in the space). */
   empty?: ReactNode;
   /** The last line read when the space was opened, for the "new messages" line (undefined: none). */
@@ -241,6 +243,7 @@ export function Chat(props: {
             props.view.items,
             props.userId,
             props.wide,
+            props.readOnly,
           ]}
           keyExtractor={(r) => (r.kind === "message" ? r.message.id : r.key)}
           // Each row sits above the one over it, so a reaction bar can float over the line above.
@@ -261,7 +264,9 @@ export function Chat(props: {
             // just not shown, and a space that hasn't loaded has no lines yet.
             props.loaded && props.blocksKnown && props.view.messages.length === 0 ? (
               <Text style={{ fontSize: 14, color: colors.sub, textAlign: "center", padding: space.xl }}>
-                No messages yet. Say hello, or tick something off to post it here.
+                {props.readOnly
+                  ? "No messages."
+                  : "No messages yet. Say hello, or tick something off to post it here."}
               </Text>
             ) : undefined
           }
@@ -321,15 +326,19 @@ export function Chat(props: {
                       })
                     : undefined
                 }
-                onNudge={props.onNudge}
+                onNudge={props.readOnly ? () => undefined : props.onNudge}
                 reactions={withoutBlocked(props.view.reactions[r.message.id] ?? {}, props.blocked)}
                 userId={props.userId}
                 picking={picker === r.message.id}
                 onPick={() => setPicker((p) => (p === r.message.id ? null : r.message.id))}
-                onReact={(emoji) => {
-                  setPicker(null);
-                  props.onReact(r.message.id, emoji);
-                }}
+                onReact={
+                  props.readOnly
+                    ? undefined
+                    : (emoji) => {
+                        setPicker(null);
+                        props.onReact(r.message.id, emoji);
+                      }
+                }
                 onReport={
                   r.message.authorId === props.userId
                     ? undefined
@@ -343,158 +352,162 @@ export function Chat(props: {
           }
         />
       )}
-      {typers.length ? <TypingDots people={typers} wide={props.wide} /> : null}
       {fx ? <Rain key={fx.key} emoji={fx.emoji} height={area} onDone={() => setFx(null)} /> : null}
-      {nudge && !nudgeHidden && !draft ? (
-        <View style={{ gap: space.sm, paddingHorizontal: space.md, paddingTop: space.md }}>
-          <View style={{ flexDirection: "row", alignItems: "center" }}>
-            <Text style={{ flex: 1, fontSize: 13, color: colors.sub }}>
-              {nudge.ownerName} has been quiet for {nudge.quietDays} days. Send a nudge?
-            </Text>
-            <Pressable
-              onPress={() => setNudgeHidden(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Hide suggestions"
-              hitSlop={8}
-            >
-              <Icon name="x" size={14} color={colors.faint} />
-            </Pressable>
-          </View>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: space.sm }}
+      {props.readOnly ? null : (
+        <>
+          {typers.length ? <TypingDots people={typers} wide={props.wide} /> : null}
+          {nudge && !nudgeHidden && !draft ? (
+            <View style={{ gap: space.sm, paddingHorizontal: space.md, paddingTop: space.md }}>
+              <View style={{ flexDirection: "row", alignItems: "center" }}>
+                <Text style={{ flex: 1, fontSize: 13, color: colors.sub }}>
+                  {nudge.ownerName} has been quiet for {nudge.quietDays} days. Send a nudge?
+                </Text>
+                <Pressable
+                  onPress={() => setNudgeHidden(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Hide suggestions"
+                  hitSlop={8}
+                >
+                  <Icon name="x" size={14} color={colors.faint} />
+                </Pressable>
+              </View>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: space.sm }}
+              >
+                {nudge.suggestions.map((text) => (
+                  <Pressable
+                    key={text}
+                    onPress={() => setDraft(text)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Start a message: ${text}`}
+                    style={{
+                      borderWidth: 1,
+                      borderColor: colors.line,
+                      borderRadius: 999,
+                      paddingHorizontal: 12,
+                      paddingVertical: 7,
+                      maxWidth: 320,
+                      backgroundColor: colors.card,
+                    }}
+                  >
+                    <Text numberOfLines={1} style={{ fontSize: 13, color: colors.ink }}>
+                      {text}
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+          ) : null}
+          <View
+            style={{
+              width: "100%",
+              maxWidth: COLUMN + gutter * 2,
+              alignSelf: "center",
+              paddingHorizontal: props.wide ? gutter : space.md,
+              paddingTop: space.sm,
+              paddingBottom: props.wide ? 20 : trayOpen ? space.sm : space.md,
+              zIndex: 10,
+            }}
           >
-            {nudge.suggestions.map((text) => (
+            {trayOpen && props.wide ? (
+              <View style={{ position: "absolute", left: gutter, bottom: "100%", marginBottom: -12 }}>
+                <StickerTray wide onPick={sendSticker} onClose={() => setTrayOpen(false)} />
+              </View>
+            ) : null}
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+                borderWidth: 1.5,
+                // The ring is the box's own edge: the focus ring goes around the whole box, not the field in it.
+                borderColor: focused ? colors.outline : colors.control,
+                borderRadius: 16,
+                backgroundColor: colors.card,
+                paddingVertical: 4,
+                paddingRight: 4,
+                paddingLeft: 6,
+                ...(focused && Platform.OS === "web"
+                  ? ({ boxShadow: `0 0 0 2px ${colors.outline}` } as object)
+                  : {}),
+              }}
+            >
               <Pressable
-                key={text}
-                onPress={() => setDraft(text)}
+                onPress={() => setTrayOpen((o) => !o)}
                 accessibilityRole="button"
-                accessibilityLabel={`Start a message: ${text}`}
+                accessibilityLabel={trayOpen ? "Close stickers" : "Stickers"}
+                aria-expanded={trayOpen}
+                style={(st) => ({
+                  width: 44,
+                  height: 44,
+                  borderRadius: 12,
+                  backgroundColor: trayOpen
+                    ? colors.tile
+                    : (st as HoverState).hovered
+                      ? colors.hover
+                      : "transparent",
+                  alignItems: "center",
+                  justifyContent: "center",
+                })}
+              >
+                <Icon name="smile" size={24} color={colors.blueText} />
+              </Pressable>
+              <TextInput
+                value={draft}
+                onChangeText={(t) => {
+                  setDraft(t);
+                  if (t.trim() && Date.now() - lastTyping.current > 3000) {
+                    lastTyping.current = Date.now();
+                    props.onTyping();
+                  }
+                }}
+                placeholder={box.placeholder}
+                placeholderTextColor={colors.faint}
+                accessibilityLabel="Message"
+                autoFocus={props.focusOnOpen}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                onSubmitEditing={send}
+                submitBehavior="submit"
+                // The web only reads this one; without it the box loses focus after each add.
+                blurOnSubmit={false}
                 style={{
-                  borderWidth: 1,
-                  borderColor: colors.line,
-                  borderRadius: 999,
+                  flex: 1,
+                  minWidth: 0,
+                  height: 44,
+                  borderRadius: 22,
                   paddingHorizontal: 12,
-                  paddingVertical: 7,
-                  maxWidth: 320,
-                  backgroundColor: colors.card,
+                  fontSize: 17,
+                  color: colors.ink,
+                  // No second ring inside the box (the box draws it).
+                  ...(Platform.OS === "web" ? ({ outlineStyle: "none" } as object) : {}),
+                }}
+              />
+              <Pressable
+                onPress={send}
+                disabled={!box.body}
+                accessibilityRole="button"
+                accessibilityLabel="Send"
+                style={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: 12,
+                  backgroundColor: box.body ? colors.solid : colors.line,
+                  alignItems: "center",
+                  justifyContent: "center",
                 }}
               >
-                <Text numberOfLines={1} style={{ fontSize: 13, color: colors.ink }}>
-                  {text}
-                </Text>
+                <Icon name="arrow-up" size={20} color={box.body ? "#fff" : colors.sub} />
               </Pressable>
-            ))}
-          </ScrollView>
-        </View>
-      ) : null}
-      <View
-        style={{
-          width: "100%",
-          maxWidth: COLUMN + gutter * 2,
-          alignSelf: "center",
-          paddingHorizontal: props.wide ? gutter : space.md,
-          paddingTop: space.sm,
-          paddingBottom: props.wide ? 20 : trayOpen ? space.sm : space.md,
-          zIndex: 10,
-        }}
-      >
-        {trayOpen && props.wide ? (
-          <View style={{ position: "absolute", left: gutter, bottom: "100%", marginBottom: -12 }}>
-            <StickerTray wide onPick={sendSticker} onClose={() => setTrayOpen(false)} />
+            </View>
           </View>
-        ) : null}
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 6,
-            borderWidth: 1.5,
-            // The ring is the box's own edge: the focus ring goes around the whole box, not the field in it.
-            borderColor: focused ? colors.outline : colors.control,
-            borderRadius: 16,
-            backgroundColor: colors.card,
-            paddingVertical: 4,
-            paddingRight: 4,
-            paddingLeft: 6,
-            ...(focused && Platform.OS === "web"
-              ? ({ boxShadow: `0 0 0 2px ${colors.outline}` } as object)
-              : {}),
-          }}
-        >
-          <Pressable
-            onPress={() => setTrayOpen((o) => !o)}
-            accessibilityRole="button"
-            accessibilityLabel={trayOpen ? "Close stickers" : "Stickers"}
-            aria-expanded={trayOpen}
-            style={(st) => ({
-              width: 44,
-              height: 44,
-              borderRadius: 12,
-              backgroundColor: trayOpen
-                ? colors.tile
-                : (st as HoverState).hovered
-                  ? colors.hover
-                  : "transparent",
-              alignItems: "center",
-              justifyContent: "center",
-            })}
-          >
-            <Icon name="smile" size={24} color={colors.blueText} />
-          </Pressable>
-          <TextInput
-            value={draft}
-            onChangeText={(t) => {
-              setDraft(t);
-              if (t.trim() && Date.now() - lastTyping.current > 3000) {
-                lastTyping.current = Date.now();
-                props.onTyping();
-              }
-            }}
-            placeholder={box.placeholder}
-            placeholderTextColor={colors.faint}
-            accessibilityLabel="Message"
-            autoFocus={props.focusOnOpen}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-            onSubmitEditing={send}
-            submitBehavior="submit"
-            // The web only reads this one; without it the box loses focus after each add.
-            blurOnSubmit={false}
-            style={{
-              flex: 1,
-              minWidth: 0,
-              height: 44,
-              borderRadius: 22,
-              paddingHorizontal: 12,
-              fontSize: 17,
-              color: colors.ink,
-              // No second ring inside the box (the box draws it).
-              ...(Platform.OS === "web" ? ({ outlineStyle: "none" } as object) : {}),
-            }}
-          />
-          <Pressable
-            onPress={send}
-            disabled={!box.body}
-            accessibilityRole="button"
-            accessibilityLabel="Send"
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 12,
-              backgroundColor: box.body ? colors.solid : colors.line,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Icon name="arrow-up" size={20} color={box.body ? "#fff" : colors.sub} />
-          </Pressable>
-        </View>
-      </View>
-      {trayOpen && !props.wide ? (
-        <StickerTray onPick={sendSticker} onClose={() => setTrayOpen(false)} />
-      ) : null}
+          {trayOpen && !props.wide ? (
+            <StickerTray onPick={sendSticker} onClose={() => setTrayOpen(false)} />
+          ) : null}
+        </>
+      )}
     </View>
   );
 }
@@ -611,7 +624,8 @@ function MessageRow(props: {
   userId: string;
   picking: boolean;
   onPick: () => void;
-  onReact: (emoji: string) => void;
+  /** Missing where nothing can be added. */
+  onReact?: (emoji: string) => void;
   /** Missing for your own messages. */
   onReport?: () => void;
   /** "You" or a person's name, for who reacted. */
@@ -652,6 +666,7 @@ function MessageRow(props: {
       return;
     }
     lastTap.current = 0;
+    if (!props.onReact) return;
     // A browser's double-click selects a word; the double-tap is a heart, so drop that accidental selection.
     if (Platform.OS === "web") window.getSelection?.()?.removeAllRanges();
     // Toggling would take it off: only send when it isn't there, and not again while a send is settling.
@@ -847,9 +862,9 @@ function MessageRow(props: {
                   {props.wide ? `${who} finished this, ${time}` : `${who}, ${time}`}
                 </Text>
               </View>
-              {mine ? null : (
+              {mine || !props.onReact ? null : (
                 <Pressable
-                  onPress={() => props.onReact(HIGH_FIVE)}
+                  onPress={() => props.onReact?.(HIGH_FIVE)}
                   accessibilityRole="button"
                   {...pressedState(fived)}
                   accessibilityLabel={fived ? "Take back your high five" : "High five"}

@@ -2,10 +2,12 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 import type { HoverState } from "../../components/kit";
-import { Avatar, BlockedNotice, Faces, Sheet, SpaceTile, Tag, UnreadDot } from "../../components/kit";
+import { Avatar, BlockedNotice, Faces, Icon, Sheet, SpaceTile, Tag, UnreadDot } from "../../components/kit";
 import { PageHeader, pageStyle, Shell, useWide } from "../../components/shell";
 import { Text } from "../../components/text";
 import { Button, ErrorText, Field } from "../../components/ui";
+import type { SpaceSummary } from "../../lib/api";
+import { archivedSpaces, noSpaces } from "../../lib/archived";
 import { authClient } from "../../lib/auth";
 import { useBlockedState } from "../../lib/blocks";
 import { ago } from "../../lib/format";
@@ -21,11 +23,13 @@ export default function Spaces() {
   const params = useLocalSearchParams<{ new?: string }>();
   const { data: session } = authClient.useSession();
   const userId = session?.user.id ?? "";
-  const { spaces, error } = useSpaces();
+  const { spaces, all, error } = useSpaces();
   const ids = useMemo(() => (spaces ?? []).map((s) => s.id), [spaces]);
   const views = useVisibleViews(ids, userId);
   const { blocked, loaded: blocksKnown } = useBlockedState();
   const unread = useUnread(ids, views, userId, blocked, blocksKnown);
+  const empty = noSpaces(all);
+  const archived = archivedSpaces(all ?? []);
   const [creating, setCreating] = useState(params.new === "1");
   const [refreshing, setRefreshing] = useState(false);
 
@@ -86,9 +90,11 @@ export default function Spaces() {
         />
         <ErrorText>{error}</ErrorText>
         {blocksKnown ? null : <BlockedNotice />}
-        {spaces && spaces.length === 0 ? (
+        {empty ? (
           <Text style={{ fontSize: 14, color: colors.sub, lineHeight: 20, marginTop: space.md }}>
-            No spaces yet. Make one for something you're working on, then invite someone to keep you honest.
+            {empty === "none"
+              ? "No spaces yet. Make one for something you're working on, then invite someone to keep you honest."
+              : "All your spaces are archived. They're listed below."}
           </Text>
         ) : null}
         {rows.map(({ s, open, last, people }) => (
@@ -132,6 +138,7 @@ export default function Spaces() {
             </View>
           </Pressable>
         ))}
+        {archived.length ? <Archived spaces={archived} wide={wide} /> : null}
       </ScrollView>
       <NewSpace
         visible={creating}
@@ -142,6 +149,48 @@ export default function Spaces() {
         }}
       />
     </Shell>
+  );
+}
+
+/** Archived spaces, folded away at the end of the list, closed at first. */
+function Archived({ spaces, wide }: { spaces: SpaceSummary[]; wide: boolean }) {
+  const colors = useColors();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ marginTop: space.md }}>
+      <Pressable
+        onPress={() => setOpen((v) => !v)}
+        accessibilityRole="button"
+        aria-expanded={open}
+        style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44 }}
+      >
+        <Icon name={open ? "chevron-down" : "chevron-right"} size={14} color={colors.faint} />
+        <Text style={{ fontSize: 15, color: colors.sub }}>Archived · {spaces.length}</Text>
+      </Pressable>
+      {open
+        ? spaces.map((s) => (
+            <Pressable
+              key={s.id}
+              onPress={() => router.push({ pathname: "/spaces/[id]", params: { id: s.id } })}
+              accessibilityRole="link"
+              style={({ hovered }: HoverState) => ({
+                flexDirection: "row",
+                alignItems: "center",
+                gap: space.md,
+                minHeight: 52,
+                paddingHorizontal: wide ? space.md : 0,
+                borderRadius: wide ? 10 : 0,
+                backgroundColor: hovered ? colors.surface : "transparent",
+              })}
+            >
+              <SpaceTile id={s.id} symbol={s.symbol} size={32} />
+              <Text numberOfLines={1} style={{ flex: 1, fontSize: 16, color: colors.ink }}>
+                {s.name}
+              </Text>
+            </Pressable>
+          ))
+        : null}
+    </View>
   );
 }
 
