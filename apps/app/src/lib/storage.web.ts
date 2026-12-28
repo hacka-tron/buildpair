@@ -1,6 +1,7 @@
 import { emptySpace } from "@buildpair/domain";
 import type { PersistedSpace, SpaceStorage } from "@buildpair/sync";
 import { BLOCKS_PREFIX, blocksKey } from "./blocks-key";
+import { PROMPT_PREFIX, promptKey } from "./compliment";
 import { REMINDERS_PREFIX, remindersKey, remindersUnsentKey } from "./reminders-key";
 import { SEEN_PREFIX, seenKey, seenUnsentKey } from "./seen-key";
 
@@ -75,11 +76,12 @@ export async function clearCopies(keep = ""): Promise<void> {
   } catch {
     // Storage unavailable (private browsing): nothing was saved.
   }
-  // The saved list of blocked people and the reminders go with it, whoever's they were, unless they belong to the
-  // person here now. Reminders not sent yet stay, like the changes above.
+  // Keep only the current person's local data. Unsent reminders stay, like pending changes above.
   try {
-    const kept = [blocksKey(keep), remindersKey(keep), seenKey(keep)].map((k) => `buildpair:${k}`);
-    const gone = [BLOCKS_PREFIX, REMINDERS_PREFIX, SEEN_PREFIX].map((p) => `buildpair:${p}`);
+    const kept = [blocksKey(keep), promptKey(keep), remindersKey(keep), seenKey(keep)].map(
+      (k) => `buildpair:${k}`,
+    );
+    const gone = [BLOCKS_PREFIX, PROMPT_PREFIX, REMINDERS_PREFIX, SEEN_PREFIX].map((p) => `buildpair:${p}`);
     for (const k of Object.keys(localStorage))
       if (gone.some((p) => k.startsWith(p)) && !kept.includes(k)) localStorage.removeItem(k);
   } catch {
@@ -97,6 +99,7 @@ export async function forgetPerson(userId: string): Promise<void> {
   try {
     for (const key of [
       blocksKey(userId),
+      promptKey(userId),
       remindersKey(userId),
       remindersUnsentKey(userId),
       seenKey(userId),

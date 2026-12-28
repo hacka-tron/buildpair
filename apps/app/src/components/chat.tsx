@@ -15,6 +15,7 @@ import { STICKERS, stickerOf } from "../lib/stickers";
 import { nudgeFor } from "../lib/supporting";
 import { radius, space, useColors } from "../lib/theme";
 import { HeartBurst, PopIn, Rain, stillMotion, TypingDots } from "./chat-fx";
+import { useCompliment } from "./compliment";
 import { Avatar, CheerSquares, type HoverState, Icon } from "./kit";
 import { NudgeAvatar } from "./nudge";
 import { ReactionBar, ReactionSummary } from "./reactions";
@@ -264,6 +265,7 @@ export function Chat(props: {
     />
   );
   const gutter = props.wide ? 32 : 0;
+  const compliment = useCompliment(props);
   const emptyChat = props.empty && rows.length === 0;
   return (
     <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setArea(e.nativeEvent.layout.height)}>
@@ -289,6 +291,8 @@ export function Chat(props: {
       ) : (
         <FlatList
           inverted
+          onViewableItemsChanged={compliment.onViewableItemsChanged}
+          onScroll={(e) => compliment.setBottom(e.nativeEvent.contentOffset.y <= 0)}
           data={rows}
           extraData={[
             picker,
@@ -370,7 +374,10 @@ export function Chat(props: {
                 {(m) => renderMessage(m, true, true, r.key)}
               </FinishedCard>
             ) : (
-              renderMessage(r.message, r.first, r.last)
+              <>
+                {renderMessage(r.message, r.first, r.last)}
+                {r.message.id === compliment.id ? compliment.card : null}
+              </>
             )
           }
         />
