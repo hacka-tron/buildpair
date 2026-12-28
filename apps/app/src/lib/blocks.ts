@@ -12,6 +12,10 @@ import { kvStorage } from "./storage";
  * blocked.
  */
 let blocked: ReadonlySet<string> = new Set();
+/** The names in the server's last answer, for the list on your profile. In memory only, never kept on the device. */
+let names: ReadonlyMap<string, string> = new Map();
+/** The last time we asked the server went wrong (it is asked again by itself). */
+let failed = false;
 /** Safe to show people: the kept list or the server's answer is in. */
 let loaded = false;
 /** The server has answered since sign-in (the kept list alone doesn't count, so we still ask). */
@@ -26,10 +30,10 @@ let loading: Promise<void> | null = null;
 let failures = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 const listeners = new Set<() => void>();
-let snapshot = { blocked, loaded };
+let snapshot = { blocked, loaded, names, failed };
 
 function emit() {
-  snapshot = { blocked, loaded };
+  snapshot = { blocked, loaded, names, failed };
   for (const l of listeners) l();
 }
 
@@ -110,10 +114,13 @@ export function refreshBlocks(): Promise<void> {
         loading = null;
         return refreshBlocks();
       }
+      // First, so an answer without a list goes to the catch and changes nothing.
+      const list = new Set(blocks.map((b) => b.userId));
+      names = new Map(blocks.map((b) => [b.userId, b.name]));
       failures = 0;
+      failed = false;
       fresh = true;
       loaded = true;
-      const list = new Set(blocks.map((b) => b.userId));
       set(list);
       keep(who, list);
     })
@@ -121,6 +128,9 @@ export function refreshBlocks(): Promise<void> {
       if (mine !== epoch) return;
       failures += 1;
       retryLater();
+      if (failed) return;
+      failed = true;
+      emit();
     })
     .finally(() => {
       if (loading === request) loading = null;
@@ -129,9 +139,9 @@ export function refreshBlocks(): Promise<void> {
   return request;
 }
 
-/** The app came back online or to the front: if the server hasn't answered yet, ask now (even with a kept list). */
+/** The app came back online or to the front: if the server hasn't answered yet, or not the last time, ask now (even with a kept list). */
 export function retryBlocksNow() {
-  if (fresh || loading) return;
+  if ((fresh && !failed) || loading) return;
   if (retryTimer) clearTimeout(retryTimer);
   retryTimer = null;
   void refreshBlocks();
@@ -173,11 +183,32 @@ export function resetBlocks() {
   fresh = false;
   restoredFor = "";
   blocked = new Set();
+  names = new Map();
+  failed = false;
   emit();
 }
 
 /** The list and whether it has arrived, without React (what the hook returns). */
 export const blocksSnapshot = () => snapshot;
+
+/** The people you blocked whose names have arrived, by name. */
+export const blockedPeople = (s: typeof snapshot) =>
+  [...s.blocked]
+    .filter((id) => s.names.has(id))
+    .map((id) => ({ id, name: s.names.get(id) || "Someone" }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+/**
+ * What your profile shows about the people you blocked. The section is there for names to list, or to say they
+ * could not be loaded. That is said only when something is missing: the list itself, or a name on it. A list
+ * known to be empty stays out of sight, also when asking again fails.
+ */
+export function blockedSection(s: typeof snapshot) {
+  const people = blockedPeople(s);
+  const unnamed = people.length < s.blocked.size;
+  const couldNotLoad = s.failed && (!s.loaded || unnamed);
+  return { people, unnamed, couldNotLoad, there: people.length > 0 || couldNotLoad };
+}
 
 const subscribe = (l: () => void) => {
   listeners.add(l);
@@ -185,7 +216,7 @@ const subscribe = (l: () => void) => {
 };
 
 /** The blocked set and whether it is known (kept or answered). Starts the first load, and tries again if it failed. */
-export function useBlockedState(): { blocked: ReadonlySet<string>; loaded: boolean } {
+export function useBlockedState(): typeof snapshot {
   const snap = useSyncExternalStore(
     subscribe,
     () => snapshot,

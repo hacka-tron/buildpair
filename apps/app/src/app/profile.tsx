@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
+import { BlockedPeople, focusTitle, type Title } from "../components/blocked-people";
 import { BuildpairId } from "../components/buildpair-id";
 import { Avatar, BackLink, Block } from "../components/kit";
 import { NotificationsSetting } from "../components/notifications";
@@ -34,6 +35,9 @@ export default function Profile() {
   const [error, setError] = useState("");
   const zone = user?.timeZone ?? null;
   const here = deviceZone();
+
+  const account = useRef<Title>(null);
+  const toAccount = useCallback(() => focusTitle(account.current), []);
 
   // Keep the time zone in step with the device (people travel); it's only ever set to a real zone.
   useEffect(() => {
@@ -114,8 +118,12 @@ export default function Profile() {
 
         <ChangePassword />
 
+        {user?.id ? <BlockedPeople key={`blocked ${user.id}`} onGone={toAccount} /> : null}
+
         <Block style={{ gap: space.md }}>
-          <Text style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>Account</Text>
+          <View ref={account} tabIndex={-1} accessible accessibilityRole="header">
+            <Text style={{ fontSize: 17, fontWeight: "700", color: colors.ink }}>Account</Text>
+          </View>
           <View style={{ gap: 2 }}>
             <Text style={{ fontSize: 12, fontWeight: "600", color: colors.sub }}>Email</Text>
             <Text style={{ fontSize: 15, color: colors.ink }}>{user?.email}</Text>
