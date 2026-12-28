@@ -17,7 +17,7 @@ import {
   startSave,
   trackNotesSave,
 } from "../lib/notes";
-import { deviceZone, reminderLabel, setReminder, useReminder } from "../lib/reminders";
+import { reminderLabel, setReminder, useReminder } from "../lib/reminders";
 import { dispatchChange, useSpaces } from "../lib/spaces";
 import { radius, space, useColors } from "../lib/theme";
 import { deleteItem, skipItem, toggle } from "../lib/ticks";
@@ -469,19 +469,6 @@ export function ItemSheet(props: {
               label={doneToday ? "Not done today" : live.kind === "goal" ? "Finish goal" : "Mark done"}
               kind={doneToday ? "secondary" : "primary"}
               onPress={tick}
-            />
-          ) : null}
-          {habit && skippedToday ? (
-            <Button
-              label="Undo skip"
-              kind="secondary"
-              onPress={() => {
-                if (readyToLeave())
-                  run({
-                    type: "item.unskip",
-                    payload: { itemId: live.id, on: props.today, zone: deviceZone() },
-                  });
-              }}
             />
           ) : null}
           <View style={{ flexDirection: "row", gap: space.sm }}>

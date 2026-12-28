@@ -72,10 +72,7 @@ export const SkipItem = cmd(
   z.object({ itemId: Ulid, on: LocalDate, reason: z.string().trim().max(500).nullable().default(null) }),
 );
 /** Take back your own skip of that day. Works while the item is as the skip left it. */
-export const UnskipItem = cmd(
-  "item.unskip",
-  z.object({ itemId: Ulid, on: LocalDate, zone: z.string().min(1).max(64).optional() }),
-);
+export const UnskipItem = cmd("item.unskip", z.object({ itemId: Ulid, on: LocalDate }));
 export const WontDoItem = cmd(
   "item.wont",
   z.object({ itemId: Ulid, reason: z.string().trim().max(500).nullable().default(null) }),

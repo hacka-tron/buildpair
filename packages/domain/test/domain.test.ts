@@ -1397,22 +1397,6 @@ describe("undoing a skip, and tidying repeating to-do records", () => {
     return applyEvents(s, sequence(d.events, s.seq));
   };
 
-  it("takes back only today's habit skip in the person's time zone", () => {
-    const itemId = newId();
-    const s = run(
-      space(),
-      cmd({ type: "item.create", payload: { itemId, kind: "habit", title: "Run", timesPerWeek: 2 } }),
-    ).state;
-    const on = "2026-10-09";
-    const skipped = skip(s, itemId, on).state;
-    const takeBack = (zone: string) =>
-      decide(skipped, cmd({ type: "item.unskip", payload: { itemId, on, zone } }), "maya");
-    expect(takeBack("UTC").ok).toBe(false);
-    const back = apply(skipped, takeBack("Pacific/Honolulu"));
-    expect(back.items[itemId]?.skippedOn).toEqual([]);
-    expect(back.messages).toEqual(s.messages);
-  });
-
   it("gives the old date back and takes the chat line away", () => {
     const { itemId, s } = make();
     const skipped = skip(s, itemId).state;
