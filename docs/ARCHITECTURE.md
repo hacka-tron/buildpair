@@ -42,7 +42,7 @@ The product's unit of everything is the **space**: a list plus one chat, shared 
 | Auth | Better Auth on Workers + D1 (email codes at launch, then Google and Sign in with Apple; passkeys later) | Open source, data stays in our database, no per-user fees |
 | Push | Expo Push Service (APNs/FCM) for phones, Web Push (VAPID) for desktop browsers | Free; one API for both phone platforms |
 | Email | Cloudflare Email Sending (public beta; 3,000 a month included) with an adapter so SES or Resend can replace it | Sign-in codes, offers, opt-in summaries |
-| Errors and analytics | Sentry (app and Workers, no personal data), PostHog EU cloud in cookieless mode (product analytics, feature flags; session replay only for people who opt in), Workers Logs | Free tiers cover this scale |
+| Errors and analytics | Server errors: Cloudflare Workers Issues with source maps, and Workers Logs, in place of Sentry. Errors on people's devices are not collected. Analytics waits for the owner. The plan is PostHog EU cloud in cookieless mode (product analytics, feature flags, session replay only for people who opt in) | Nothing to add to the code and no new account. Issues is free while in beta (checked 2026-12-28) |
 | CI/CD | GitHub Actions, Turborepo, EAS Build/Submit/Update, Wrangler, Terraform | Previews per PR; gated releases; reproducible infrastructure |
 
 ## System overview
@@ -204,8 +204,8 @@ Environments: local (Wrangler and Miniflare with local D1 and Durable Objects, E
 
 ## Operations
 
-- **Backups**: D1 Time Travel and Durable Object SQLite point-in-time recovery (30 days), plus a nightly export to R2 for analytics and disaster recovery.
-- **Monitoring**: Sentry alerts on new errors; PostHog dashboards for activation and retention; Workers Logs for request traces; Cloudflare billing notifications as a guard against runaway Durable Object duration.
+- **Backups**: the database (D1) can be rolled back to any minute of the last 7 days on the free plan and 30 days on the paid one ([Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)). A space's own storage keeps 30 days, but only code can roll it back and that code does not exist yet (#336). There is no nightly export.
+- **Monitoring**: [Workers Issues](https://developers.cloudflare.com/workers/observability/issues/) groups the API's errors, failed runs and `5xx` answers, and Workers Logs holds what the API logged. What may be said about an error is decided in one place, `apps/edge/src/safe-error.ts`: its kind, a known code or fixed text, and the file and line, never the text of an error we did not write. Nobody is told about a new error yet. There are no analytics dashboards.
 - **Rollbacks**: Workers versions (previous version in one command), EAS Update rollbacks, and a feature flag on every risky feature.
 
 ## Cost at 1,000 daily users
@@ -217,7 +217,7 @@ Environments: local (Wrangler and Miniflare with local D1 and Durable Objects, E
 | R2 | $0 | Within the free allowance at this scale |
 | Expo EAS | $0–19 | Free: 15 iOS + 15 Android builds and updates for 1,000 monthly users; Starter at $19 once more devices download updates |
 | Email beyond 3,000 | $0–10 | $0.35 per 1,000; daily summaries should be opt-in |
-| Sentry, PostHog, GitHub | $0 | Free tiers |
+| Workers Issues, PostHog, GitHub | $0 | Issues is free while in beta. PostHog is not in use yet. Free tiers |
 | Apple Developer Program | $8 | $99 a year; Google Play is $25 once |
 | **Total** | **about $13–47** | |
 
@@ -265,7 +265,7 @@ Environments: local (Wrangler and Miniflare with local D1 and Durable Objects, E
   - Session replay is off, except for people who opt in from settings ("Help improve Buildpair").
   - A "Share usage data" switch in settings turns analytics off entirely; the privacy policy lists what is collected and why.
   - No ad networks or tracking pixels, and no cross-app tracking, so iOS never shows Apple's tracking prompt.
-  - Sentry is set to send no personal data.
+  - Server errors stay in Cloudflare and are logged without personal data.
   - This is a sensible default rather than legal advice; a short review by a privacy lawyer before launch is worthwhile.
 - **Still open:** a license for the public repository. With none, the code is visible but all rights stay reserved, which is the safe default until a choice is made.
 

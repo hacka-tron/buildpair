@@ -33,6 +33,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { invitations, listings, profileStats, spaces, user } from "./db/schema";
 import { type Env, SLOW_DOWN, withinLimit } from "./env";
 import type { ReminderFact } from "./reminders";
+import { throwSafely } from "./safe-error";
 
 const SCHEMA_VERSION = 9;
 /** A move whose space can't be reached is tried this many times (about a day in all), then comes back. */
@@ -145,6 +146,10 @@ export type CommandResult = { ok: true; seq: number } | { ok: false; reason: str
  * Rules: no in-memory timers (use alarms), so the room can hibernate between messages.
  */
 export class SpaceRoom extends DurableObject<Env> {
+  static {
+    throwSafely(SpaceRoom);
+  }
+
   private state: SpaceState | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
