@@ -23,28 +23,33 @@ export function Button({
   disabled = false,
   selected,
   onBlock = false,
+  accessibilityLabel,
 }: {
   label: string;
   onPress: () => void;
-  kind?: "primary" | "secondary" | "danger";
+  kind?: "primary" | "secondary" | "outline" | "danger";
   busy?: boolean;
   disabled?: boolean;
   selected?: boolean;
   /** The quiet button sits in a `Block`, so it takes the hover shade to stay visible against it. */
   onBlock?: boolean;
+  /** Says which one, for a screen reader, when the words on it repeat down a list. */
+  accessibilityLabel?: string;
 }) {
   const colors = useColors();
   const styles = useStyles();
-  const primary = kind !== "secondary";
+  const primary = kind === "primary" || kind === "danger";
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       {...pressedState(selected)}
       onPress={onPress}
       disabled={disabled || busy}
       style={({ pressed }) => [
         styles.button,
         primary ? styles.primary : styles.secondary,
+        kind === "outline" && styles.outline,
         !primary && onBlock && { backgroundColor: colors.hover },
         kind === "danger" && { backgroundColor: colors.danger },
         (disabled || busy) && { opacity: 0.5 },
@@ -58,6 +63,7 @@ export function Button({
           style={[
             styles.buttonText,
             { color: kind === "danger" ? colors.onDanger : primary ? "#fff" : colors.deep },
+            kind === "outline" && { color: colors.blueText },
           ]}
         >
           {label}
@@ -102,6 +108,7 @@ const makeStyles = (colors: Palette) =>
     primary: { backgroundColor: colors.solid },
     // A pale fill with deep blue words, like Select on the canvas.
     secondary: { backgroundColor: colors.tint },
+    outline: { backgroundColor: colors.card, borderWidth: 1.5, borderColor: colors.outline },
     buttonText: { fontSize: type.body, fontWeight: "700" },
     label: { fontSize: 13, fontWeight: "600", color: colors.sub },
     field: {

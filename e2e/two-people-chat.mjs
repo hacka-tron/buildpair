@@ -59,7 +59,7 @@ try {
   await maya.getByPlaceholder("Add to this space").press("Enter");
   await maya.getByLabel("Every 3 days").waitFor();
   await maya.getByText("Invite", { exact: true }).click();
-  await maya.getByText("Make an invite link").click();
+  await maya.getByText("Share a link").click();
   const link = await maya.getByText(/buildpair\.app\/join\//).textContent();
   await maya
     .getByLabel("Close")

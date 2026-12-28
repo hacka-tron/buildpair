@@ -23,6 +23,7 @@ import { SelectionBar, useSelection } from "../components/selection";
 import { PageHeader, Shell, useWide } from "../components/shell";
 import { Text, TextInput } from "../components/text";
 import { Button, ErrorText } from "../components/ui";
+import { newestInvitation, openInvitations } from "../lib/add-people";
 import type { SpaceSummary } from "../lib/api";
 import { noSpaces } from "../lib/archived";
 import { authClient } from "../lib/auth";
@@ -30,6 +31,7 @@ import { useBlockedState } from "../lib/blocks";
 import { cheersByItem } from "../lib/cheers";
 import { localToday, longDate, personName, repeatsLine } from "../lib/format";
 import { peopleSummary, spacePeople } from "../lib/hold-back";
+import { useInvitations } from "../lib/invitations";
 import { inviteToFollow, useDropOpenedInvite } from "../lib/invite";
 import { othersIn, quietPeople, recentWords } from "../lib/people";
 import { setReminder } from "../lib/reminders";
@@ -103,7 +105,9 @@ function Today() {
   const confirmed = useConfirmedSeqs(ids, userId);
   // Until the blocked list has arrived nothing of anyone else shows: not a note, a face, a cheer or a name.
   const { blocked, loaded: blocksLoaded } = useBlockedState();
-  const newActivity = useNewActivity(spaces, views, confirmed, userId, blocked, blocksLoaded);
+  const invitations = useInvitations(userId);
+  const invitedAt = newestInvitation(openInvitations(invitations.list, blocked));
+  const newActivity = useNewActivity(spaces, views, confirmed, userId, blocked, blocksLoaded, invitedAt);
   const peopleWidth = usePeopleWidth();
   const yourPeople = useMemo<PeopleView>(() => {
     const list = spaces ?? [];
