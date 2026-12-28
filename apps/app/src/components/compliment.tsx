@@ -241,6 +241,7 @@ function Compliment({
                 paddingHorizontal: 16,
                 borderRadius: 12,
                 backgroundColor: colors.solid,
+                opacity: !choice || busy ? 0.5 : 1,
               }}
             >
               <Text style={{ fontSize: 15, lineHeight: 21, fontWeight: "700", color: colors.onSolid }}>

@@ -374,10 +374,11 @@ export function Chat(props: {
                 {(m) => renderMessage(m, true, true, r.key)}
               </FinishedCard>
             ) : (
-              <>
+              // One child, as the upside-down list would draw two in the wrong order.
+              <View>
                 {renderMessage(r.message, r.first, r.last)}
                 {r.message.id === compliment.id ? compliment.card : null}
-              </>
+              </View>
             )
           }
         />
