@@ -1,3 +1,5 @@
 # Public example keys from RFC 8291, in tests. The lines now say gitleaks:allow, these are the commits before that.
 194b72de40a48cce39771ca905544a80aeacb8ea:apps/edge/test/webpush.test.ts:generic-api-key:21
 5649184e7e3d55e64f3765879a9d4311f56759c9:apps/app/src/lib/push-client.test.ts:generic-api-key:4
+# A made-up value in a test. The line now has a plain word, this is the commit before that.
+902b6e4bd1860fcb68f711e6db4c63f8a32ac0e9:apps/edge/test/safe-error.test.ts:generic-api-key:11

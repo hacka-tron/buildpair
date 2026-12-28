@@ -8,7 +8,7 @@ import { signIn } from "./helpers";
 /** What must never be in a log. */
 const EMAIL = "maya@example.com";
 const TITLE = "Call the clinic";
-const TOKEN = "tok_9f8e7d6c5b4a";
+const TOKEN = "example_invite_token";
 const SECRETS = [EMAIL, "maya", TITLE, "clinic", TOKEN];
 
 /** Everything that can be reached from a value, as a log might print it: own properties, hidden ones, causes. */
