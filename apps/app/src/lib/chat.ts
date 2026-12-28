@@ -41,6 +41,7 @@ export function newMessages(
 /** A chat row. Messages know whether they start or end a run from one person, to group them. */
 export type Row =
   | { kind: "message"; message: Message; first: boolean; last: boolean }
+  | { kind: "finished"; messages: [Message, Message, ...Message[]]; key: string }
   | { kind: "day"; label: string; key: string }
   | { kind: "new"; count: number; key: string };
 
@@ -56,6 +57,7 @@ export function chatRows(
     readUpTo: number | undefined;
     /** When the chat was opened (milliseconds). */
     openedAt: number;
+    isGoal: (message: Message) => boolean;
     dayLabel: (iso: string) => string;
   },
 ): Row[] {
@@ -70,6 +72,23 @@ export function chatRows(
       lastDay = day;
     }
     if (fresh && m.seq === fresh.seq) out.push({ kind: "new", count: fresh.count, key: "new-messages" });
+    // A day or new-messages marker already sits between the two lines, so it ends the card too.
+    const previous = out.at(-1);
+    if (m.kind === "completion" && !opts.isGoal(m)) {
+      if (previous?.kind === "finished" && previous.messages[0].authorId === m.authorId) {
+        previous.messages.push(m);
+        return;
+      }
+      if (
+        previous?.kind === "message" &&
+        previous.message.kind === "completion" &&
+        previous.message.authorId === m.authorId &&
+        !opts.isGoal(previous.message)
+      ) {
+        out[out.length - 1] = { kind: "finished", messages: [previous.message, m], key: previous.message.id };
+        return;
+      }
+    }
     // The line also ends a run, so the first new line shows its sender again.
     const next = shown[i + 1];
     out.push({
