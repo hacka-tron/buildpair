@@ -80,7 +80,7 @@ export const MAX_REMINDERS_PER_MESSAGE = 100;
  */
 export const InboxMessage = z.discriminatedUnion("t", [
   z.object({ t: z.literal("poke"), spaceId: z.string(), seq: z.number().int().nonnegative() }),
-  /** The owner's waiting list for this space changed: look at the Spaces list again. */
+  /** The owner's waiting list for this space changed, or your invitation to it did: look again. */
   z.object({ t: z.literal("requests"), spaceId: z.string() }),
   /** `all` marks the answer to a hello: every saved position. */
   z.object({ t: z.literal("reads"), reads: ReadPositions, all: z.boolean().optional() }),

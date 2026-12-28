@@ -1,7 +1,8 @@
-import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, ne, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import {
   accountErasures,
+  invitations,
   invites,
   joinRequests,
   memberships,
@@ -118,6 +119,14 @@ export async function eraseAccount(env: Env, userId: string): Promise<void> {
   if (who) await eraseCodes(env, userId, who.email);
   // Invite links they made for other people's spaces stop working too.
   await db.delete(invites).where(eq(invites.createdBy, userId));
+  // Invitations they sent, and ones waiting for them. One sent to their ID stays on the inviter's list, reaching
+  // nobody, as if the ID had never been anyone's.
+  await db
+    .delete(invitations)
+    .where(
+      or(eq(invitations.inviterId, userId), and(eq(invitations.target, userId), eq(invitations.byId, false))),
+    );
+  await db.update(invitations).set({ userId: null }).where(eq(invitations.userId, userId));
   // How far they'd read each space.
   await env.USER_HUB.get(env.USER_HUB.idFromName(userId)).erase();
 }

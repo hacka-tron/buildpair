@@ -28,6 +28,7 @@ import {
 } from "./db/schema";
 import { sendEmail } from "./email";
 import { assertConfig, type Env, isEmailAllowed, SLOW_DOWN, testLogin, withinLimit } from "./env";
+import { addInvitationRoutes, endBlocked, endForLeaver } from "./invitations";
 import { keyed } from "./keyed";
 import { readSubscription } from "./push";
 import { address, type CodeDeps, requestReset, resetWithCode } from "./reset-codes";
@@ -856,33 +857,41 @@ app.post("/invites/:token/accept", async (c) => {
   if (!invite || dead) {
     return c.json(err("invite_expired", "This invite link has expired. Ask for a new one."), 410);
   }
-  // Someone the owner blocked gets the same answer, but their request goes nowhere.
+  const status = await askToJoin(c.env, invite.spaceId, userId, c.get("userName"));
+  return c.json({ spaceId: invite.spaceId, spaceName: invite.name, status });
+});
+
+/**
+ * Puts a request to join in front of the space's owner, who decides. Someone they blocked gets the same answer,
+ * but the request goes nowhere.
+ */
+async function askToJoin(env: Env, spaceId: string, userId: string, name: string) {
+  const db = drizzle(env.DB);
   const blocked = await db
     .select({ id: blocks.blockedId })
     .from(blocks)
     .innerJoin(spaces, eq(spaces.ownerId, blocks.blockerId))
-    .where(and(eq(spaces.id, invite.spaceId), eq(blocks.blockedId, userId)))
+    .where(and(eq(spaces.id, spaceId), eq(blocks.blockedId, userId)))
     .get();
   if (!blocked) {
     await db
       .insert(joinRequests)
-      .values({ spaceId: invite.spaceId, userId, name: c.get("userName"), createdAt: new Date() })
+      .values({ spaceId, userId, name, createdAt: new Date() })
       // Asking again keeps the request fresh, so it doesn't expire out of the owner's list.
       .onConflictDoUpdate({
         target: [joinRequests.spaceId, joinRequests.userId],
-        set: { createdAt: new Date(), name: c.get("userName") },
+        set: { createdAt: new Date(), name },
       });
     // A block may have landed between the check above and the insert, after the block's own sweep. The
     // block is written first, so looking again now always sees it.
-    if (!(await dropIfBlocked(c.env, invite.spaceId, userId))) {
+    if (!(await dropIfBlocked(env, spaceId, userId))) {
       // An approval may have let them in between the look at their role and the insert.
-      if (await dropIfMember(c.env, invite.spaceId, userId))
-        return c.json({ spaceId: invite.spaceId, spaceName: invite.name, status: "member" });
-      await tellOwner(c.env, invite.spaceId, true);
+      if (await dropIfMember(env, spaceId, userId)) return "member";
+      await tellOwner(env, spaceId, true);
     }
   }
-  return c.json({ spaceId: invite.spaceId, spaceName: invite.name, status: "requested" });
-});
+  return "requested";
+}
 
 /** Takes a person's request back out if the space's owner has blocked them. True when it did. */
 async function dropIfBlocked(env: Env, spaceId: string, userId: string): Promise<boolean> {
@@ -1314,6 +1323,7 @@ async function removeFromSpace(env: Env, spaceId: string, target: string, actorI
         eq(memberships.role, "supporter"),
       ),
     );
+  await endForLeaver(env, spaceId, target);
   // An approval may have finished while this ran, or another removal: the list follows the room.
   await syncList(env, spaceId, target);
   // Their account may have been erased from this room already, so the removal just noted them again. Wipe
@@ -1562,6 +1572,7 @@ app.post("/me/blocks", async (c) => {
   await db
     .delete(joinRequests)
     .where(and(eq(joinRequests.userId, body.data.userId), inArray(joinRequests.spaceId, mine)));
+  await endBlocked(c.env, me, body.data.userId);
   return c.json({ ok: true });
 });
 
@@ -1806,6 +1817,16 @@ app.post("/people/:userId/compliments", async (c) => {
       .onConflictDoNothing();
   else await db.delete(compliments).where(pair);
   return c.json({ ok: true });
+});
+
+addInvitationRoutes(app, {
+  room,
+  inSpace,
+  isArchived,
+  joinAsSupporter,
+  askToJoin,
+  dropIfMember,
+  closed: CLOSED_TO_PEOPLE,
 });
 
 app.onError((e, c) => {

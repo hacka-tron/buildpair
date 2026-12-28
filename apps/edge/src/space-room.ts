@@ -30,7 +30,7 @@ import {
 } from "@buildpair/protocol";
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import { listings, profileStats, spaces, user } from "./db/schema";
+import { invitations, listings, profileStats, spaces, user } from "./db/schema";
 import { type Env, SLOW_DOWN, withinLimit } from "./env";
 import type { ReminderFact } from "./reminders";
 
@@ -1301,6 +1301,9 @@ export class SpaceRoom extends DurableObject<Env> {
     try {
       // Discover first: strangers seeing an archived space matters more than a stale list.
       if (pending.delist && !(await this.syncListing())) throw new Error("listing");
+      // Archiving ends invitations for good, so bringing the space back revives none.
+      if (pending.delist)
+        await drizzle(this.env.DB).delete(invitations).where(eq(invitations.spaceId, this.spaceId()));
       await drizzle(this.env.DB)
         .update(spaces)
         .set({ name, purpose, color, symbol: symbol ? symbolToText(symbol) : null, archived })

@@ -1,4 +1,4 @@
-import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 // --- Better Auth tables (field names must match Better Auth's model) ---
 
@@ -263,3 +263,58 @@ export const earlyAccess = sqliteTable("early_access", {
   email: text("email").primaryKey(),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+/**
+ * Each account's Buildpair ID, the one thing to hand to someone so they can invite you. Random, made the first
+ * time its owner reads it, and in no other answer. Its own table, so Better Auth never reads it with the user.
+ */
+export const buildpairIds = sqliteTable("buildpair_ids", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  code: text("code").notNull().unique(),
+});
+
+/**
+ * One member inviting one person into a space (invitations.ts). `target` is what the inviter named (a user ID,
+ * or a Buildpair ID when `byId`) and is all they are ever shown. `userId` is who can see and accept it. It is null
+ * when it reaches nobody (no such ID, a block, a decline, an account gone), and the inviter's list looks the same.
+ */
+export const invitations = sqliteTable(
+  "invitations",
+  {
+    id: text("id").primaryKey(),
+    spaceId: text("space_id")
+      .notNull()
+      .references(() => spaces.id, { onDelete: "cascade" }),
+    inviterId: text("inviter_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    target: text("target").notNull(),
+    byId: integer("by_id", { mode: "boolean" }).notNull(),
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    uniqueIndex("invitations_open_idx").on(t.spaceId, t.inviterId, t.target),
+    index("invitations_user_idx").on(t.userId),
+    index("invitations_inviter_idx").on(t.inviterId),
+    index("invitations_target_idx").on(t.target),
+    index("invitations_created_idx").on(t.createdAt),
+  ],
+);
+
+/** Each invitation someone tried to send in the last day, for the daily limit. Only the person and the time. */
+export const invitationTries = sqliteTable(
+  "invitation_tries",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    index("invitation_tries_user_idx").on(t.userId, t.createdAt),
+    index("invitation_tries_created_idx").on(t.createdAt),
+  ],
+);
