@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Adding people, phone</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap">
+<style>
+body{margin:0}
+a{color:#1C34B8}a:hover{color:#14268A}
+</style>
+</helmet>
+<div style="font-family: 'Schibsted Grotesk', system-ui, sans-serif; color: #151A26; background: #FFFFFF; font-size: 16px; line-height: 1.4; box-sizing: border-box; width: 390px; height: 844px; overflow: hidden; position: relative; display: flex; flex-direction: column">
+<div style="flex: 1; background: #A9ADB8; display: flex; flex-direction: column; justify-content: flex-end"><section style="background: #FFFFFF; border-radius: 16px 16px 0 0; padding: 18px 18px 30px; display: flex; flex-direction: column; gap: 16px"><div style="display: flex; align-items: center; gap: 8px"><h1 style="margin: 0; flex: 1; font-size: 24px; line-height: 1.2; letter-spacing: -0.03em; font-weight: 800">Add people to Life</h1><button type="button" aria-label="Close" style="width: 44px; height: 44px; flex: none; border: 0; background: none; color: inherit; display: grid; place-items: center; cursor: pointer"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><div><label for="who" style="display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px">Name, or a Buildpair ID</label><input id="who" placeholder="Priya, or BP-4821-KQ7M" style="width: 100%; height: 48px; box-sizing: border-box; border: 1.5px solid #878D9E; border-radius: 12px; padding: 0 14px; font: inherit"><div style="font-size: 14px; color: #5D6474; margin-top: 6px">Names find people you already share a space with. Anyone else needs their ID.</div></div>
+<div><h2 style="margin: 0; font-size: 17px; font-weight: 700">People you know</h2><div style="display: flex; align-items: center; gap: 12px; min-height: 60px"><span aria-hidden="true" style="width: 40px; height: 40px; box-sizing: border-box; flex: none; border-radius: 12px; background: #FFFFFF; color: #1C34B8; border: 2px solid #1C34B8; display: grid; place-items: center; font-weight: 800; font-size: 17px; line-height: 1; margin-left: 0px">P</span><div style="flex: 1; min-width: 0"><div style="font-size: 16px; font-weight: 700">Priya</div><div style="font-size: 14px; color: #5D6474">In Ship v1 of Tidepool</div></div><button type="button" style="min-height: 44px; padding: 0 16px; border-radius: 12px; background: #FFFFFF; color: #1C34B8; border: 1.5px solid #1C34B8; font: inherit; font-size: 15px; font-weight: 700; white-space: nowrap; cursor: pointer; ">Invite</button></div><div style="display: flex; align-items: center; gap: 12px; min-height: 60px"><span aria-hidden="true" style="width: 40px; height: 40px; box-sizing: border-box; flex: none; border-radius: 12px; background: #FFFFFF; color: #1C34B8; border: 2px solid #1C34B8; display: grid; place-items: center; font-weight: 800; font-size: 17px; line-height: 1; margin-left: 0px">J</span><div style="flex: 1; min-width: 0"><div style="font-size: 16px; font-weight: 700">Jordan</div><div style="font-size: 14px; color: #5D6474">In Ship v1 of Tidepool</div></div><button type="button" style="min-height: 44px; padding: 0 16px; border-radius: 12px; background: #FFFFFF; color: #1C34B8; border: 1.5px solid #1C34B8; font: inherit; font-size: 15px; font-weight: 700; white-space: nowrap; cursor: pointer; ">Invite</button></div><div style="display: flex; align-items: center; gap: 12px; min-height: 60px"><span aria-hidden="true" style="width: 40px; height: 40px; box-sizing: border-box; flex: none; border-radius: 12px; background: #FFFFFF; color: #1C34B8; border: 2px solid #1C34B8; display: grid; place-items: center; font-weight: 800; font-size: 17px; line-height: 1; margin-left: 0px">A</span><div style="flex: 1; min-width: 0"><div style="font-size: 16px; font-weight: 700">Ana</div><div style="font-size: 14px; color: #5D6474">Invited, waiting for an answer</div></div><button type="button" style="min-height: 44px; padding: 0 16px; border-radius: 12px; background: #F2F4FD; color: #16225E; border: 0; font: inherit; font-size: 15px; font-weight: 700; white-space: nowrap; cursor: pointer; ">Take back</button></div></div>
+<div style="border-top: 1px solid #E6E8EF; padding-top: 14px; display: flex; align-items: center; gap: 12px"><div style="flex: 1"><strong>Someone new</strong><div style="font-size: 14px; color: #5D6474">Send a link. You approve who joins.</div></div><button type="button" style="min-height: 44px; padding: 0 16px; border-radius: 12px; background: #1C34B8; color: #FFFFFF; border: 0; font: inherit; font-size: 15px; font-weight: 700; white-space: nowrap; cursor: pointer; ">Share a link</button></div></section></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
