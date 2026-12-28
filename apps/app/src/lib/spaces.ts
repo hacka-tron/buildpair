@@ -33,8 +33,8 @@ function emit() {
 
 /** The syncs listened to, by space ID, with how to stop. */
 const followed = new Map<string, () => void>();
-/** The last refused change that was said out loud, so it is said once. */
-let told = "";
+/** Refused changes that were said out loud (command IDs), so each is said once. */
+const told = new Set<string>();
 
 /**
  * Keeps a sync for every space, archived ones too: that is how archiving and bringing back arrive while the
@@ -58,8 +58,8 @@ function follow() {
 function heard(id: string, sync: SpaceSync) {
   const { caughtUp, view, error: refused } = sync.getSnapshot();
   // An archived space is in no list, so its own screen may never be opened to read why.
-  if (refused?.reason === ARCHIVED && refused.commandId !== told) {
-    told = refused.commandId;
+  if (refused?.reason === ARCHIVED && !told.has(refused.commandId)) {
+    told.add(refused.commandId);
     notify(`A change in ${view.name} wasn't saved. ${ARCHIVED}`);
   }
   const summary = spaces?.find((s) => s.id === id);
@@ -156,7 +156,7 @@ function clear() {
   gone = [];
   for (const off of followed.values()) off();
   followed.clear();
-  told = "";
+  told.clear();
   snapshot = makeSnapshot();
 }
 

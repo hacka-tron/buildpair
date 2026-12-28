@@ -99,6 +99,15 @@ it("says once when a change was refused because the space is archived", async ()
   expect(notify).toHaveBeenCalledWith(`A change in Life wasn't saved. ${ARCHIVED}`);
 });
 
+it("says each refused change once, also when two archived spaces each turned one down", async () => {
+  await load(space("life", { archived: true }), space("work", { archived: true }));
+  for (let round = 0; round < 3; round++) {
+    fake("life").say({ caughtUp: true, error: { commandId: "c1", reason: ARCHIVED } }, true);
+    fake("work").say({ caughtUp: true, error: { commandId: "c2", reason: ARCHIVED } }, true);
+  }
+  expect(notify).toHaveBeenCalledTimes(2);
+});
+
 it("stops listening at sign-out", async () => {
   await load(space("life"));
   resetSpaces();

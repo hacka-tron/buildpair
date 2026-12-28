@@ -242,6 +242,39 @@ describe("archiving a space", () => {
     expect(await summary(maya.client, home)).toMatchObject({ listed: false });
   });
 
+  it("comes off Discover even when the answer to putting it there was lost", async () => {
+    const { maya, home, stub } = await setup();
+    await maya.client.post(`/spaces/${home}/listing`, { on: true });
+    await maya.client.post(`/spaces/${home}/listing`, { on: false });
+    // The row is written, and then the room hears an error.
+    await runInDurableObject(stub, async (room) => {
+      const own = room as unknown as { env: typeof env };
+      const real = own.env;
+      const DB = {
+        prepare(query: string) {
+          const statement = real.DB.prepare(query);
+          if (!query.startsWith('insert into "listings"')) return statement;
+          return {
+            bind: (...values: unknown[]) => ({
+              run: async () => {
+                await statement.bind(...values).run();
+                throw new Error("answer lost");
+              },
+            }),
+          };
+        },
+      };
+      own.env = { ...real, DB: DB as unknown as D1Database };
+      try {
+        await room.setListed(true, maya.id);
+      } finally {
+        own.env = real;
+      }
+    });
+    await archive(maya.client, home);
+    expect(await listingRows(home)).toBe(0);
+  });
+
   it.each([
     { table: "listings", event: "DELETE", column: "space_id", broughtBack: false },
     { table: "listings", event: "DELETE", column: "space_id", broughtBack: true },

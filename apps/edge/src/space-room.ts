@@ -1472,6 +1472,8 @@ export class SpaceRoom extends DurableObject<Env> {
       const row = { ...content, updatedAt: new Date() };
       // Turned off while we looked things up: the queued removal after this one handles it.
       if (!this.listed()) return remove();
+      // Unknown until the answer: a lost one may have written the row, and then removing it must not be skipped.
+      this.lastListing = null;
       await db.insert(listings).values(row).onConflictDoUpdate({ target: listings.spaceId, set: row });
       this.lastListing = key;
       return true;
