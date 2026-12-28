@@ -4,7 +4,10 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-09-25",
   "compatibility_flags": ["nodejs_compat"],
-  "observability": { "enabled": true },
+  // Issues groups what fails (src/safe-error.ts decides what may be said). Both this and the source maps, which make it
+  // point to our own files, also hold for staging and production.
+  "observability": { "enabled": true, "issues": { "enabled": true } },
+  "upload_source_maps": true,
   "durable_objects": {
     "bindings": [
       { "name": "SPACE_ROOM", "class_name": "SpaceRoom" },

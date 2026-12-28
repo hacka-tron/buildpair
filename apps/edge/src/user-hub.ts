@@ -3,6 +3,7 @@ import { InboxClientMessage, type InboxMessage, type ReadPositions } from "@buil
 import type { Env } from "./env";
 import { PushBox, REMINDER_TTL_S, REQUEST_TTL_S, reminderWords } from "./push";
 import { ReminderAgenda } from "./reminders";
+import { throwSafely } from "./safe-error";
 import { closeQuietly, USER_HEADER } from "./space-room";
 import type { Keys } from "./webpush";
 
@@ -33,6 +34,10 @@ type Window = { start: number; count: number };
  * Later: phone push tokens and the Activity inbox.
  */
 export class UserHub extends DurableObject<Env> {
+  static {
+    throwSafely(UserHub);
+  }
+
   private tablesMade = false;
   private readonly push = new PushBox(this.ctx, this.env, () => this.reschedule());
   private readonly agenda = new ReminderAgenda(

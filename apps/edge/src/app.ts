@@ -32,6 +32,7 @@ import { addInvitationRoutes, endBlocked, endForLeaver } from "./invitations";
 import { keyed } from "./keyed";
 import { readSubscription } from "./push";
 import { address, type CodeDeps, requestReset, resetWithCode } from "./reset-codes";
+import { safeError } from "./safe-error";
 import { USER_HEADER } from "./space-room";
 import { signTicket, verifyTicket } from "./tickets";
 import { MAX_ENDPOINT } from "./webpush";
@@ -1832,6 +1833,7 @@ addInvitationRoutes(app, {
 });
 
 app.onError((e, c) => {
-  console.error(e);
+  // The route as it is written in the code, never the address asked for.
+  console.error(safeError(e), { method: c.req.method, route: routePath(c) });
   return c.json(err("server_error", "Something failed on our side. Try again in a moment."), 500);
 });

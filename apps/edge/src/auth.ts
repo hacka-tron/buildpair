@@ -11,6 +11,7 @@ import { eraseAccount, eraseCodes } from "./account";
 import * as schema from "./db/schema";
 import { sendEmail } from "./email";
 import { type Env, isEmailAllowed, testLogin } from "./env";
+import { LEFT_OUT, safeError } from "./safe-error";
 
 export const TEST_OTP = "424242";
 
@@ -52,6 +53,66 @@ const confirmSession = {
   },
 };
 
+/** What Better Auth says in its log on the routes used here, as far as the words are always the same. */
+const AUTH_TEXTS = new Set([
+  "",
+  "INTERNAL_SERVER_ERROR",
+  "User not found",
+  "Password not found",
+  "Invalid password",
+  "Password is too short",
+  "Password is too long",
+  "Failed to create user",
+  "Failed to create session",
+  "Failed to read session from database",
+  "Failed to delete session from database",
+  "Failed to run background task:",
+  "Failed to send the sign-up verification email",
+  "Error parsing JSON",
+]);
+/** The part of a line that is always the same, when a value or advice follows. */
+const AUTH_STARTS =
+  /^Invalid (?:origin|callbackURL|redirectURL|errorCallbackURL|newUserCallbackURL)(?=: )|^\[better-auth\] Warning: your BETTER_AUTH_SECRET (?:should be at least 32 characters long|appears low-entropy)/;
+
+/**
+ * Better Auth's own log. Its lines can carry an address, an email or a failed query's values, so only known words are
+ * kept, and an error only as safeError tells it. For other words, the stack says which line of Better Auth it was.
+ */
+function authLog(level: "debug" | "info" | "warn" | "error", ...said: unknown[]) {
+  const [message] = said;
+  const words =
+    typeof message !== "string"
+      ? undefined
+      : AUTH_TEXTS.has(message)
+        ? message
+        : AUTH_STARTS.exec(message)?.[0];
+  const thrown = said
+    .map((v) => (v && typeof v === "object" && "error" in v ? v.error : v))
+    .find((v) => v instanceof Error);
+  const line = `[Better Auth] ${words ?? ""}`.trim();
+  const print = level === "error" ? console.error : level === "warn" ? console.warn : console.log;
+  if (thrown || words === undefined) print(line, safeError(thrown ?? new Error(LEFT_OUT)));
+  else print(line);
+}
+
+/** An auth route that failed answers as Better Auth does, with its status and nothing else. */
+function answerSafely<
+  A extends { handler: (request: Request) => Promise<Response>; $context: Promise<unknown> },
+>(auth: A): A {
+  const { handler } = auth;
+  auth.handler = async (request) => {
+    // Set up wrongly: not a failed route, so app.ts answers.
+    await auth.$context;
+    try {
+      return await handler(request);
+    } catch (e) {
+      console.error("[Better Auth] A route failed", safeError(e));
+      return new Response(null, { status: 500, statusText: "Internal Server Error" });
+    }
+  };
+  return auth;
+}
+
 export function createAuth(env: Env) {
   const origins = env.APP_ORIGINS.split(",").map((o) => o.trim());
   const google =
@@ -60,7 +121,10 @@ export function createAuth(env: Env) {
       : undefined;
   const sharedCookieDomain = new URL(env.BETTER_AUTH_URL).hostname.endsWith("buildpair.app");
 
-  return betterAuth({
+  const auth = betterAuth({
+    logger: { log: authLog },
+    // Hands a route's error to answerSafely. Otherwise Better Auth prints it as it is, past the log above.
+    onAPIError: { throw: true },
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
     database: drizzleAdapter(drizzle(env.DB, { schema }), { provider: "sqlite", schema }),
@@ -161,6 +225,7 @@ export function createAuth(env: Env) {
       }),
     ],
   });
+  return answerSafely(auth);
 }
 
 export type Auth = ReturnType<typeof createAuth>;
