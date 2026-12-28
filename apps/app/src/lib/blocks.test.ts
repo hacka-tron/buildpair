@@ -31,7 +31,15 @@ vi.mock("./storage", () => ({
   },
 }));
 
-import { block, blocksSnapshot, refreshBlocks, resetBlocks, retryBlocksNow, unblock } from "./blocks";
+import {
+  block,
+  blockedPeople,
+  blocksSnapshot,
+  refreshBlocks,
+  resetBlocks,
+  retryBlocksNow,
+  unblock,
+} from "./blocks";
 
 /** A promise settled by hand. */
 function later<T>() {
@@ -285,5 +293,84 @@ describe("the blocked list kept on the device", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(api.listBlocks).toHaveBeenCalledTimes(2);
     expect([...blocksSnapshot().blocked]).toEqual(["kim"]);
+  });
+});
+
+describe("the names of the people you blocked", () => {
+  const named = (...people: [string, string][]) => ({
+    blocks: people.map(([userId, name]) => ({ userId, name })),
+  });
+  const shown = () => blockedPeople(blocksSnapshot()).map((p) => p.name);
+  beforeEach(() => {
+    vi.useFakeTimers();
+    for (const f of Object.values(api)) f.mockReset();
+    api.drawnPerson.mockReturnValue("maya");
+    saved.clear();
+    slowRead.wait = null;
+    slowRead.failWrites = "";
+    resetBlocks();
+  });
+  afterEach(() => {
+    resetBlocks();
+    vi.useRealTimers();
+  });
+
+  it("come with the list, in order, and never reach the device", async () => {
+    api.listBlocks.mockResolvedValueOnce(named(["s", "Sam"], ["j", "Jordan"]));
+    api.unblockPerson.mockResolvedValue({ ok: true });
+    await refreshBlocks();
+    expect(shown()).toEqual(["Jordan", "Sam"]);
+    await unblock("j");
+    expect(shown()).toEqual(["Sam"]);
+    expect([...saved]).toEqual([["blocks:maya", '["s"]']]);
+  });
+
+  it("go on sign-out", async () => {
+    api.listBlocks.mockResolvedValueOnce(named(["j", "Jordan"]));
+    await refreshBlocks();
+    resetBlocks();
+    expect(blocksSnapshot().names.size).toBe(0);
+    expect(shown()).toEqual([]);
+  });
+
+  it("follow a change made on another device when asked again", async () => {
+    api.listBlocks.mockResolvedValueOnce(named(["j", "Jordan"]));
+    await refreshBlocks();
+    api.listBlocks.mockResolvedValueOnce(named(["s", "Sam"]));
+    await refreshBlocks();
+    expect(shown()).toEqual(["Sam"]);
+    expect([...blocksSnapshot().names.keys()]).toEqual(["s"]);
+  });
+
+  it("stay when unblocking fails", async () => {
+    api.listBlocks.mockResolvedValueOnce(named(["j", "Jordan"]));
+    await refreshBlocks();
+    api.unblockPerson.mockRejectedValueOnce(new Error("offline"));
+    await expect(unblock("j")).rejects.toThrow("offline");
+    expect(shown()).toEqual(["Jordan"]);
+  });
+
+  it("are missing, and said to have failed, while only the kept IDs are known, then arrive by themselves", async () => {
+    saved.set("blocks:maya", JSON.stringify(["j"]));
+    api.listBlocks.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(named(["j", "Jordan"]));
+    await refreshBlocks();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(shown()).toEqual([]);
+    expect(blocksSnapshot()).toMatchObject({ loaded: true, failed: true });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(shown()).toEqual(["Jordan"]);
+    expect(blocksSnapshot().failed).toBe(false);
+  });
+
+  it("fall back to a plain word when an older server leaves one out", async () => {
+    api.listBlocks.mockResolvedValueOnce(list("j"));
+    await refreshBlocks();
+    expect(shown()).toEqual(["Someone"]);
+  });
+
+  it("count an answer without a list as failed, not as nobody blocked", async () => {
+    api.listBlocks.mockResolvedValueOnce({});
+    await refreshBlocks();
+    expect(blocksSnapshot()).toMatchObject({ loaded: false, failed: true });
   });
 });

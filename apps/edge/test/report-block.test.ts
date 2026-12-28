@@ -1,4 +1,4 @@
-import { env } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { applyEvents, emptySpace, newId } from "@buildpair/domain";
 import type { SpaceEvent } from "@buildpair/protocol";
 import { describe, expect, it } from "vitest";
@@ -349,5 +349,81 @@ describe("card 154 review: blocking again, and who can be blocked", () => {
     await sam.post(`/invites/${token}/accept`);
     // An unlisted space: asking to join is no reason for Sam to be able to block Maya.
     expect((await sam.post("/me/blocks", { userId: mayaId })).status).toBe(404);
+  });
+});
+
+describe("card 326: the people you blocked", () => {
+  type Blocks = { blocks: { userId: string; name: string }[] };
+  const listOf = async (c: Client) => ((await (await c.get("/me/blocks")).json()) as Blocks).blocks;
+
+  it("lists names to the person who blocked and to nobody else, and only they can change it", async () => {
+    const { maya, jordan, mayaId, jordanId } = await setup();
+    await maya.post("/me/blocks", { userId: jordanId });
+    const mine = [{ userId: jordanId, name: await signInName(jordan) }];
+    expect(await listOf(maya)).toEqual(mine);
+    const sam = await signIn(`sam-${newId()}@example.com`);
+    for (const other of [jordan, sam]) {
+      expect(await listOf(other)).toEqual([]);
+      // Naming the person who blocked gets nobody their list.
+      const asked = await other.get(`/me/blocks?as=${mayaId}`);
+      expect(asked.status).toBeGreaterThanOrEqual(400);
+      expect(await asked.text()).not.toContain(jordanId);
+      for (const who of [jordanId, mayaId]) await other.post(`/me/blocks/${who}/remove`);
+    }
+    expect(await listOf(maya)).toEqual(mine);
+  });
+
+  it("drops someone whose account is gone, but not while it is only being deleted", async () => {
+    const { maya, jordan, jordanId } = await setup();
+    await maya.post("/me/blocks", { userId: jordanId });
+    // This list also hides their messages, so it holds them until those are erased. A deletion can fail too.
+    await env.DB.prepare("INSERT INTO account_erasures (user_id, started_at) VALUES (?, ?)")
+      .bind(jordanId, Date.now())
+      .run();
+    expect((await listOf(maya)).map((b) => b.userId)).toEqual([jordanId]);
+    expect((await jordan.post("/api/auth/delete-user", { password: PASSWORD })).status).toBe(200);
+    expect(await listOf(maya)).toEqual([]);
+  });
+
+  it("unblocking, twice too, tells the other person nothing and brings no compliment or request back", async () => {
+    const { maya, jordan, spaceId, mayaId, jordanId } = await setup();
+    const { id: other } = (await (
+      await maya.post("/spaces", { name: "Work", purpose: "Shipping" })
+    ).json()) as { id: string };
+    const { token } = (await (await maya.post(`/spaces/${other}/invites`)).json()) as { token: string };
+    await jordan.post(`/invites/${token}/accept`);
+    expect((await jordan.post(`/people/${mayaId}/compliments`, { tag: "friendly", on: true })).status).toBe(
+      200,
+    );
+    await maya.post("/me/blocks", { userId: jordanId });
+
+    const { ticket } = (await (await jordan.post("/me/ticket")).json()) as { ticket: string };
+    const ws = (
+      await SELF.fetch(`http://localhost:8787/me/ws?ticket=${ticket}`, { headers: { upgrade: "websocket" } })
+    ).webSocket!;
+    ws.accept();
+    const heard: unknown[] = [];
+    ws.addEventListener("message", (e) => void heard.push(e.data));
+    await new Promise((r) => setTimeout(r, 200));
+    const before = heard.length;
+    const sees = async () =>
+      Promise.all(
+        [`/spaces/${spaceId}/events?after=0`, "/spaces", "/me", "/me/blocks", "/me/invitations"].map(
+          async (path) => (await jordan.get(path)).text(),
+        ),
+      );
+    const seen = await sees();
+    for (let i = 0; i < 2; i++) expect((await maya.post(`/me/blocks/${jordanId}/remove`)).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await sees()).toEqual(seen);
+    expect(heard).toHaveLength(before);
+    ws.close();
+
+    const { requests } = (await (await maya.get(`/spaces/${other}/requests`)).json()) as {
+      requests: unknown[];
+    };
+    expect(requests).toEqual([]);
+    const profile = (await (await maya.get(`/people/${mayaId}`)).json()) as { compliments: unknown[] };
+    expect(profile.compliments).toEqual([]);
   });
 });
