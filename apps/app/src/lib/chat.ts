@@ -14,7 +14,7 @@ export function raisedCell() {
 /** How close together two lines from one person must be to group under one avatar. */
 const RUN_GAP_MS = 5 * 60_000;
 
-const speech = (m: Message) => m.kind === "text" || m.kind === "sticker";
+export const speech = (m: Message) => m.kind === "text" || m.kind === "sticker";
 
 /** Whether `b` continues `a`: both plain text or stickers, from the same person, within five minutes, on one day. */
 export function runs(a: Message | undefined, b: Message | undefined): boolean {

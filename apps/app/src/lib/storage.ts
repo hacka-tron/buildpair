@@ -2,6 +2,7 @@ import { emptySpace } from "@buildpair/domain";
 import type { PersistedSpace, SpaceStorage } from "@buildpair/sync";
 import { openDatabaseSync, type SQLiteDatabase } from "expo-sqlite";
 import { BLOCKS_PREFIX, blocksKey } from "./blocks-key";
+import { PROMPT_PREFIX, promptKey } from "./compliment";
 import { REMINDERS_PREFIX, remindersKey, remindersUnsentKey } from "./reminders-key";
 import { SEEN_PREFIX, seenKey, seenUnsentKey } from "./seen-key";
 
@@ -51,10 +52,10 @@ export async function clearCopies(keep = ""): Promise<void> {
     JSON.stringify(emptySpace()),
     keep,
   );
-  // The saved list of blocked people and the reminders go with it, whoever's they were, unless they belong to the
-  // person here now. Reminders not sent yet stay, like the changes above.
+  // Keep only the current person's local data. Unsent reminders stay, like pending changes above.
   for (const [prefix, theirs] of [
     [BLOCKS_PREFIX, blocksKey(keep)],
+    [PROMPT_PREFIX, promptKey(keep)],
     [REMINDERS_PREFIX, remindersKey(keep)],
     [SEEN_PREFIX, seenKey(keep)],
   ] as const)
@@ -66,6 +67,7 @@ export async function forgetPerson(userId: string): Promise<void> {
   await database().runAsync("DELETE FROM copies WHERE user_id = ?", userId);
   for (const key of [
     blocksKey(userId),
+    promptKey(userId),
     remindersKey(userId),
     remindersUnsentKey(userId),
     seenKey(userId),
