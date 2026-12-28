@@ -108,13 +108,15 @@ describe("skipping", () => {
     expect(currentNotice()).toBeNull();
   });
 
-  it("offers no Undo for a habit, whose skip can't be taken back", () => {
+  it("shows the same Undo for a habit", () => {
     vi.useFakeTimers();
     const { sent, apply: send } = apply();
     const run = item({ kind: "habit", timesPerWeek: 3 });
     expect(skipItem(run, "2026-10-16", null, send)).toBeNull();
-    expect(sent).toHaveLength(1);
-    expect(currentNotice()).toBeNull();
+    expect(currentNotice()?.text).toBe("Skipped");
+    currentNotice()?.undo?.();
+    expect(sent.at(-1)).toEqual({ type: "item.unskip", payload: { itemId: run.id, on: "2026-10-16" } });
+    dismiss();
   });
 
   it("shows no Undo when the skip didn't happen, and says why when Undo can't", () => {

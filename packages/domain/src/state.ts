@@ -306,15 +306,13 @@ export function applyEvent(state: SpaceState, event: SpaceEvent): SpaceState {
           skipped.dueOn = nextRepeat(item.repeat, from, item.dueOn);
         }
         next.items = setKey(state.items, item.id, skipped);
-        // What Undo needs, for the one-off and repeating to-dos it is offered on.
-        if (item.kind !== "habit") {
-          const record = { from: item.dueOn, to: skipped.dueOn, line: event.commandId };
-          next.skippedFrom = setKey(
-            state.skippedFrom,
-            item.id,
-            setKey(state.skippedFrom[item.id], event.payload.on, record),
-          );
-        }
+        // What Undo needs. A habit has no date, so both dates are null.
+        const record = { from: item.dueOn, to: skipped.dueOn, line: event.commandId };
+        next.skippedFrom = setKey(
+          state.skippedFrom,
+          item.id,
+          setKey(state.skippedFrom[item.id], event.payload.on, record),
+        );
         tidyRepeating(next, item.id, event.at);
       }
       break;
@@ -475,21 +473,23 @@ const narrow = <T>(
 /**
  * A repeating to-do is read only for its recent tick and skip days (is it done or skipped today, when did it
  * last finish, Undo of today's tick or skip). Older days go, with the records that belong to them. Habits keep
- * their ticks for the week and the streak, and one-off to-dos hold a single one. Changes `s` in place; it is the
+ * their ticks and skips for the week, the streak and the month, and only what Undo of a skip needs is dropped
+ * after the same time. One-off to-dos hold a single tick. Changes `s` in place; it is the
  * fresh copy `applyEvent` is building. `at` is the time of the event being applied.
  */
 function tidyRepeating(s: SpaceState, id: string, at: string): void {
   const item = s.items[id];
-  if (!item || item.kind === "habit" || !item.repeat) return;
+  if (!item || (item.kind !== "habit" && !item.repeat)) return;
   const from = keepFrom(at);
   const recent = (days: string[]) => days.filter((d, i) => d >= from || i >= days.length - 2);
-  const doneOn = recent(item.doneOn);
   const skippedOn = recent(item.skippedOn);
+  s.skippedFrom = narrow(s.skippedFrom, id, (d) => skippedOn.includes(d));
+  if (item.kind === "habit") return;
+  const doneOn = recent(item.doneOn);
   if (doneOn.length !== item.doneOn.length || skippedOn.length !== item.skippedOn.length)
     s.items = setKey(s.items, id, { ...item, doneOn, skippedOn });
   s.rolledFrom = narrow(s.rolledFrom, id, (d) => doneOn.includes(d));
   s.tickLines = narrow(s.tickLines, id, (d) => d === "wont" || doneOn.includes(d));
-  s.skippedFrom = narrow(s.skippedFrom, id, (d) => skippedOn.includes(d));
 }
 
 /** Items left the space: nothing reads their records. */

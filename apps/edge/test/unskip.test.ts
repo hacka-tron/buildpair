@@ -1,5 +1,5 @@
 import { SELF } from "cloudflare:test";
-import { newId } from "@buildpair/domain";
+import { applyEvents, emptySpace, newId } from "@buildpair/domain";
 import { MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, type SpaceEvent } from "@buildpair/protocol";
 import { describe, expect, it } from "vitest";
 import { type Client, command, join, openSocket, signIn } from "./helpers";
@@ -82,6 +82,32 @@ describe("undoing a skip in a space", () => {
     );
     const late = await run(maya, id, command({ type: "item.unskip", payload: { itemId, on: "2026-10-12" } }));
     expect(late.results[0]?.ok).toBe(false);
+  });
+
+  it("undoes a habit's skip for everyone, once, when two devices ask, and never for someone else", async () => {
+    const { maya, jordan, id } = await setup();
+    const itemId = newId();
+    const undo = () => command({ type: "item.unskip", payload: { itemId, on: "2026-10-12" } });
+    await run(
+      maya,
+      id,
+      command({
+        type: "item.create",
+        payload: { itemId, kind: "habit", title: "Run", timesPerWeek: 3 },
+      }),
+      command({ type: "item.skip", payload: { itemId, on: "2026-10-11", reason: "rain" } }),
+      command({ type: "item.skip", payload: { itemId, on: "2026-10-12", reason: "tired" } }),
+    );
+    expect((await run(jordan, id, undo())).results[0]?.ok).toBe(false);
+    const both = await Promise.all([run(maya, id, undo()), run(maya, id, undo())]);
+    expect(both.map((r) => r.results[0]?.ok)).toEqual([true, true]);
+    for (const who of [maya, jordan]) {
+      const log = await events(who, id);
+      expect(log.filter((e) => e.type === "item.unskipped")).toHaveLength(1);
+      const s = applyEvents(emptySpace(), log);
+      expect(s.items[itemId]?.skippedOn).toEqual(["2026-10-11"]);
+      expect(s.messages.filter((m) => m.kind === "skip").map((m) => m.body)).toEqual(["rain"]);
+    }
   });
 
   it("never sends a private item's skip or undo to anyone else, live or after the fact", async () => {
