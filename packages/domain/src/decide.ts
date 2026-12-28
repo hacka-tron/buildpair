@@ -295,7 +295,9 @@ export function decide(state: SpaceState, command: Command, actorId: UserId): De
       if (!record) return reject("That skip is too old to take back.");
       // Only while the item is as the skip left it; otherwise the old date could undo someone's later change.
       if (item.status !== "open" || item.dueOn !== record.to)
-        return reject("This to-do has changed since you skipped it, so the skip can't be taken back.");
+        return reject(
+          `This ${item.kind === "habit" ? "habit" : "to-do"} has changed since you skipped it, so the skip can't be taken back.`,
+        );
       const line = state.messages.find(
         (m) => m.id === record.line && m.kind === "skip" && m.authorId === actorId && m.itemId === item.id,
       );

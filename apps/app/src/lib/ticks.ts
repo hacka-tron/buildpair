@@ -202,8 +202,6 @@ export function skipItem(
 ): string | null {
   const problem = apply({ type: "item.skip", payload: { itemId: item.id, on: today, reason } });
   if (problem) return problem;
-  // Habits keep no record of a skip, so there is nothing to take back.
-  if (item.kind === "habit") return null;
   notify("Skipped", () => {
     const refused = apply({ type: "item.unskip", payload: { itemId: item.id, on: today } });
     if (refused) notify(refused);
