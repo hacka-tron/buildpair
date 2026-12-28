@@ -62,11 +62,96 @@
         flex: 1;
       }
     </style>
+    <style>
+      #load-error {
+        position: fixed;
+        inset: 0;
+        align-content: center;
+        text-align: center;
+        font: 1rem "Schibsted Grotesk", sans-serif;
+        background: #fff;
+        color: #151a26;
+      }
+      #load-error button {
+        font: inherit;
+        font-weight: 700;
+        padding: 12px 24px;
+        border: 0;
+        border-radius: 12px;
+        background: #1c34b8;
+        color: #fff;
+        cursor: pointer;
+      }
+      @media (prefers-color-scheme: dark) {
+        #load-error {
+          background: #000;
+          color: #f2f4f8;
+        }
+        #load-error button {
+          background: #3346da;
+        }
+      }
+    </style>
   </head>
 
   <body>
     <noscript> You need to enable JavaScript to run this app. </noscript>
     <!-- The root element for your Expo app. -->
     <div id="root"></div>
+    <div id="load-error" role="alert" hidden>
+      <p>Buildpair couldn’t load.</p>
+      <button type="button">Try again</button>
+    </div>
+    <script>
+      // After a release a script can be missing, for a moment or for good: the page is from one version and the
+      // scripts from another. That also happens in a tab left open, on the first visit to a screen, as each
+      // screen is its own script. The page then loads itself again, at most three times in a minute.
+      (() => {
+        const key = "buildpair-reloads";
+        const root = document.getElementById("root");
+        const message = document.getElementById("load-error");
+        let started = false;
+        let handled = false;
+
+        function failed(event) {
+          // A missing script fires on its element. A page in place of a script throws on window.
+          const missing = event.target instanceof HTMLScriptElement;
+          const url = missing ? event.target.src : event.filename;
+          if (handled || !url?.startsWith(`${location.origin}/_expo/`)) return;
+          // Once the app runs, an error it throws is not a loading problem.
+          if (started && !missing) return;
+          handled = true;
+          try {
+            const last = JSON.parse(sessionStorage.getItem(key)) ?? { tries: 0, at: 0 };
+            const tries = Date.now() - last.at < 60_000 ? last.tries : 0;
+            if (tries < 3) {
+              sessionStorage.setItem(key, JSON.stringify({ tries: tries + 1, at: Date.now() }));
+              setTimeout(() => location.reload(), 1000 * 2 ** tries);
+              return;
+            }
+          } catch {
+            // Storage may be blocked. Without a count, only the button loads again.
+          }
+          message.hidden = false;
+        }
+
+        message.querySelector("button").onclick = () => {
+          try {
+            sessionStorage.removeItem(key);
+          } catch {
+            // As above.
+          }
+          location.reload();
+        };
+        window.addEventListener("error", failed, true);
+        // Expo shows a spinner before the first screen's script arrives, so wait for words.
+        const observer = new MutationObserver(() => {
+          if (!root.textContent.trim()) return;
+          started = true;
+          observer.disconnect();
+        });
+        observer.observe(root, { childList: true, subtree: true });
+      })();
+    </script>
   </body>
 </html>
