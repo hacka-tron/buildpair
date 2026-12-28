@@ -3,6 +3,7 @@ import type { Item } from "@buildpair/protocol";
 import { describe, expect, it } from "vitest";
 import type { SpaceSummary } from "./api";
 import { plusDays, upcoming } from "./upcoming";
+import { dropDay, moveDate } from "./upcoming-move";
 
 const ID = (n: number) => `01JZ8Q2V9W3X4Y5Z6A7B8C9D${String(n).padStart(2, "0")}`;
 const item = (n: number, p: Partial<Item>): Item => ({
@@ -74,5 +75,47 @@ describe("upcoming", () => {
     expect(listed({ status: "wont" })).toEqual([]);
     // Not on this device: hidden, as Today hides it.
     expect(listed(null)).toEqual([]);
+  });
+});
+
+describe("moving in Upcoming", () => {
+  const list = { left: 0, right: 500, top: 10, bottom: 100 };
+  const days = [
+    { date: "2026-12-29", box: { left: 20, right: 480, top: 0, bottom: 40 } },
+    { date: "2026-12-30", box: { left: 20, right: 480, top: 50, bottom: 120 } },
+  ];
+  const from = "2026-12-28";
+  it("hits visible days, excluding gaps, clipped parts, margins and the source day", () => {
+    const at = (x: number, y: number) => dropDay(x, y, list, days, from);
+    expect(at(20, 10)).toBe("2026-12-29");
+    expect(at(200, 50)).toBe("2026-12-30");
+    expect(at(200, 40)).toBeNull();
+    expect(at(200, 9)).toBeNull();
+    expect(at(200, 100)).toBeNull();
+    expect(at(480, 60)).toBeNull();
+    expect(dropDay(200, 60, list, days, "2026-12-30")).toBeNull();
+  });
+
+  it("moves an overdue repeating to-do and back without writing its time or other fields", () => {
+    const repeat = { kind: "days", every: 2 } as const;
+    const todo = item(1, { dueOn: from, dueTime: "09:30", repeat });
+    const to = "2026-12-30";
+    expect(moveDate(todo, "me", to)).toEqual({
+      change: { type: "item.edit", payload: { itemId: todo.id, dueOn: to, repeat } },
+      undo: { type: "item.edit", payload: { itemId: todo.id, dueOn: from, repeat } },
+    });
+    expect(moveDate(todo, "me", from)).toBeNull();
+    expect(moveDate(todo, "me", null)).toBeNull();
+  });
+
+  it("moves your open dated goals and steps, never habits or someone else's rows", () => {
+    const goal = item(1, { kind: "goal", dueOn: from });
+    const move = (props: Partial<Item>) => moveDate({ ...goal, ...props }, "me", "2026-12-30");
+    expect(move({})?.change.payload).toEqual({ itemId: goal.id, dueOn: "2026-12-30" });
+    expect(move({ kind: "todo", parentId: ID(2) })).not.toBeNull();
+    expect(move({ kind: "habit" })).toBeNull();
+    expect(move({ status: "done" })).toBeNull();
+    expect(move({ ownerId: "other" })).toBeNull();
+    expect(move({ dueOn: null })).toBeNull();
   });
 });

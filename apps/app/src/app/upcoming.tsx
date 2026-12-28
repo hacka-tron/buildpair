@@ -7,6 +7,7 @@ import { BackLink, ItemRow } from "../components/kit";
 import { PageHeader, pageStyle, Shell, useWide } from "../components/shell";
 import { Text } from "../components/text";
 import { ErrorText } from "../components/ui";
+import { useUpcomingMove, weekday } from "../components/upcoming-move";
 import { authClient } from "../lib/auth";
 import { localToday } from "../lib/format";
 import { applyChange, useSpaces } from "../lib/spaces";
@@ -43,6 +44,7 @@ export default function Upcoming() {
   const hidden = useHidden();
   const [problem, setProblem] = useState("");
   const { days, habits } = upcoming(spaces ?? [], views, userId, today);
+  const move = useUpcomingMove(wide, days, userId, hidden, today);
   const tomorrow = days[1]?.date ?? "";
   const shown = (entries: DayEntry[]) => entries.filter((e) => !hidden.has(e.item.id));
   const late = shown(days[0]?.entries.filter((e) => e.late) ?? []);
@@ -55,27 +57,29 @@ export default function Upcoming() {
     onDelete: () => deleteItem(item, views[spaceId]?.items, userId, (c) => applyChange(spaceId, userId, c)),
   });
 
-  const row = (e: DayEntry) => (
-    <ItemRow
-      key={e.item.id}
-      item={e.item}
-      today={today}
-      quietToday
-      meta={e.spaceName}
-      swipe={swipeFor(e.item, e.spaceId)}
-      onOpen={() =>
-        router.push({
-          pathname: "/spaces/[id]",
-          params: { id: e.spaceId, item: e.item.parentId ?? e.item.id },
-        })
-      }
-      onToggle={() => setProblem(toggle(e.item, today, (c) => applyChange(e.spaceId, userId, c)) ?? "")}
-    />
-  );
+  const row = (e: DayEntry) =>
+    move.row(
+      e,
+      <ItemRow
+        key={e.item.id}
+        item={e.item}
+        today={today}
+        quietToday
+        meta={e.spaceName}
+        swipe={swipeFor(e.item, e.spaceId)}
+        onOpen={() =>
+          router.push({
+            pathname: "/spaces/[id]",
+            params: { id: e.spaceId, item: e.item.parentId ?? e.item.id },
+          })
+        }
+        onToggle={() => setProblem(toggle(e.item, today, (c) => applyChange(e.spaceId, userId, c)) ?? "")}
+      />,
+    );
 
   return (
     <Shell active="upcoming" tabs={!wide ? false : undefined}>
-      <ScrollView contentContainerStyle={pageStyle(wide, 80)}>
+      <ScrollView ref={move.scroll} contentContainerStyle={pageStyle(wide, 80)}>
         {!wide ? <BackLink /> : null}
         <PageHeader title="Upcoming" sub="The next seven days, across your spaces" />
         <ErrorText>{error || problem}</ErrorText>
@@ -100,35 +104,64 @@ export default function Upcoming() {
           </View>
         ) : null}
 
-        {days.map((d) => {
+        {days.map((d, i) => {
+          const target = move.target === d.date;
           const entries = shown(d.entries.filter((e) => !e.late));
           const title = dayTitle(d.date, today, tomorrow);
           return (
             <View
               key={d.date}
-              style={{
-                marginTop: space.lg,
-                paddingTop: space.sm,
-                borderTopWidth: 1,
-                borderColor: colors.line,
-              }}
+              {...({ dataSet: { day: d.date } } as object)}
+              style={
+                target
+                  ? {
+                      marginTop: space.lg,
+                      marginHorizontal: -14,
+                      paddingHorizontal: 14,
+                      paddingVertical: 10,
+                      borderWidth: 2,
+                      borderColor: colors.outline,
+                      borderRadius: 14,
+                      backgroundColor: colors.tint,
+                    }
+                  : {
+                      marginTop: space.lg,
+                      paddingTop: space.sm,
+                      borderTopWidth: days[i - 1]?.date === move.target ? 0 : 1,
+                      borderColor: colors.line,
+                    }
+              }
             >
               <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.sm }}>
                 <Text
                   style={{
-                    fontSize: 15,
+                    fontSize: target ? 17 : 15,
+                    lineHeight: target ? 24 : undefined,
                     fontWeight: "700",
-                    color: d.date === today ? colors.deep : colors.ink,
+                    color: !target && d.date === today ? colors.deep : colors.ink,
                   }}
                 >
                   {title}
                 </Text>
-                {entries.length ? (
+                {target ? null : entries.length ? (
                   <Text style={{ fontSize: 12, color: colors.faint }}>{entries.length}</Text>
                 ) : (
                   <Text style={{ fontSize: 13, color: colors.faint }}>Nothing planned</Text>
                 )}
               </View>
+              {target ? (
+                <Text
+                  style={{
+                    fontSize: 14,
+                    lineHeight: 20,
+                    color: colors.noteInk,
+                    paddingTop: 4,
+                    paddingBottom: 62,
+                  }}
+                >
+                  Let go to move it to {weekday(d.date)}
+                </Text>
+              ) : null}
               {entries.map((e) => row(e))}
             </View>
           );
@@ -158,6 +191,7 @@ export default function Upcoming() {
           </View>
         ) : null}
       </ScrollView>
+      {move.overlay}
     </Shell>
   );
 }
