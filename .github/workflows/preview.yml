@@ -73,7 +73,10 @@ jobs:
           EXPO_PUBLIC_API_URL: ${{ steps.api.outputs.url }}
 
       - name: Smoke test
-        run: curl --fail --silent "${{ steps.api.outputs.url }}/health"
+        run: |
+          for i in 1 2 3 4 5; do curl --fail --silent "${{ steps.api.outputs.url }}/health" && exit 0; sleep 5; done
+          echo "Preview API health check failed after 5 attempts."
+          exit 1
 
       - name: Comment the preview links
         uses: marocchino/sticky-pull-request-comment@v4
