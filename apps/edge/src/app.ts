@@ -228,14 +228,7 @@ async function passwordRefusal(
     const device = (await readDevice(c, email))?.id;
     key = device ? `device:${device}` : `account:${await keyed(env, "email", email)}`;
   }
-  let wait: number | undefined;
-  for (let i = 0; i < 2 && wait === undefined; i++) {
-    try {
-      wait = await env.USER_HUB.get(env.USER_HUB.idFromName(`signin:${key}`)).attempt();
-    } catch {
-      console.error("Counting a password try failed");
-    }
-  }
+  const wait = await countTry(env, "password", key);
   if (wait === undefined)
     return c.json(
       {
@@ -251,6 +244,38 @@ async function passwordRefusal(
   c.header("retry-after", String(Math.ceil(wait / 1000)));
   return c.json({ ...err("TOO_MANY_PASSWORD_TRIES", message), message }, 429);
 }
+
+/** Counts one try on the counter of that key, asking a second time if it fails. How long to wait in ms, 0 to go ahead, undefined when it can't be reached. */
+async function countTry(env: Env, what: "password" | "reset", key: string): Promise<number | undefined> {
+  const name = `${what === "reset" ? "reset" : "signin"}:${key}`;
+  for (let i = 0; i < 2; i++) {
+    try {
+      return await env.USER_HUB.get(env.USER_HUB.idFromName(name)).attempt(what);
+    } catch {
+      console.error(what === "reset" ? "Counting a reset code failed" : "Counting a password try failed");
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Limits the reset codes one account can be sent: 10 in 24 hours (RESET_LIMIT), whatever addresses they are asked
+ * from. The keys work as for sign-in tries: a device that has signed in to this account before counts apart, so a
+ * stranger using up the shared count doesn't stop the owner's own devices. Counted before the account is looked up,
+ * so an address with no account gets the same answers. Asking is refused, codes already sent keep working. If the
+ * counter can't be reached it throws, and asking is answered as any other failure (no code goes out uncounted).
+ */
+async function resetRefusal(c: Context<App>, email: string): Promise<Response | null> {
+  const device = (await readDevice(c, email))?.id;
+  const key = device ? `device:${device}` : `account:${await keyed(c.env, "email", email)}`;
+  const wait = await countTry(c.env, "reset", key);
+  if (wait === undefined) throw new Error("not counted");
+  if (wait <= 0) return null;
+  const hours = Math.ceil(wait / 3_600_000);
+  const message = `Too many reset codes were asked for with this email. Wait ${hours} ${hours === 1 ? "hour" : "hours"}, then try again${device ? "" : ", or ask on a device where you've signed in before"}.`;
+  c.header("retry-after", String(Math.ceil(wait / 1000)));
+  return c.json({ ...err("TOO_MANY_RESET_CODES", message), message }, 429);
+}
 const TRY_AGAIN = "We couldn't check your tries just now. Wait a minute, then try again.";
 
 // A device cookie (OWASP, "Slow Down Online Guessing Attacks with Device Cookies"): a signed cookie that shows this
@@ -262,8 +287,9 @@ const TRY_AGAIN = "We couldn't check your tries just now. Wait a minute, then tr
 // cookies with that start, stores it and sends it back. A missing, forged, expired or other account's cookie is ignored.
 //
 // What it does not cover: a new device has no cookie, so its owner there can be held off for as long as someone
-// keeps guessing at the account. A reset by email usually gets them in: it isn't counted here, and it gives the
-// device a cookie with a new id, so the shared counter doesn't apply to it.
+// keeps guessing at the account. A reset by email usually gets them in: it has its own count (resetRefusal), and it
+// gives the device a cookie with a new id, so the shared counter doesn't apply to it. Someone who also uses up the
+// shared count of reset codes can hold a new device off for that day, and for longer if they keep at it (the owner's choice, 2026-12-29).
 // Someone who once had the password can keep cookies from then, and each one has its own 10 tries.
 const DEVICE_DAYS = 90;
 const deviceName = (emailKey: string) => `better-auth.device_${emailKey.slice(0, 12)}`;
@@ -339,6 +365,7 @@ const jsonBody = (c: { req: { raw: Request } }): Promise<Record<string, unknown>
 // of the routes that ask for one (two) and use one, and the plugin's own versions are switched off in auth.ts.
 const resetDeps: CodeDeps = {
   keyed,
+  resetRefusal,
   cookie: (env) => ({
     path: "/",
     httpOnly: true,

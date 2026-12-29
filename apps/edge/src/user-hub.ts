@@ -31,9 +31,14 @@ export const MESSAGE_WINDOW_MS = 10_000;
 /** Password tries one counter allows in its window (see `attempt`): 10 in 10 minutes. */
 export const GUESS_LIMIT = 10;
 export const GUESS_WINDOW_MS = 10 * 60_000;
+/** Password reset codes one counter allows in its window: 10 in 24 hours (owner, 2026-12-29). */
+export const RESET_LIMIT = 10;
+export const RESET_WINDOW_MS = 24 * 60 * 60_000;
 
 /** Kept on the socket (`serializeAttachment`) so a hibernating hub still remembers it. */
 type Window = { start: number; count: number };
+/** What a counter keeps. `ms` is the length of its window, missing on one written before there were two lengths. */
+type Counted = Window & { ms?: number };
 
 /**
  * One instance per person. Each of their devices keeps one hibernatable socket here; spaces poke it
@@ -111,30 +116,32 @@ export class UserHub extends DurableObject<Env> {
   }
 
   /**
-   * Counts one password try for the instance named `signin:<key>` (never a person's hub, whose name is their id)
-   * and says how long to wait, in milliseconds, or 0 when the try may go ahead. Exact, because this object runs
-   * one call at a time and the count is written without waiting. The window starts at the first try and ends
-   * GUESS_WINDOW_MS later, so tries can't outrun it by being spread over many addresses or sent all at once.
+   * Counts one password try for the instance named `signin:<key>`, or one request for a reset code for the one named
+   * `reset:<key>` (never a person's hub, whose name is their id), and says how long to wait, in milliseconds, or 0
+   * when it may go ahead. An instance only ever counts one of the two. Exact, because this object runs
+   * one call at a time and the count is written without waiting. The window starts at the first try and has a fixed
+   * length, so tries can't outrun it by being spread over many addresses or sent all at once.
    * Tries over the limit are not counted again. An alarm at the end of the window erases everything here.
    */
-  async attempt(): Promise<number> {
+  async attempt(what: "password" | "reset" = "password"): Promise<number> {
+    const [limit, ms] = what === "reset" ? [RESET_LIMIT, RESET_WINDOW_MS] : [GUESS_LIMIT, GUESS_WINDOW_MS];
     const now = Date.now();
     const kv = this.ctx.storage.kv;
-    let win = kv.get<Window>("w");
+    let win = kv.get<Counted>("w");
     // A clock that went backwards starts a new window too.
-    const fresh = !win || now < win.start || now - win.start >= GUESS_WINDOW_MS;
-    if (!win || fresh) win = { start: now, count: 0 };
-    if (win.count >= GUESS_LIMIT) return win.start + GUESS_WINDOW_MS - now;
+    const fresh = !win || now < win.start || now - win.start >= ms;
+    if (!win || fresh) win = { start: now, count: 0, ms };
+    if (win.count >= limit) return win.start + ms - now;
     win.count++;
     kv.put("w", win);
     // After the write, so nothing else runs between reading the count and saving it.
-    if (fresh) await this.ctx.storage.setAlarm(now + GUESS_WINDOW_MS);
+    if (fresh) await this.ctx.storage.setAlarm(now + ms);
     return 0;
   }
 
   /** The two uses never meet: only a counter has a window, and only a person's hub has reminders. */
   override async alarm(): Promise<void> {
-    const win = this.ctx.storage.kv.get<Window>("w");
+    const win = this.ctx.storage.kv.get<Counted>("w");
     if (!win) {
       // A hub that holds reminders is a person's, so its newer tables are made now if nobody has connected since.
       if (this.agenda.ready()) this.tables();
@@ -144,8 +151,9 @@ export class UserHub extends DurableObject<Env> {
       await this.push.run();
       return this.reschedule();
     }
-    const left = win.start + GUESS_WINDOW_MS - Date.now();
-    if (left > 0 && left <= GUESS_WINDOW_MS) await this.ctx.storage.setAlarm(Date.now() + left);
+    const ms = win.ms ?? GUESS_WINDOW_MS;
+    const left = win.start + ms - Date.now();
+    if (left > 0 && left <= ms) await this.ctx.storage.setAlarm(Date.now() + left);
     else await this.ctx.storage.deleteAll();
   }
 

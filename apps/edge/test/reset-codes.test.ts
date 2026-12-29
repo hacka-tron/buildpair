@@ -1,4 +1,4 @@
-import { env, SELF } from "cloudflare:test";
+import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
@@ -247,6 +247,7 @@ describe("a reset code belongs to the device that asked for it", () => {
     await signIn(to);
     const owner = await ask(to);
     for (let i = 0; i < 12; i++) await ask(to);
+    expect((await ask(to)).res.status).toBe(429);
     expect((await reset(to, TEST_OTP, owner.cookie)).status).toBe(200);
   });
 
@@ -544,5 +545,164 @@ describe("sessions after a reset", () => {
     expect(out).not.toContain("D1_ERROR");
     expect(out).not.toContain(to.toLowerCase());
     expect((await signInWith(to, FRESH)).status).toBe(200);
+  });
+});
+
+describe("at most ten reset codes a day for one account", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const DAY = 24 * 60 * 60_000;
+  const deviceOf = (cookies: string) =>
+    cookies.split("; ").find((c) => c.startsWith("better-auth.device_")) ?? "";
+  const statuses = async (to: string, times: number, cookie = "") => {
+    const seen: number[] = [];
+    for (let i = 0; i < times; i++) seen.push((await ask(to, cookie)).res.status);
+    return seen;
+  };
+  const ten = Array(10).fill(200);
+  /** Asks inside the test's own Worker, so the emails and the counters' names can be seen. */
+  const askHere = (to: string, overrides: Partial<typeof env> = {}, path = ASK_PATH, extra = {}) =>
+    asApp(path, { email: to, ...extra }, { origin: ORIGIN }, overrides);
+
+  it("refuses the eleventh, in words, from any address, and sends ten emails", async () => {
+    const to = address();
+    await signIn(to);
+    const sent = vi.spyOn(email, "sendEmail");
+    const answers: Response[] = [];
+    // Both routes that ask for a reset code, and every spelling of the address, share the count.
+    for (let i = 0; i < 12; i++)
+      answers.push(
+        i % 2
+          ? await askHere(to.toUpperCase())
+          : await askHere(` ${to} `, {}, "/api/auth/email-otp/send-verification-otp", {
+              type: "forget-password",
+            }),
+      );
+    expect(answers.map((r) => r.status)).toEqual([...ten, 429, 429]);
+    expect(sent).toHaveBeenCalledTimes(10);
+    const last = answers[11] as Response;
+    expect(await last.json()).toMatchObject({
+      code: "TOO_MANY_RESET_CODES",
+      message:
+        "Too many reset codes were asked for with this email. Wait 24 hours, then try again, or ask on a device where you've signed in before.",
+    });
+    expect(Number(last.headers.get("retry-after"))).toBeGreaterThan(86_000);
+    // No request opened, so nothing pretends a code is coming.
+    expect(resetCookie(last)).toBe("");
+  });
+
+  it("lets ten of many sent at the same moment through", async () => {
+    const to = address();
+    const answers = await Promise.all(Array.from({ length: 25 }, () => ask(to)));
+    expect(answers.filter((a) => a.res.status === 200)).toHaveLength(10);
+    expect(answers.filter((a) => a.res.status === 429)).toHaveLength(15);
+  });
+
+  it("answers the same for an address with no account", async () => {
+    const known = address();
+    const unknown = address();
+    await signIn(known);
+    expect(await statuses(known, 11)).toEqual([...ten, 429]);
+    expect(await statuses(unknown, 11)).toEqual([...ten, 429]);
+    const [a, b] = [(await ask(known)).res, (await ask(unknown)).res];
+    expect(await b.text()).toBe(await a.text());
+  });
+
+  it("counts a device that signed in before apart, both ways", async () => {
+    const to = address();
+    const device = deviceOf((await signIn(to)).cookie);
+    expect(device).not.toBe("");
+    expect(await statuses(to, 11)).toEqual([...ten, 429]);
+    // The owner's device still gets its codes, and one of them works.
+    const { res, cookie } = await ask(to, device);
+    expect(res.status).toBe(200);
+    // It has a limit of its own, and says so without pointing to another device.
+    expect(await statuses(to, 10, device)).toEqual([...Array(9).fill(200), 429]);
+    const over = (await ask(to, device)).res;
+    expect(((await over.json()) as { message: string }).message).toMatch(/Wait 24 hours, then try again\.$/);
+    expect((await reset(to, TEST_OTP, cookie)).status).toBe(200);
+    // And using that up takes nothing from the shared count.
+    const other = address();
+    const theirs = deviceOf((await signIn(other)).cookie);
+    expect(await statuses(other, 11, theirs)).toEqual([...ten, 429]);
+    expect((await ask(other)).res.status).toBe(200);
+  });
+
+  it("does not count apart with a forged cookie or another account's", async () => {
+    const to = address();
+    const real = deviceOf((await signIn(to)).cookie);
+    const other = deviceOf((await signIn(address())).cookie);
+    await statuses(to, 10);
+    const name = real.split("=")[0];
+    for (const bad of [
+      `${name}=${other.split("=")[1]}`,
+      `${name}=${"a".repeat(32)}.${Math.floor(Date.now() / 1000) + 999}.${"b".repeat(32)}`,
+      other,
+    ])
+      expect((await ask(to, bad)).res.status).toBe(429);
+  });
+
+  it("leaves signing in alone, and signing in leaves it alone", async () => {
+    const to = address();
+    await signIn(to);
+    await statuses(to, 11);
+    expect((await signInWith(to, PASSWORD)).status).toBe(200);
+    const guessed = address();
+    for (let i = 0; i < 11; i++) await signInWith(guessed, WRONG);
+    expect((await ask(guessed)).res.status).toBe(200);
+  });
+
+  it("starts again after a day, names no email, and leaves nothing stored", async () => {
+    const to = address();
+    const names: string[] = [];
+    const hubs = {
+      idFromName: (name: string) => {
+        names.push(name);
+        return env.USER_HUB.idFromName(name);
+      },
+      get: (id: DurableObjectId) => env.USER_HUB.get(id),
+    } as unknown as typeof env.USER_HUB;
+    for (let i = 0; i < 11; i++) await askHere(to, { USER_HUB: hubs });
+    expect(new Set(names).size).toBe(1);
+    expect(names[0]).toMatch(/^reset:account:[0-9a-f]{32}$/);
+    const stub = env.USER_HUB.get(env.USER_HUB.idFromName(names[0] as string));
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // Long after a password counter would have ended, and an early alarm changes nothing.
+      vi.setSystemTime(start + DAY - 60_000);
+      expect(await runDurableObjectAlarm(stub)).toBe(true);
+      const late = await askHere(to);
+      expect(late.status).toBe(429);
+      expect(((await late.json()) as { message: string }).message).toContain("Wait 1 hour, then");
+      vi.setSystemTime(start + DAY + 1000);
+      expect(await runDurableObjectAlarm(stub)).toBe(true);
+      const left = await runInDurableObject(stub, async (_hub, state) => [
+        [...state.storage.kv.list()].length,
+        await state.storage.getAlarm(),
+      ]);
+      expect(left).toEqual([0, null]);
+      expect((await askHere(to)).status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends nothing when the counter can't be reached, and says to try again", async () => {
+    const to = address();
+    await signIn(to);
+    const sent = vi.spyOn(email, "sendEmail");
+    const out = logged();
+    const down = {
+      idFromName: (name: string) => env.USER_HUB.idFromName(name),
+      get: () => {
+        throw new Error(`down for ${to}`);
+      },
+    } as unknown as typeof env.USER_HUB;
+    const res = await askHere(to, { USER_HUB: down });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ message: expect.stringContaining("try again") });
+    expect(sent).not.toHaveBeenCalled();
+    expect(out()).not.toContain(to);
   });
 });
