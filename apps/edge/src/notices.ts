@@ -295,7 +295,6 @@ export class Notices {
   async fresh(job: NewsJob, now: number): Promise<PushMessage | null> {
     const userId = this.person()?.user_id;
     if (!userId || !this.ready()) return null;
-    const told = await this.news().recheck(job.rows, now);
     const held = (job.held ?? []).filter((h) => this.may("requests", h.s, now) === "now");
     let tell: Waiting[] = [];
     if (held.length) {
@@ -305,6 +304,9 @@ export class Notices {
         return still ? [{ ...still, n: Math.min(h.n, still.n) }] : [];
       });
     }
+    // The rooms last, so what they say is the newest, and then what may have changed while anything was asked.
+    const told = await this.news().recheck(job.rows, now);
+    tell = tell.filter((t) => this.may("requests", t.spaceId, Date.now()) === "now");
     if (!tell.length && !told.length) return null;
     return awayMessage(tell, told);
   }

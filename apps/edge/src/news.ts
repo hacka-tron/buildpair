@@ -398,18 +398,14 @@ export class News {
 
   /**
    * A notification of news is about to be sent (again): what of it is still true now, worded anew by each room. Only
-   * rows that may be told now, are still unread, and still have a line or reaction this person may see that they were
-   * not told before. Throws when D1 or a room can't be asked, so the try is made again later.
+   * rows that may be told now, are still unread, were not told further since, and still have a line or reaction this
+   * person may see that they were not told before. That is looked at again once every room has answered, since any of
+   * it can change meanwhile. Throws when D1 or a room can't be asked, so the try is made again later.
    */
   async recheck(refs: NewsRef[], now: number): Promise<Gathered[]> {
     const userId = this.person()?.user_id;
     if (!userId || !this.ready()) return [];
-    const open = refs.flatMap((ref) => {
-      const row = this.row(ref.s, ref.k);
-      if (!row || this.may(ref.k, ref.s, now) !== "now") return [];
-      const from = Math.max(row.since, this.readTo(ref.s, ref.k));
-      return from >= ref.to ? [] : [{ ref, row, from }];
-    });
+    const open = refs.flatMap((ref) => this.standing(ref, now) ?? []);
     if (!open.length) return [];
     const blocked = await this.blocked(userId);
     const out: Gathered[] = [];
@@ -422,7 +418,24 @@ export class News {
       }),
     );
     // In the order they were queued, so the summary reads the same.
-    return refs.flatMap((ref) => out.filter((g) => g.row.space_id === ref.s && g.row.kind === ref.k));
+    return refs.flatMap((ref) => {
+      const still = this.standing(ref, Date.now());
+      return out.filter(
+        (g) =>
+          g.row.space_id === ref.s && g.row.kind === ref.k && still && (g.words.last ?? g.to) > still.from,
+      );
+    });
+  }
+
+  /**
+   * Whether what a waiting notification is about may still be told, and from which position it counts. Not when a
+   * newer one told further, which this one would cover, or tell a second time.
+   */
+  private standing(ref: NewsRef, now: number) {
+    const row = this.row(ref.s, ref.k);
+    if (!row || row.told_to > ref.to || this.may(ref.k, ref.s, now) !== "now") return null;
+    const from = Math.max(row.since, this.readTo(ref.s, ref.k));
+    return from >= ref.to ? null : { ref, row, from };
   }
 
   /** Asked again after a wait that grows. */

@@ -267,8 +267,9 @@ export const RETURN_MS = 2000;
 export type Reading = {
   opened: OpenedAt;
   away: boolean;
-  /** Back in view since `at`. `behind`: the space said it was not caught up since. `newest`: looked at up to. */
-  back?: { at: number; behind: boolean; newest: number };
+  /** Back in view since `at`. `behind`: the space said it was not caught up since. `newest`: looked at up to.
+   * `over`: the wait was timed and is over, whatever the clock says. */
+  back?: { at: number; behind: boolean; newest: number; over?: boolean };
 };
 
 /**
@@ -299,7 +300,7 @@ export function follow(
     back = { ...back, newest: i.newest };
   }
   back = { ...back, behind: back.behind || !i.caughtUp };
-  const done = i.caughtUp && (back.behind || i.now - back.at >= RETURN_MS);
+  const done = i.caughtUp && (back.behind || back.over || i.now - back.at >= RETURN_MS);
   return { opened: next, away: false, ...(done ? {} : { back }) };
 }
 
@@ -330,13 +331,17 @@ export function useReadAtOpen(
     now: Date.now(),
   });
   const { opened, back } = state.current;
-  // Looked at again when the wait after coming back is over.
-  const until = back && caughtUp && !back.behind ? back.at + RETURN_MS : undefined;
+  // The timer itself ends the wait after coming back. The clock may have been set back, or the timer be a little early.
+  const waiting = back && caughtUp && !back.behind ? back.at : undefined;
   useEffect(() => {
-    if (until === undefined) return;
-    const t = setTimeout(again, Math.max(0, until - Date.now()));
+    if (waiting === undefined) return;
+    const t = setTimeout(() => {
+      const cur = state.current;
+      if (cur?.back) state.current = { ...cur, back: { ...cur.back, over: true } };
+      again();
+    }, RETURN_MS);
     return () => clearTimeout(t);
-  }, [until]);
+  }, [waiting]);
   const returning = back !== undefined;
   return useMemo(() => ({ ...opened, returning }), [opened, returning]);
 }
