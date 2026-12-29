@@ -840,6 +840,7 @@ app.post("/spaces/:id/invites", async (c) => {
   if (!(await isMember(c.env, spaceId, c.get("userId"))))
     return c.json(err("not_found", "Space not found."), 404);
   if (await isArchived(c.env, spaceId)) return c.json(CLOSED_TO_PEOPLE, 409);
+  // Travels in an address. Cloudflare hides 32 or more hex digits in a row from its request logs, so keep this shape.
   const token = crypto.randomUUID().replace(/-/g, "");
   const now = Date.now();
   await drizzle(c.env.DB)

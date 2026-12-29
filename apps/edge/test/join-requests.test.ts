@@ -781,3 +781,13 @@ describe("joining by request", () => {
     });
   });
 });
+
+it("an invite link's token has the shape Cloudflare hides from its request logs", async () => {
+  const maya = await signIn(`shape-${newId().slice(-8)}@example.com`);
+  const space = (await (await maya.post("/spaces", { name: "Life", purpose: "Testing" })).json()) as {
+    id: string;
+  };
+  const { token } = (await (await maya.post(`/spaces/${space.id}/invites`)).json()) as { token: string };
+  // Cloudflare's rule for an ID in an address: 32 or more hex digits in a row (its Tail Handler page).
+  expect(token).toMatch(/^[0-9a-f]{32,}$/);
+});
