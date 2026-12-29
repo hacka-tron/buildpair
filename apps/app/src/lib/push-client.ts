@@ -54,6 +54,13 @@ export type PushEnv = {
   owner: { get(): Promise<string | null>; set(id: string): Promise<void>; clear(): Promise<void> };
 };
 
+/**
+ * Where the service worker may send a tab when a notification is pressed: Activity, Spaces, a space (a message or a
+ * reaction) or an item in one (a reminder). Read strictly, since a tab acts on it.
+ */
+const OPEN = /^\/activity$|^\/spaces(\/[0-9A-Za-z]{1,40}(\?item=[0-9A-Za-z]{1,40})?)?$/;
+export const mayOpen = (path: string) => OPEN.test(path);
+
 /** How long signing out waits for the server before it leaves the rest to the browser's own unsubscribe. */
 export const LEAVE_WAIT_MS = 3000;
 

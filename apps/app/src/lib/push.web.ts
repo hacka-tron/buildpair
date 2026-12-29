@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { api } from "./api";
-import { createPush, type PushEnv, type Registration } from "./push-client";
+import { createPush, mayOpen, type PushEnv, type Registration } from "./push-client";
 import { kvStorage } from "./storage";
 import { shownAsNotification } from "./ticks";
 import { knownZone } from "./zone";
@@ -42,8 +42,6 @@ export const enablePush = push.enable;
 export const disablePush = push.disable;
 export const leavePush = push.leave;
 
-/** What the service worker may tell a tab, read strictly. */
-const OPEN = /^\/activity$|^\/spaces(\/[0-9A-Za-z]{1,40}\?item=[0-9A-Za-z]{1,40})?$/;
 const ID = /^[0-9A-Za-z]{1,40}$/;
 
 /**
@@ -55,7 +53,7 @@ export function listenToNotifications(open: (path: string) => void): () => void 
   const onMessage = (e: MessageEvent) => {
     const m = e.data as { t?: unknown; path?: unknown; spaceId?: unknown; itemId?: unknown } | null;
     if (!m || typeof m !== "object") return;
-    if (m.t === "open" && typeof m.path === "string" && OPEN.test(m.path)) open(m.path);
+    if (m.t === "open" && typeof m.path === "string" && mayOpen(m.path)) open(m.path);
     else if (m.t === "notified" && typeof m.spaceId === "string" && typeof m.itemId === "string")
       if (ID.test(m.spaceId) && ID.test(m.itemId))
         shownAsNotification({ spaceId: m.spaceId, itemId: m.itemId });

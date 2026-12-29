@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createPush, LEAVE_WAIT_MS, type Permission, type PushEnv, type Subscription } from "./push-client";
+import {
+  createPush,
+  LEAVE_WAIT_MS,
+  mayOpen,
+  type Permission,
+  type PushEnv,
+  type Subscription,
+} from "./push-client";
 
 const KEY = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"; // gitleaks:allow (the public example of RFC 8291)
 
@@ -407,5 +414,25 @@ describe("a key that changed", () => {
     await push.refresh("maya");
     expect(b.log).toEqual([]);
     expect(push.getState().kind).toBe("on");
+  });
+});
+
+describe("where a pressed notification may take a tab", () => {
+  const A = "01JZ8Q2V9W3X4Y5Z6A7B8C9D0A";
+  it("to Activity, Spaces, a space, or an item in one", () => {
+    for (const path of ["/activity", "/spaces", `/spaces/${A}`, `/spaces/${A}?item=${A}`])
+      expect(mayOpen(path)).toBe(true);
+  });
+  it("nowhere else", () => {
+    for (const path of [
+      "/",
+      "//evil.example",
+      `/spaces/${A}/x`,
+      "/spaces/../x",
+      `/spaces/${A}?item=`,
+      "/profile",
+      `/spaces/${A}?x=1`,
+    ])
+      expect(mayOpen(path)).toBe(false);
   });
 });

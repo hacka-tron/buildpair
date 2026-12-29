@@ -18,8 +18,13 @@ function chromium() {
 }
 
 const ID = /^[0-9A-Za-z]{1,40}$/;
-/** What this version knows. A summary is what came in quiet hours, told in one when they end. */
-const KINDS = ["reminder", "request", "invitation", "summary"];
+/**
+ * What this version knows. A summary is what came in quiet hours, told in one when they end. A message or a reaction
+ * comes under its space's tag, so a newer one replaces the one that is there.
+ */
+const KINDS = ["reminder", "request", "invitation", "summary", "message", "reaction"];
+/** The kinds that are about one space, and open it. */
+const SPACE_KINDS = ["message", "reaction"];
 const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
 
 /** What a push says, read defensively. Only our server can make one for this browser, but nothing is trusted. */
@@ -49,13 +54,18 @@ function read(event) {
   }
 }
 
-/** Where pressing a notification goes: the item, the Spaces list where join requests wait, or Activity, which has all. */
+/**
+ * Where pressing a notification goes: the item, the space of a message or reaction, the Spaces list where join
+ * requests wait, or Activity, which has all.
+ */
 const pathFor = (d) =>
   d.kind === "reminder"
     ? `/spaces/${d.spaceId}?item=${d.itemId}`
-    : d.kind === "request"
-      ? "/spaces"
-      : "/activity";
+    : SPACE_KINDS.includes(d.kind)
+      ? `/spaces/${d.spaceId}`
+      : d.kind === "request"
+        ? "/spaces"
+        : "/activity";
 
 self.addEventListener("push", (event) => event.waitUntil(onPush(event)));
 
@@ -97,7 +107,9 @@ async function onClick(data) {
   const ok =
     data.kind === "reminder"
       ? ID.test(data.spaceId || "") && ID.test(data.itemId || "")
-      : KINDS.includes(data.kind);
+      : SPACE_KINDS.includes(data.kind)
+        ? ID.test(data.spaceId || "")
+        : KINDS.includes(data.kind);
   const path = ok ? pathFor(data) : "/";
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   const open = windows.find((w) => new URL(w.url).origin === self.location.origin);

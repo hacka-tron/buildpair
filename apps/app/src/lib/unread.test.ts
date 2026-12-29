@@ -6,8 +6,17 @@ const stored = new Map<string, string>();
 vi.mock("./storage", () => ({
   kvStorage: { get: async () => null, set: async (k: string, v: string) => void stored.set(k, v) },
 }));
-const { captureOpenedAt, connectReads, isUnread, latestFromOthers, markRead, mergeReads, startReading } =
-  await import("./unread");
+const {
+  cameBack,
+  captureOpenedAt,
+  connectReads,
+  isUnread,
+  latestFromOthers,
+  markRead,
+  mayMarkRead,
+  mergeReads,
+  startReading,
+} = await import("./unread");
 
 const view = (authors: string[]) => ({
   ...applyEvents(emptySpace(), []),
@@ -155,5 +164,28 @@ describe("captureOpenedAt", () => {
       at: undefined,
       since: 300,
     });
+  });
+});
+
+describe("reading only what is in view", () => {
+  const ready = { inView: true, loaded: true, settled: true, blocksKnown: true };
+  it("marks a space read only while it is in view, once all is known", () => {
+    expect(mayMarkRead(ready)).toBe(true);
+    // A space open in a tab or window nobody looks at, or a phone app in the background, reads nothing.
+    expect(mayMarkRead({ ...ready, inView: false })).toBe(false);
+    expect(mayMarkRead({ ...ready, loaded: false })).toBe(false);
+    expect(mayMarkRead({ ...ready, settled: false })).toBe(false);
+    expect(mayMarkRead({ ...ready, blocksKnown: false })).toBe(false);
+  });
+
+  it("coming back to lines that came while away puts the new-messages line before them", () => {
+    const taken = captureOpenedAt(undefined, "a", true, 5, 100);
+    // Read up to 5, and 8 came while the tab was hidden: the line starts after 5, and counts all up to now.
+    expect(cameBack(taken, 5, 8, 900)).toEqual({ spaceId: "a", settled: true, at: 5, since: 900 });
+    // Nothing new while away: the line stays where it was.
+    expect(cameBack(taken, 8, 8, 900)).toBe(taken);
+    // Not settled yet: nothing to move.
+    const early = captureOpenedAt(undefined, "a", false, 5, 100);
+    expect(cameBack(early, 5, 8, 900)).toBe(early);
   });
 });

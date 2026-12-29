@@ -11,6 +11,7 @@ import { isNewInvitation, newestInvitation, openInvitations, seenUpTo } from "..
 import { authClient } from "../lib/auth";
 import { useBlockedState } from "../lib/blocks";
 import { ago } from "../lib/format";
+import { useInView } from "../lib/in-view";
 import { refreshInvitations, useInvitations } from "../lib/invitations";
 import { isNewEntry, markSeen, positionsNow, type Seen, useSeen } from "../lib/seen";
 import { useConfirmedSeqs, useSpaces } from "../lib/spaces";
@@ -50,11 +51,13 @@ export default function Activity() {
   const lookable = !!spaces && blocksKnown && invitations.loaded && seen.ready && seen.synced;
   if (!lookable) opened.current = undefined;
   else opened.current ??= { spaces: seen.spaces, requests: seen.requests };
+  // Only while the person can see it, so reactions that came to a hidden tab can still be told as notifications.
+  const inView = useInView();
   useEffect(() => {
-    if (!lookable) return;
+    if (!lookable || !inView) return;
     const { positions, requestsAt } = positionsNow(spaces ?? [], confirmed);
     markSeen(positions, seenUpTo(invitations.real, requestsAt, invitedAt));
-  }, [lookable, spaces, confirmed, invitedAt, invitations.real]);
+  }, [lookable, inView, spaces, confirmed, invitedAt, invitations.real]);
   const open = (id: string) => router.push({ pathname: "/spaces/[id]", params: { id } });
 
   return (

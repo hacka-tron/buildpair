@@ -43,13 +43,14 @@ import {
   shownMembers,
   spacePeople,
 } from "../../lib/hold-back";
+import { useInView } from "../../lib/in-view";
 import { useShortcuts } from "../../lib/shortcuts";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
 import { sparkFor, sparkLabel } from "../../lib/spark";
 import { shownSymbol } from "../../lib/symbols";
 import { radius, space, useColors } from "../../lib/theme";
 import { deleteItem, notify, toggle, useHeld, useHidden } from "../../lib/ticks";
-import { markRead, useReadAtOpen } from "../../lib/unread";
+import { latestFromOthers, markRead, mayMarkRead, useReadAtOpen } from "../../lib/unread";
 import { useVisibleSpace } from "../../lib/visible-spaces";
 
 export default function SpaceScreen() {
@@ -128,12 +129,15 @@ export default function SpaceScreen() {
   const blocked = useBlocked();
   // Where this person had read to when the space opened, kept for the "new messages" line. Everything in
   // the chat counts as seen while the space is open, but only once that position has been taken.
-  const readAt = useReadAtOpen(id, userId, view.seq > 0);
+  // Only while the person can see it: a space open in a tab or window nobody looks at, or a phone app in the
+  // background, is not read, so its messages can still be told as notifications.
+  const inView = useInView();
+  const readAt = useReadAtOpen(id, userId, view.seq > 0, inView, latestFromOthers(view, userId, blocked));
   const lastSeq = view.messages.at(-1)?.seq ?? 0;
   useEffect(() => {
-    // Not while we don't know who is blocked: the lines left out would be marked as read too.
-    if (view.seq > 0 && readAt.settled && blocksKnown) markRead(id, lastSeq);
-  }, [id, lastSeq, view.seq, readAt.settled, blocksKnown]);
+    if (mayMarkRead({ inView, loaded: view.seq > 0, settled: readAt.settled, blocksKnown }))
+      markRead(id, lastSeq);
+  }, [id, lastSeq, view.seq, readAt.settled, blocksKnown, inView]);
   /** The person whose sheet is open (report, block, remove), and the message being reported if any. */
   const [person, setPerson] = useState<{ userId: string; messageId?: string } | null>(null);
   const [peopleOpen, setPeopleOpen] = useState(false);

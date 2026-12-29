@@ -219,17 +219,47 @@ export function captureOpenedAt(
 }
 
 /**
- * Where this person had read to when they opened the space (`at`, undefined for a space they never read),
- * and whether that is known yet (`settled`). Mark the space read only once it is.
+ * Back in view after time away (another tab, a hidden window, the phone app in the background), with lines from
+ * others that came meanwhile and were not read: the new-messages line goes before them, as if the space was opened
+ * now. Nothing new: it stays where it was.
  */
-export function useReadAtOpen(spaceId: string, userId: string, loaded: boolean) {
+export function cameBack(
+  prev: OpenedAt,
+  position: number | undefined,
+  newest: number,
+  now = Date.now(),
+): OpenedAt {
+  if (!prev.settled || (position ?? -1) >= newest) return prev;
+  return { spaceId: prev.spaceId, settled: true, at: position, since: now };
+}
+
+/**
+ * Whether an open space may be marked read now: only while the person can see it, and once the position at opening
+ * and who is blocked are known (the lines of people not yet known to be blocked would be marked as read too).
+ */
+export function mayMarkRead(o: { inView: boolean; loaded: boolean; settled: boolean; blocksKnown: boolean }) {
+  return o.inView && o.loaded && o.settled && o.blocksKnown;
+}
+
+/**
+ * Where this person had read to when they opened the space (`at`, undefined for a space they never read),
+ * and whether that is known yet (`settled`). Mark the space read only once it is. `inView` and `newest` (the newest
+ * line from others): coming back to the space after time away moves the position to what was read then.
+ */
+export function useReadAtOpen(spaceId: string, userId: string, loaded: boolean, inView = true, newest = 0) {
   const positions = useReadPositions(userId);
   const held = useRef<OpenedAt | undefined>(undefined);
+  const away = useRef(false);
   held.current = captureOpenedAt(
     held.current,
     spaceId,
     loaded && owner === userId && ready,
     positions[spaceId],
   );
+  if (!inView) away.current = true;
+  else if (away.current) {
+    away.current = false;
+    held.current = cameBack(held.current, positions[spaceId], newest);
+  }
   return held.current;
 }
