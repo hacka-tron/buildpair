@@ -20,8 +20,9 @@ import { type Env, isEmailAllowed, testLogin } from "./env";
  *
  * - 5 tries and 10 minutes per request. A try is counted by one UPDATE before the code is compared, and a right
  *   code is claimed by one DELETE, so tries sent at the same moment can't pass and a code works once.
- * - Requests are not limited in number. A try is only ever compared with its own request, so a limit would add
- *   no protection, and it would let one person's requests push out another's.
+ * - Asking for a reset code is limited per account (`resetRefusal` in app.ts), so nobody's inbox can be flooded.
+ *   Over the limit no new request opens and the open ones stay. A try is only ever compared with its own request,
+ *   so one person's requests never push out another's.
  * - An address with no account gets the same cookie, the same answers and the same stored rows, held under a
  *   stand-in name made from the address. Nothing is mailed and no code from it can ever succeed.
  * - Old rows are removed when anyone asks for a code, so no timer is needed.
@@ -69,6 +70,8 @@ export type Ctx = Context<{ Bindings: Env; Variables: { userId: string; userName
 
 export interface CodeDeps {
   keyed(env: Env, label: string, value: string): Promise<string>;
+  /** Counts one request for a reset code. The answer to give when there were too many, throws when it can't count. */
+  resetRefusal(c: Ctx, email: string): Promise<Response | null>;
   /** The settings of the device cookie, so the phone app keeps ours the same way. */
   cookie(env: Env): { path: string; httpOnly: true; sameSite: "Lax"; secure: boolean; domain?: string };
 }
@@ -284,6 +287,9 @@ async function ask(c: Ctx, deps: CodeDeps, body: Record<string, unknown> | null)
   if (!email) return reply(c, 400, INVALID_EMAIL);
   // Depends on the address only, never on whether it has an account.
   if (!isEmailAllowed(env, email)) return reply(c, 403, NOT_INVITED);
+  // Before the account is looked up, so an address without one is limited and answered the same.
+  const tooMany = await deps.resetRefusal(c, email);
+  if (tooMany) return tooMany;
   const found = await (await createAuth(env).$context).internalAdapter.findUserByEmail(email);
   const code = newCode(env);
   await openRequest(c, deps, RESET, email, found?.user.id, code);
