@@ -11,9 +11,9 @@ import {
   whoWords,
 } from "../src/news";
 import { awayMessage } from "../src/notices";
-import { encryptPush } from "../src/webpush";
 import type { SpaceRoom } from "../src/space-room";
 import type { UserHub } from "../src/user-hub";
+import { encryptPush } from "../src/webpush";
 import { askAndTell, type Client, command, join, signIn } from "./helpers";
 import { receive, subscriber } from "./push-helpers";
 
@@ -952,10 +952,12 @@ describe("the timing of a look", () => {
   it("quiet hours that begin while the room is asked hold the message", async () => {
     const { push, maya, jordan, home, mine } = await two();
     await setNotices(maya, { quiet: true });
-    vi.setSystemTime(Date.parse(NIGHT) - 30_000);
+    // A minute before 10 PM in New York, and the room answers after it.
+    const before = Date.parse("2027-01-05T02:59:00Z");
+    vi.setSystemTime(before);
     await say(jordan, home, "Late", [maya]);
-    slowRoom(NIGHT);
-    await goTo(Date.parse(NIGHT) - 30_000 + NEWS_WAIT_MS, maya);
+    slowRoom(before + 2 * 60_000);
+    await goTo(before + NEWS_WAIT_MS, maya);
     await goTo(Date.parse(NIGHT) + 60 * 60_000, maya);
     expect(await push.said(mine)).toEqual([]);
     vi.restoreAllMocks();
