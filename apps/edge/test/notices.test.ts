@@ -1,10 +1,11 @@
 import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import app from "../src/index";
 import { DEFAULT_NOTICES, MAX_MUTED, type NoticeState, waitingMessage } from "../src/notices";
 import { REQUEST_AGAIN_MS } from "../src/push";
 import type { UserHub } from "../src/user-hub";
-import { type Client, command, join, PASSWORD, signIn } from "./helpers";
+import { askAndTell, type Client, command, join, PASSWORD, signIn } from "./helpers";
 import { receive, subscriber } from "./push-helpers";
 
 const NY = "America/New_York";
@@ -96,10 +97,17 @@ const set = (who: Person, change: object, zone?: string) =>
 const mute = (who: Person, spaceId: string, muted = true) =>
   who.client.post("/me/notifications/mute", { spaceId, muted });
 
-const link = async (owner: Person, spaceId: string) =>
-  ((await (await owner.client.post(`/spaces/${spaceId}/invites`)).json()) as { token: string }).token;
-const ask = async (who: Person, token: string) =>
-  expect((await who.client.post(`/invites/${token}/accept`)).status).toBe(200);
+/** Which space each link is for. */
+const linked = new Map<string, string>();
+const link = async (owner: Person, spaceId: string) => {
+  const res = await owner.client.post(`/spaces/${spaceId}/invites`);
+  const { token } = (await res.json()) as { token: string };
+  linked.set(token, spaceId);
+  return token;
+};
+/** Asks to join, and waits until the owner's hub has heard of it. */
+const ask = (who: Person, token: string) =>
+  askAndTell(linked.get(token)!, () => who.client.post(`/invites/${token}/accept`));
 const codeOf = async (who: Person) =>
   ((await (await who.client.get("/me/buildpair-id")).json()) as { buildpairId: string }).buildpairId;
 const invite = async (who: Person, spaceId: string, them: Person) =>
@@ -107,6 +115,31 @@ const invite = async (who: Person, spaceId: string, them: Person) =>
 /** The hub is told after the answer, so wait for it. */
 const heldSoon = (who: Person, n: number) =>
   vi.waitFor(async () => expect(await held(who)).toHaveLength(n), { timeout: 5000 });
+
+/** Runs `fn` while every person's hub answers news of requests and invitations with `answer`. */
+async function withHubs(
+  answer: (until: Promise<void>) => Promise<void>,
+  fn: (asked: ReturnType<typeof vi.fn>) => Promise<void>,
+) {
+  let release = () => {};
+  const until = new Promise<void>((r) => {
+    release = r;
+  });
+  const real = env.USER_HUB;
+  const asked = vi.fn(() => answer(until));
+  Object.defineProperty(env, "USER_HUB", {
+    configurable: true,
+    value: { idFromName: (n: string) => real.idFromName(n), get: () => ({ requestsChanged: asked }) },
+  });
+  try {
+    await fn(asked);
+  } finally {
+    release();
+    Object.defineProperty(env, "USER_HUB", { configurable: true, value: real });
+  }
+}
+/** A hub that doesn't answer before the test is over. */
+const stuck = (until: Promise<void>) => until;
 
 /** Maya with a browser, quiet hours turned on, and a space people can ask to join. */
 async function owner(zone: string | null = NY) {
@@ -814,24 +847,73 @@ describe("an invitation", () => {
   it("does not wait for the hub of the person invited", async () => {
     const { maya, jordan, home } = await invited();
     const buildpairId = await codeOf(jordan);
-    let release = () => {};
-    const stuck = new Promise<void>((r) => {
-      release = r;
-    });
-    const real = env.USER_HUB;
-    const asked = vi.fn(() => stuck);
-    Object.defineProperty(env, "USER_HUB", {
-      configurable: true,
-      value: { idFromName: (n: string) => real.idFromName(n), get: () => ({ requestsChanged: asked }) },
-    });
-    try {
+    await withHubs(stuck, async (asked) => {
       const res = await maya.client.post(`/spaces/${home}/invitations`, { buildpairId });
       expect(await res.json()).toEqual({ status: "invited" });
       expect(asked).toHaveBeenCalledTimes(1);
-    } finally {
-      release();
-      Object.defineProperty(env, "USER_HUB", { configurable: true, value: real });
-    }
+    });
+  });
+});
+
+describe("asking to join doesn't depend on the owner's hub", () => {
+  /** What to send, once everything it needs is there. */
+  type Ask = (them: Person, owner: Person, spaceId: string) => Promise<[path: string, body?: object]>;
+  const byLink: Ask = async (_, owner, spaceId) => [`/invites/${await link(owner, spaceId)}/accept`];
+  const byOffer: Ask = async (_, owner, spaceId) => {
+    expect((await owner.client.post(`/spaces/${spaceId}/listing`, { on: true })).status).toBe(200);
+    return [`/discover/${spaceId}/offer`, { note: "Hello" }];
+  };
+  // An invitation from someone who isn't the owner asks the owner, like their link.
+  const byInvitation: Ask = async (them, owner, spaceId) => {
+    const sam = await person("sam");
+    await join(owner.client, sam.client, spaceId);
+    expect(await (await invite(sam, spaceId, them)).json()).toEqual({ status: "invited" });
+    return [`/me/invitations/${spaceId}/accept`];
+  };
+  const ways: [string, Ask][] = [
+    ["by link", byLink],
+    ["by offering support", byOffer],
+    ["by a supporter's invitation", byInvitation],
+  ];
+
+  it.each(ways)("%s, it answers while the hub is busy", async (_way, prepare) => {
+    const [maya, jordan] = [await person("maya"), await person("jordan")];
+    const home = await spaceOf(maya);
+    const [path, body] = await prepare(jordan, maya, home);
+    await withHubs(stuck, async (asked) => {
+      expect(await (await jordan.client.post(path, body)).json()).toMatchObject({ status: "requested" });
+      await vi.waitFor(() => expect(asked).toHaveBeenCalledWith(home, { name: "Life" }));
+    });
+  });
+
+  it.each(ways)("%s, a hub that fails is caught, and the request is there", async (_way, prepare) => {
+    const [maya, jordan] = [await person("maya"), await person("jordan")];
+    const home = await spaceOf(maya);
+    const [path, body] = await prepare(jordan, maya, home);
+    const request = new Request(`http://localhost:8787${path}`, {
+      method: "POST",
+      headers: {
+        cookie: jordan.client.cookie,
+        origin: "http://localhost:8081",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body ?? {}),
+    });
+    // What is handed over for after the answer has to end well, or it is an uncaught error.
+    const after: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => void after.push(p), passThroughOnException() {} };
+    const down = () => Promise.reject(new Error("hub down"));
+    await withHubs(down, async (asked) => {
+      const res = await app.fetch(request, env, ctx as unknown as ExecutionContext);
+      expect(await res.json()).toMatchObject({ status: "requested" });
+      expect(after.length).toBeGreaterThan(0);
+      await Promise.all(after);
+      expect(asked).toHaveBeenCalledWith(home, { name: "Life" });
+    });
+    const { requests } = (await (await maya.client.get(`/spaces/${home}/requests`)).json()) as {
+      requests: { userId: string }[];
+    };
+    expect(requests.map((r) => r.userId)).toEqual([jordan.id]);
   });
 });
 

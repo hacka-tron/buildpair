@@ -1,4 +1,4 @@
-import { SELF } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
 import { type CommandInput, PROTOCOL_VERSION, type ServerMessage } from "@buildpair/protocol";
 import { TEST_OTP } from "../src/auth";
@@ -95,11 +95,52 @@ export async function openSocket(client: Client, spaceId: string) {
   return { ws, received, waitFor, send: (m: unknown) => ws.send(JSON.stringify(m)) };
 }
 
+type Told = { spaceId: string; done: Promise<unknown> };
+let told: Told[] | undefined;
+/** Writes down each time a person's hub is told of a new request to join, from the first call on. */
+function listen(): Told[] {
+  if (told) return told;
+  const heard: Told[] = [];
+  told = heard;
+  const hubs = env.USER_HUB;
+  const get = hubs.get.bind(hubs);
+  hubs.get = (id, options) => {
+    const hub = get(id, options);
+    const tell = (...args: Parameters<typeof hub.requestsChanged>) => {
+      const answer = get(id, options).requestsChanged(...args);
+      if (args[1] && !args[1].what)
+        heard.push({ spaceId: args[0], done: Promise.resolve(answer).catch(() => undefined) });
+      return answer;
+    };
+    return Object.defineProperty(hub, "requestsChanged", { value: tell });
+  };
+  return heard;
+}
+
+/**
+ * Asks to join a space, by link or by offering support, and waits until the owner's hub has been told and is done
+ * with it. That happens after the answer, so a test that looks at the hub next, also to see that nothing is there,
+ * has to wait for it.
+ */
+export async function askAndTell(spaceId: string, ask: () => Promise<Response>): Promise<Response> {
+  const heard = listen();
+  const mine = () => heard.filter((t) => t.spaceId === spaceId);
+  const before = mine().length;
+  const res = await ask();
+  if (res.status !== 200) throw new Error(`ask: ${res.status}`);
+  const until = performance.now() + 5000;
+  while (mine().length <= before) {
+    if (performance.now() > until) throw new Error("the owner was not told");
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  await Promise.all(mine().map((t) => t.done));
+  return res;
+}
+
 /** Invite `guest` to `owner`'s space: they open the link, and the owner approves the request. */
 export async function join(owner: Client, guest: Client, spaceId: string): Promise<void> {
   const { token } = (await (await owner.post(`/spaces/${spaceId}/invites`)).json()) as { token: string };
-  const asked = await guest.post(`/invites/${token}/accept`);
-  if (asked.status !== 200) throw new Error(`ask: ${asked.status}`);
+  await askAndTell(spaceId, () => guest.post(`/invites/${token}/accept`));
   const { id } = (await (await guest.get("/me")).json()) as { id: string };
   const ok = await owner.post(`/spaces/${spaceId}/requests/${id}/approve`);
   if (ok.status !== 200) throw new Error(`approve: ${ok.status}`);

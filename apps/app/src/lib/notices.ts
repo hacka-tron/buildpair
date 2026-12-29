@@ -62,12 +62,14 @@ function ask(request: () => Promise<NoticeState>, done: (answer: NoticeState | A
 export function refreshNotices(userId: string): Promise<void> {
   if (!userId) return Promise.resolve();
   if (userId !== owner) resetNotices(userId);
+  const old = error;
   return ask(
     () => getNotices(userId),
     (answer) => {
       if (!(answer instanceof ApiError)) {
-        // What could not be read before is there now.
-        if (!known) error = null;
+        // What could not be read before is there now, and what went wrong before this was asked for is old. A failure
+        // that came after that is new, and stays for the person to read.
+        if (!known || error === old) error = null;
         known = answer;
       }
       // An older server has no settings, and nothing is said about that.
@@ -116,11 +118,18 @@ const subscribe = (l: () => void) => {
   return () => listeners.delete(l);
 };
 
-/** The settings of this person, read again when a screen that shows them opens (`on`) and when the app comes back. */
-export function useNotices(userId: string, on: boolean): Notices {
+/**
+ * The settings of this person while this browser gets notifications (`on`). They are read again when a screen that
+ * shows them opens or is in front again (`focused`), which also takes away an old error, and when the app comes back.
+ */
+export function useNotices(userId: string, on: boolean, focused: boolean): Notices {
   const snap = useSyncExternalStore(subscribe, noticesSnapshot, noticesSnapshot);
   useEffect(() => {
-    if (!on || !userId) return;
+    if (!on || !userId || !focused) return;
+    if (error) {
+      error = null;
+      emit();
+    }
     const again = () => void refreshNotices(userId);
     again();
     const app = AppState.addEventListener("change", (s) => s === "active" && again());
@@ -130,6 +139,6 @@ export function useNotices(userId: string, on: boolean): Notices {
       app.remove();
       if (web) window.removeEventListener("online", again);
     };
-  }, [userId, on]);
+  }, [userId, on, focused]);
   return on && owner === userId ? snap : NONE;
 }

@@ -15,10 +15,14 @@ class ApiError extends Error {
 }
 vi.mock("./api", () => ({ ApiError, getNotices, setNotices, muteSpace }));
 vi.mock("./zone", () => ({ knownZone: () => "Europe/Berlin" }));
-vi.mock("react", () => ({ useEffect: vi.fn(), useSyncExternalStore: vi.fn() }));
-vi.mock("react-native", () => ({ AppState: { addEventListener: vi.fn() } }));
+// The hook, called outside a component: its effect runs at once, and it reads the present value.
+vi.mock("react", () => ({
+  useEffect: (run: () => void) => void run(),
+  useSyncExternalStore: (_: unknown, get: () => unknown) => get(),
+}));
+vi.mock("react-native", () => ({ AppState: { addEventListener: () => ({ remove: () => undefined }) } }));
 
-const { changeMute, changeNotices, noticesSnapshot, refreshNotices, resetNotices } = await import(
+const { changeMute, changeNotices, noticesSnapshot, refreshNotices, resetNotices, useNotices } = await import(
   "./notices"
 );
 
@@ -118,6 +122,40 @@ describe("notification settings", () => {
     // The next press takes the message away.
     void changeNotices({ highFives: false });
     expect(noticesSnapshot().error).toBeNull();
+  });
+
+  it("a failure stays while the person looks at it, and goes with a later read or when a screen opens", async () => {
+    getNotices.mockResolvedValue(state());
+    await refreshNotices("maya");
+    const fail = async () => {
+      setNotices.mockRejectedValueOnce(offline());
+      const failing = changeNotices({ messages: false });
+      // A read that was asked for before the failure is no answer to it.
+      const reading = refreshNotices("maya");
+      await failing;
+      await reading;
+      expect(noticesSnapshot().error).toMatchObject({ at: "settings" });
+    };
+    await fail();
+    getNotices.mockRejectedValueOnce(offline());
+    await refreshNotices("maya");
+    expect(noticesSnapshot().error).not.toBeNull();
+    await refreshNotices("maya");
+    expect(noticesSnapshot().error).toBeNull();
+
+    await fail();
+    // Another screen is in front: nothing is asked and nothing changes.
+    getNotices.mockClear();
+    useNotices("maya", true, false);
+    expect(getNotices).not.toHaveBeenCalled();
+    expect(noticesSnapshot().error).not.toBeNull();
+    // They are back, and it is gone even if this read fails too.
+    getNotices.mockRejectedValueOnce(offline());
+    useNotices("maya", true, true);
+    expect(noticesSnapshot().error).toBeNull();
+    await settle();
+    expect(getNotices).toHaveBeenCalledTimes(1);
+    expect(noticesSnapshot()).toMatchObject({ settings: FIRST, error: null });
   });
 
   it("presses go one after another, so the last one stands", async () => {

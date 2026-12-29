@@ -6,7 +6,7 @@ import { MAX_SUBSCRIPTIONS, PUSH_RETRY_MS, REQUEST_AGAIN_MS, reminderWords } fro
 import type { SpaceRoom } from "../src/space-room";
 import type { UserHub } from "../src/user-hub";
 import { b64u, loadVapid } from "../src/webpush";
-import { type Client, command, join, PASSWORD, signIn } from "./helpers";
+import { askAndTell, type Client, command, join, PASSWORD, signIn } from "./helpers";
 import { receive, subscriber } from "./push-helpers";
 
 const NY = "America/New_York";
@@ -604,14 +604,15 @@ describe("a join request, pushed", () => {
     const mine = await browser();
     await subscribe(maya, mine);
     const { token } = (await (await maya.client.post(`/spaces/${home}/invites`)).json()) as { token: string };
-    return { maya, home, mine, token };
+    const ask = (who: Person) => askAndTell(home, () => who.client.post(`/invites/${token}/accept`));
+    return { maya, home, mine, ask };
   }
 
   it("tells the space's owner, with the space's name and no word about who", async () => {
     const hits = pushService();
-    const { maya, home, mine, token } = await owned();
+    const { maya, home, mine, ask } = await owned();
     const jordan = await person("jordan");
-    await jordan.client.post(`/invites/${token}/accept`);
+    await ask(jordan);
     await work(maya);
     expect(hits).toHaveLength(1);
     expect(await said(mine, hits[0]!)).toEqual({
@@ -627,7 +628,7 @@ describe("a join request, pushed", () => {
 
   it("goes to nobody but the owner: not the asker, not a supporter, not another owner", async () => {
     const hits = pushService();
-    const { maya, home, mine, token } = await owned();
+    const { maya, home, mine, ask } = await owned();
     const sam = await person("sam");
     const samBrowser = await browser();
     await subscribe(sam, samBrowser);
@@ -641,23 +642,23 @@ describe("a join request, pushed", () => {
     await subscribe(jordan, jordanBrowser);
     // Sam owns a space of their own and has a browser too.
     await spaceOf(sam, "Sam's");
-    await jordan.client.post(`/invites/${token}/accept`);
+    await ask(jordan);
     await work(maya);
     expect(hits.map((h) => h.endpoint)).toEqual([mine.endpoint]);
   });
 
   it("is told once an hour for a space, however often someone asks", async () => {
     const hits = pushService();
-    const { maya, mine, token } = await owned();
+    const { maya, mine, ask } = await owned();
     const jordan = await person("jordan");
     const priya = await person("priya");
-    await jordan.client.post(`/invites/${token}/accept`);
-    await jordan.client.post(`/invites/${token}/accept`);
-    await priya.client.post(`/invites/${token}/accept`);
+    await ask(jordan);
+    await ask(jordan);
+    await ask(priya);
     await work(maya);
     expect(to(hits, mine)).toHaveLength(1);
     vi.setSystemTime(Date.now() + REQUEST_AGAIN_MS + 1000);
-    await jordan.client.post(`/invites/${token}/accept`);
+    await ask(jordan);
     await work(maya);
     expect(to(hits, mine)).toHaveLength(2);
     expect(await sql(maya, "SELECT * FROM push_asked")).toHaveLength(1);
@@ -665,9 +666,9 @@ describe("a join request, pushed", () => {
 
   it("is not sent when the owner answers, only when somebody new asks", async () => {
     const hits = pushService();
-    const { maya, home, token } = await owned();
+    const { maya, home, ask } = await owned();
     const jordan = await person("jordan");
-    await jordan.client.post(`/invites/${token}/accept`);
+    await ask(jordan);
     hits.length = 0;
     expect((await maya.client.post(`/spaces/${home}/requests/${jordan.id}/approve`)).status).toBe(200);
     expect(hits).toEqual([]);
@@ -683,10 +684,10 @@ describe("a join request, pushed", () => {
       await new Promise((r) => setTimeout(r, 3000));
       return new Response(null, { status: 503 });
     });
-    const { token, maya } = await owned();
+    const { ask, maya } = await owned();
     const jordan = await person("jordan");
     const started = performance.now();
-    const res = await jordan.client.post(`/invites/${token}/accept`);
+    const res = await ask(jordan);
     expect(res.status).toBe(200);
     expect(performance.now() - started).toBeLessThan(1500);
     // Queued, not sent, and an alarm that is due now will send it.
@@ -704,9 +705,9 @@ describe("a join request, pushed", () => {
       during = { alarm: await peek(), at: Date.now() };
       return new Response(null, { status: 201 });
     });
-    const { token, maya } = await owned();
+    const { ask, maya } = await owned();
     const jordan = await person("jordan");
-    await jordan.client.post(`/invites/${token}/accept`);
+    await ask(jordan);
     await runInDurableObject(maya.hub, (_h, state) => {
       peek = () => state.storage.getAlarm();
     });

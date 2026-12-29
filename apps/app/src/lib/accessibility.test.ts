@@ -15,3 +15,10 @@ it("the space bar presses a switch once however long it is held, and never scrol
   onKeyDown({ key: "Enter", preventDefault });
   expect(press).toHaveBeenCalledTimes(1);
 });
+
+it("the space bar does nothing on a switch that can't be pressed now", () => {
+  const press = vi.fn();
+  const { onKeyDown } = spacePresses(press, true) as { onKeyDown?: (e: object) => void };
+  onKeyDown?.({ key: " ", preventDefault: vi.fn() });
+  expect(press).not.toHaveBeenCalled();
+});

@@ -1,4 +1,5 @@
 import { parseTime } from "@buildpair/domain";
+import { useIsFocused } from "expo-router";
 import { useEffect, useId, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { describedBy, spacePresses } from "../lib/accessibility";
@@ -30,7 +31,7 @@ function usePushFor() {
 export function ReminderNotifications({ reminder, passed }: { reminder: boolean; passed: boolean }) {
   const colors = useColors();
   const { userId, push } = usePushFor();
-  const { settings } = useNotices(userId, push.kind === "on");
+  const { settings } = useNotices(userId, push.kind === "on", useIsFocused());
   const line = (text: string) => <Text style={{ fontSize: 12, color: colors.sub }}>{text}</Text>;
   const offer = useRef<unknown>(null);
   const offered = reminder && push.kind === "ask";
@@ -85,17 +86,18 @@ function SwitchRow(props: {
 }) {
   const colors = useColors();
   const { on } = props;
+  const off = Boolean(props.off || props.busy);
   const about = useId();
   const dim = { opacity: props.off ? 0.5 : 1 };
   return (
     <Pressable
       onPress={props.onPress}
-      disabled={props.off || props.busy}
+      disabled={off}
       accessibilityRole="switch"
       aria-checked={on}
       aria-label={props.label}
       {...describedBy(about)}
-      {...spacePresses(props.onPress)}
+      {...spacePresses(props.onPress, off)}
       style={{ flexDirection: "row", alignItems: "center", gap: space.lg, minHeight: 52 }}
     >
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -177,7 +179,7 @@ export function NotificationsSetting() {
   const colors = useColors();
   const { userId, push } = usePushFor();
   const on = push.kind === "on";
-  const { settings, error } = useNotices(userId, on);
+  const { settings, error } = useNotices(userId, on, useIsFocused());
   if (push.kind === "hidden") return null;
   const usable = push.kind === "on" || push.kind === "off" || push.kind === "ask";
   const about =
@@ -260,7 +262,7 @@ export function NotificationsSetting() {
 export function MuteSpace({ spaceId }: { spaceId: string }) {
   const colors = useColors();
   const { userId, push } = usePushFor();
-  const { settings, muted, error } = useNotices(userId, push.kind === "on");
+  const { settings, muted, error } = useNotices(userId, push.kind === "on", useIsFocused());
   if (!settings) return null;
   const on = muted.has(spaceId);
   return (

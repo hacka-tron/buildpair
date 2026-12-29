@@ -180,8 +180,9 @@ export function createPush(env: PushEnv) {
 
   /** The button. Asks the browser its question (this must run straight from the press), then subscribes. */
   async function enable(userId: string): Promise<void> {
-    const mine = ++turn;
+    // Before taking a turn: a second press must not make the first one's end count for nothing.
     if (state.busy || !env.supported() || !key) return;
+    const mine = ++turn;
     // Told no already: the browser won't ask again, and neither do we.
     if (env.permission() === "denied") return void set({ kind: "blocked", error: "" });
     set({ busy: true, error: "" });
@@ -233,6 +234,7 @@ export function createPush(env: PushEnv) {
 
   /** Take this browser off, here and on the server. The browser's own part never depends on the server. */
   async function disable(userId: string): Promise<void> {
+    if (state.busy) return;
     const mine = ++turn;
     set({ busy: true, error: "" });
     await leave(userId);

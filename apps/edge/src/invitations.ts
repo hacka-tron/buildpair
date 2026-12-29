@@ -18,6 +18,9 @@ import type { SpaceRoom } from "./space-room";
 
 type App = { Bindings: Env; Variables: { userId: string; userName: string } };
 
+/** Where work goes that is done after the answer. */
+export type After = Pick<ExecutionContext, "waitUntil">;
+
 /** What app.ts already does for links and join requests, handed in so the two can't drift (or import in a circle). */
 export interface Joining {
   room(env: Env, spaceId: string): DurableObjectStub<SpaceRoom>;
@@ -30,7 +33,13 @@ export interface Joining {
     name: string,
     options: { ownerId?: string },
   ): Promise<boolean>;
-  askToJoin(env: Env, spaceId: string, userId: string, name: string): Promise<"member" | "requested">;
+  askToJoin(
+    env: Env,
+    ctx: After,
+    spaceId: string,
+    userId: string,
+    name: string,
+  ): Promise<"member" | "requested">;
   dropIfMember(env: Env, spaceId: string, userId: string): Promise<unknown>;
   closed: { error: string; code: string };
 }
@@ -501,7 +510,7 @@ export function addInvitationRoutes(app: Hono<App>, joining: Joining) {
     try {
       // The owner's invitation is their approval. Anyone else's works like their link: the owner still decides.
       if (open.invitation.inviterId !== open.ownerId) {
-        const status = await joining.askToJoin(env, spaceId, me, c.get("userName"));
+        const status = await joining.askToJoin(env, c.executionCtx, spaceId, me, c.get("userName"));
         await spend(env, claimed);
         c.executionCtx.waitUntil(tell(env, me, spaceId));
         return answer(status);

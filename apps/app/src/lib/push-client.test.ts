@@ -147,6 +147,28 @@ describe("turning it on", () => {
     expect(push.getState()).toMatchObject({ kind: "on", busy: false, error: "" });
   });
 
+  it("a second press while the browser asks, or while it is turned off, changes nothing", async () => {
+    const { b, env, push } = browser();
+    await push.refresh("maya");
+    let answer = (_: Permission) => {};
+    env.requestPermission = () => new Promise((r) => (answer = r));
+    const first = push.enable("maya");
+    await push.enable("maya");
+    await push.disable("maya");
+    expect(push.getState()).toMatchObject({ kind: "ask", busy: true });
+    b.permission = "granted";
+    answer("granted");
+    await first;
+    expect(push.getState()).toEqual({ kind: "on", busy: false, error: "" });
+
+    const off = push.disable("maya");
+    await push.enable("maya");
+    await push.disable("maya");
+    await off;
+    expect(push.getState()).toEqual({ kind: "off", busy: false, error: "" });
+    expect(b.calls.filter((c) => c.path === "/me/push/remove")).toHaveLength(1);
+  });
+
   it("stays off, and says so, when the question is dismissed", async () => {
     const { b, push } = browser();
     b.asks = "default";

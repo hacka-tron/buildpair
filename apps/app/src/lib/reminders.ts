@@ -31,6 +31,8 @@ const FULL = "That's more reminders than Buildpair can keep. Take one off someth
 
 /** The device's time zone, or UTC when it doesn't say. */
 export const deviceZone = () => knownZone() ?? "UTC";
+/** The zone as the server is told it. One we don't know is no zone's name, so the last one the server knows stays. */
+const zoneToSend = () => knownZone() ?? "unknown";
 
 const emit = () => {
   for (const l of listeners) l();
@@ -129,7 +131,7 @@ function flushNow(choices: Record<string, ReminderSet>, all: boolean) {
   const waiting = Object.entries(choices);
   for (let i = 0; i < waiting.length || all; i += MAX_REMINDERS_PER_MESSAGE) {
     const set = Object.fromEntries(waiting.slice(i, i + MAX_REMINDERS_PER_MESSAGE));
-    if (!sender?.({ t: "remind", zone: deviceZone(), set, ...(all ? { all } : {}) })) return;
+    if (!sender?.({ t: "remind", zone: zoneToSend(), set, ...(all ? { all } : {}) })) return;
     all = false;
   }
 }
@@ -149,7 +151,7 @@ export function setReminder(userId: string, spaceId: string, itemId: string, cho
   const set = { spaceId, remind: choice, at: new Date().toISOString() };
   unsent[itemId] = set;
   keep({ [itemId]: set });
-  sender?.({ t: "remind", zone: deviceZone(), set: { [itemId]: set } });
+  sender?.({ t: "remind", zone: zoneToSend(), set: { [itemId]: set } });
   emit();
 }
 
