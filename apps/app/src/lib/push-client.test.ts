@@ -71,6 +71,7 @@ function browser(over: Partial<{ permission: Permission; supported: boolean; key
       if (out instanceof Error) throw out;
       return out;
     }) as PushEnv["api"],
+    zone: () => "Europe/Berlin",
     owner: {
       get: async () => b.owner,
       set: async (id) => {
@@ -139,11 +140,33 @@ describe("turning it on", () => {
     expect(b.log).toEqual(["ask", "register", "subscribe", "for:65"]);
     expect(b.calls.at(-1)).toEqual({
       path: "/me/push",
-      body: { endpoint: b.sub!.endpoint, keys: { p256dh: "pub", auth: "auth" } },
+      body: { endpoint: b.sub!.endpoint, keys: { p256dh: "pub", auth: "auth" }, zone: "Europe/Berlin" },
       as: "maya",
     });
     expect(b.owner).toBe("maya");
     expect(push.getState()).toMatchObject({ kind: "on", busy: false, error: "" });
+  });
+
+  it("a second press while the browser asks, or while it is turned off, changes nothing", async () => {
+    const { b, env, push } = browser();
+    await push.refresh("maya");
+    let answer = (_: Permission) => {};
+    env.requestPermission = () => new Promise((r) => (answer = r));
+    const first = push.enable("maya");
+    await push.enable("maya");
+    await push.disable("maya");
+    expect(push.getState()).toMatchObject({ kind: "ask", busy: true });
+    b.permission = "granted";
+    answer("granted");
+    await first;
+    expect(push.getState()).toEqual({ kind: "on", busy: false, error: "" });
+
+    const off = push.disable("maya");
+    await push.enable("maya");
+    await push.disable("maya");
+    await off;
+    expect(push.getState()).toEqual({ kind: "off", busy: false, error: "" });
+    expect(b.calls.filter((c) => c.path === "/me/push/remove")).toHaveLength(1);
   });
 
   it("stays off, and says so, when the question is dismissed", async () => {

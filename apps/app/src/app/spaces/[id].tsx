@@ -8,7 +8,17 @@ import { AddPeople } from "../../components/add-people";
 import { Chat } from "../../components/chat";
 import { GoalCard, GoalStrip } from "../../components/goal";
 import { ItemSheet } from "../../components/item-sheet";
-import { Avatar, BlockedNotice, Faces, Icon, ItemRow, Sheet, SpaceTile } from "../../components/kit";
+import {
+  Avatar,
+  BlockedNotice,
+  Faces,
+  Icon,
+  ItemRow,
+  Sheet,
+  SheetTitle,
+  SpaceTile,
+} from "../../components/kit";
+import { MuteSpace } from "../../components/notifications";
 import { EndingEditor } from "../../components/nudge";
 import { ProfileSummary } from "../../components/profile-summary";
 import { SelectionBar, useSelection } from "../../components/selection";
@@ -375,9 +385,11 @@ export default function SpaceScreen() {
         />
       ) : null}
       {peopleOpen && !wide ? (
-        <Sheet visible onClose={() => setPeopleOpen(false)} title="People" wide={false}>
+        <Sheet visible onClose={() => setPeopleOpen(false)} title="People" wide={false} drawn>
+          <SheetTitle title={name} onClose={() => setPeopleOpen(false)} />
           {blocksKnown ? (
             <People
+              sheet
               readOnly={archived}
               members={members}
               blocked={blocked}
@@ -922,6 +934,8 @@ function itemMeta(item: Item, today: string, view: SpaceState): string | undefin
 }
 
 function People(props: {
+  /** In the phone's sheet, in the approved frame's sizes. */
+  sheet?: boolean;
   /** An archived space: nobody to invite and no nudge ending to set. Leaving still works. */
   readOnly: boolean;
   members: { userId: string; name: string; role: string }[];
@@ -953,7 +967,12 @@ function People(props: {
   };
   return (
     <View style={{ gap: space.sm }}>
-      <Text style={{ fontSize: 13, fontWeight: "700", color: colors.ink }}>People</Text>
+      <Text
+        accessibilityRole="header"
+        style={{ fontSize: props.sheet ? 17 : 13, fontWeight: "700", color: colors.ink }}
+      >
+        People
+      </Text>
       {props.members.map((m) => {
         const isBlocked = props.blocked.has(m.userId);
         // A blocked person never shows as here now.
@@ -993,6 +1012,7 @@ function People(props: {
           <Text style={{ fontSize: 14, fontWeight: "600", color: colors.deep }}>+ Invite people</Text>
         </Pressable>
       )}
+      <MuteSpace spaceId={props.spaceId} />
       {me && !props.readOnly ? (
         <EndingEditor key={props.ending} ending={props.ending} onSave={props.onEnding} />
       ) : null}

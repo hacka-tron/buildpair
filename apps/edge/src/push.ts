@@ -19,16 +19,19 @@ const LEASE_MS = 60_000;
 /** How long a reminder may be held by the push service (it is dropped when over an hour late anyway). */
 export const REMINDER_TTL_S = 3600;
 export const REQUEST_TTL_S = 86_400;
-/** A join request in the same space gives a new notification at most this often. */
+/** Join requests in the same space, and invitations to it, give a new notification at most this often. */
 export const REQUEST_AGAIN_MS = 3_600_000;
 /** Most messages waiting at once, for all browsers. */
 const MAX_JOBS = 100;
 /** A browser that is refused this many times in a row, for reasons that don't pass, is taken off. */
 export const NEVER_LIMIT = 3;
 
+/** The longest name of a time zone that is looked at. */
+export const MAX_ZONE = 64;
+
 /** What a notification says. Short, and about one thing. */
 export type PushMessage = {
-  k: "reminder" | "request";
+  k: "reminder" | "request" | "invitation" | "summary";
   title: string;
   body: string;
   /** A newer notification with the same tag replaces the older. */
@@ -87,7 +90,8 @@ export class PushBox {
       next_at INTEGER NOT NULL,
       stop_at INTEGER NOT NULL
     )`);
-    // The last time a join request in a space was told, so asking again and again is one notification an hour.
+    // The last time a join request in a space, or an invitation to it, was told, so asking again and again is one
+    // notification an hour.
     sql.exec("CREATE TABLE IF NOT EXISTS push_asked (space_id TEXT PRIMARY KEY, at INTEGER NOT NULL)");
   }
 
@@ -163,7 +167,7 @@ export class PushBox {
     sql.exec("DELETE FROM push_asked");
   }
 
-  /** Whether a join request in this space may be told now. Counts it as told when it may. */
+  /** Whether a join request in this space, or an invitation to it, may be told now. Counts it as told when it may. */
   askedAgain(spaceId: string, now: number): boolean {
     if (!this.ready()) return false;
     const sql = this.ctx.storage.sql;
@@ -171,53 +175,60 @@ export class PushBox {
       .exec<{ at: number }>("SELECT at FROM push_asked WHERE space_id = ?", spaceId)
       .toArray()[0]?.at;
     if (last !== undefined && now >= last && now - last < REQUEST_AGAIN_MS) return false;
+    this.told(spaceId, now);
+    return true;
+  }
+
+  /** News of this space is being told now, which starts its hour. */
+  told(spaceId: string, now: number) {
+    const sql = this.ctx.storage.sql;
     sql.exec("INSERT OR REPLACE INTO push_asked (space_id, at) VALUES (?, ?)", spaceId, now);
     // Old rows go, so the table only holds spaces asked about in the last hour.
     sql.exec("DELETE FROM push_asked WHERE at < ?", now - REQUEST_AGAIN_MS);
-    return true;
   }
 
   /**
    * Encrypt `msg` for every browser and queue it, and make sure an alarm is set to send it. Never waits for a push
-   * service, so a request from a person is never held up by one. Does nothing without a key or a browser.
+   * service, so a request from a person is never held up by one. Does nothing without a key or a browser. `claim`
+   * runs right before the message is queued, in the same step, so what it writes is saved together with the message
+   * or not at all. If it returns false, nothing is queued. Returns whether anything was.
    */
-  async send(msg: PushMessage, ttl: number, now = Date.now()): Promise<void> {
+  async send(msg: PushMessage, ttl: number, now = Date.now(), claim?: () => boolean): Promise<boolean> {
     const vapid = await this.vapid();
-    if (!vapid || !this.ready()) return;
+    if (!vapid || !this.ready()) return false;
     const sql = this.ctx.storage.sql;
     const subs = sql
       .exec<{ endpoint: string; p256dh: string; auth: string }>(
         "SELECT endpoint, p256dh, auth FROM push_subs",
       )
       .toArray();
-    if (!subs.length) return;
+    if (!subs.length) return false;
     const plain = new TextEncoder().encode(JSON.stringify(msg));
+    const sealed: { endpoint: string; body: Uint8Array }[] = [];
     for (const sub of subs) {
-      if (sql.exec<{ n: number }>("SELECT count(*) AS n FROM push_jobs").one().n >= MAX_JOBS) break;
-      let body: Uint8Array | null = null;
-      try {
-        body = await encryptPush(plain, sub);
-      } catch {
-        body = null;
-      }
-      // Gone while this waited, or keys that can't be used (which never can).
-      if (!this.has(sub.endpoint)) continue;
-      if (!body) {
-        this.remove(sub.endpoint);
-        continue;
-      }
+      const body = await encryptPush(plain, sub).catch(() => null);
+      if (body) sealed.push({ endpoint: sub.endpoint, body });
+      // Keys that can't be used never can.
+      else this.remove(sub.endpoint);
+    }
+    // From here to the last row nothing waits, so it is all one step.
+    const room = MAX_JOBS - sql.exec<{ n: number }>("SELECT count(*) AS n FROM push_jobs").one().n;
+    // Without those taken off while this waited.
+    const ready = sealed.filter((s) => this.has(s.endpoint)).slice(0, Math.max(0, room));
+    if (!ready.length || claim?.() === false) return false;
+    for (const { endpoint, body } of ready)
       sql.exec(
         "INSERT INTO push_jobs (endpoint, body, ttl, urgency, next_at, stop_at) VALUES (?, ?, ?, ?, ?, ?)",
-        sub.endpoint,
+        endpoint,
         body,
         ttl,
         msg.k === "reminder" ? "high" : "normal",
         now,
         now + ttl * 1000,
       );
-    }
     // Before anything can be sent, so a hub that is evicted now still has its alarm.
     await this.changed();
+    return true;
   }
 
   /** When the next waiting message is to be tried, or null. */
@@ -279,13 +290,24 @@ export class PushBox {
   }
 }
 
-/** A subscription as a device sends it, or null. Where it points and the keys are checked when it is saved. */
-export function readSubscription(v: unknown): { endpoint: string; keys: Keys } | null {
+/**
+ * A subscription as a device sends it, or null. Where it points and the keys are checked when it is saved. The
+ * device's time zone comes along (an older app sends none), and one that is no zone is left out.
+ */
+export function readSubscription(v: unknown): { endpoint: string; keys: Keys; zone?: string } | null {
   if (typeof v !== "object" || v === null) return null;
-  const { endpoint, keys } = v as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
+  const { endpoint, keys, zone } = v as {
+    endpoint?: unknown;
+    keys?: { p256dh?: unknown; auth?: unknown };
+    zone?: unknown;
+  };
   if (typeof endpoint !== "string" || endpoint.length > MAX_ENDPOINT) return null;
   if (typeof keys?.p256dh !== "string" || typeof keys.auth !== "string") return null;
-  return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
+  return {
+    endpoint,
+    keys: { p256dh: keys.p256dh, auth: keys.auth },
+    ...(typeof zone === "string" && zone.length <= MAX_ZONE ? { zone } : {}),
+  };
 }
 
 /** The words of a reminder: "Call the bank is due today 3:00 PM". Dates are as the person's zone sees them. */

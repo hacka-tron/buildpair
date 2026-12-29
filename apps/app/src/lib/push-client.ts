@@ -48,6 +48,8 @@ export type PushEnv = {
   /** The service worker if it was started before, without starting it. */
   existing(): Promise<Registration | null>;
   api<T>(path: string, init?: { method?: "GET" | "POST"; body?: unknown; as?: string }): Promise<T>;
+  /** The device's time zone, for quiet hours, when it says one. */
+  zone(): string | undefined;
   /** Who turned notifications on in this browser (one person at a time), kept on the device. */
   owner: { get(): Promise<string | null>; set(id: string): Promise<void>; clear(): Promise<void> };
 };
@@ -112,7 +114,8 @@ export function createPush(env: PushEnv) {
   /** Tell the server about this browser (again is fine). */
   function save(userId: string, sub: Subscription) {
     const keys = sub.toJSON().keys;
-    return env.api("/me/push", { method: "POST", as: userId, body: { endpoint: sub.endpoint, keys } });
+    const body = { endpoint: sub.endpoint, keys, zone: env.zone() };
+    return env.api("/me/push", { method: "POST", as: userId, body });
   }
 
   /** Work out what to show. Never asks the browser anything. */
@@ -177,8 +180,9 @@ export function createPush(env: PushEnv) {
 
   /** The button. Asks the browser its question (this must run straight from the press), then subscribes. */
   async function enable(userId: string): Promise<void> {
-    const mine = ++turn;
+    // Before taking a turn: a second press must not make the first one's end count for nothing.
     if (state.busy || !env.supported() || !key) return;
+    const mine = ++turn;
     // Told no already: the browser won't ask again, and neither do we.
     if (env.permission() === "denied") return void set({ kind: "blocked", error: "" });
     set({ busy: true, error: "" });
@@ -230,6 +234,7 @@ export function createPush(env: PushEnv) {
 
   /** Take this browser off, here and on the server. The browser's own part never depends on the server. */
   async function disable(userId: string): Promise<void> {
+    if (state.busy) return;
     const mine = ++turn;
     set({ busy: true, error: "" });
     await leave(userId);

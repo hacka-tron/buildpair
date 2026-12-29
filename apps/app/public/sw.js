@@ -18,6 +18,8 @@ function chromium() {
 }
 
 const ID = /^[0-9A-Za-z]{1,40}$/;
+/** What this version knows. A summary is what came in quiet hours, told in one when they end. */
+const KINDS = ["reminder", "request", "invitation", "summary"];
 const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
 
 /** What a push says, read defensively. Only our server can make one for this browser, but nothing is trusted. */
@@ -25,8 +27,13 @@ function read(event) {
   try {
     const m = event.data ? event.data.json() : null;
     if (!m || typeof m !== "object") return null;
-    const kind = m.k === "reminder" || m.k === "request" ? m.k : null;
-    if (!kind || !ID.test(text(m.spaceId, 41))) return null;
+    // A kind from a newer server than this worker: its words are shown, and pressing it opens the start page.
+    if (!KINDS.includes(m.k)) {
+      const [title, body] = [text(m.title, 100), text(m.body, 300)];
+      return title && body ? { kind: "other", title, body, tag: text(m.tag, 100) || "buildpair" } : null;
+    }
+    const kind = m.k;
+    if (!ID.test(text(m.spaceId, 41))) return null;
     const itemId = typeof m.itemId === "string" && ID.test(m.itemId) ? m.itemId : null;
     if (kind === "reminder" && !itemId) return null;
     return {
@@ -42,8 +49,13 @@ function read(event) {
   }
 }
 
-/** Where pressing a notification goes: the item, or the Spaces list where join requests wait. */
-const pathFor = (d) => (d.kind === "reminder" ? `/spaces/${d.spaceId}?item=${d.itemId}` : "/spaces");
+/** Where pressing a notification goes: the item, the Spaces list where join requests wait, or Activity, which has all. */
+const pathFor = (d) =>
+  d.kind === "reminder"
+    ? `/spaces/${d.spaceId}?item=${d.itemId}`
+    : d.kind === "request"
+      ? "/spaces"
+      : "/activity";
 
 self.addEventListener("push", (event) => event.waitUntil(onPush(event)));
 
@@ -65,7 +77,10 @@ async function onPush(event) {
   await self.registration.showNotification(d.title, {
     body: d.body,
     tag: d.tag,
-    data: message ? { kind: d.kind, spaceId: d.spaceId, itemId: d.itemId } : { kind: "other" },
+    data:
+      message && d.kind !== "other"
+        ? { kind: d.kind, spaceId: d.spaceId, itemId: d.itemId }
+        : { kind: "other" },
   });
   // Tabs that are hidden would show the reminder later, when they come back into view, and one in view would
   // show it now. It has been shown.
@@ -82,7 +97,7 @@ async function onClick(data) {
   const ok =
     data.kind === "reminder"
       ? ID.test(data.spaceId || "") && ID.test(data.itemId || "")
-      : data.kind === "request";
+      : KINDS.includes(data.kind);
   const path = ok ? pathFor(data) : "/";
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   const open = windows.find((w) => new URL(w.url).origin === self.location.origin);

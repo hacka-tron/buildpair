@@ -28,8 +28,9 @@ import {
 } from "./db/schema";
 import { sendEmail } from "./email";
 import { assertConfig, type Env, isEmailAllowed, SLOW_DOWN, testLogin, withinLimit } from "./env";
-import { addInvitationRoutes, endBlocked, endForLeaver } from "./invitations";
+import { type After, addInvitationRoutes, endBlocked, endForLeaver } from "./invitations";
 import { keyed } from "./keyed";
+import { MuteChange, NoticeChange } from "./notices";
 import { readSubscription } from "./push";
 import { address, type CodeDeps, requestReset, resetWithCode } from "./reset-codes";
 import { safeError } from "./safe-error";
@@ -621,7 +622,9 @@ app.get("/me/push", async (c) => c.json({ key: await myHub(c).pushKey() }));
 
 app.post("/me/push", async (c) => {
   const sub = readSubscription(await jsonBody(c));
-  const saved = sub ? await myHub(c).pushSubscribe(sub.endpoint, sub.keys) : false;
+  const saved = sub
+    ? await myHub(c).pushSubscribe(sub.endpoint, sub.keys, { userId: c.get("userId"), zone: sub.zone })
+    : false;
   if (!saved)
     return c.json(
       err("push_refused", "This browser can't get notifications from Buildpair. Try another browser."),
@@ -642,6 +645,41 @@ app.post("/me/push/check", async (c) => {
   const on =
     typeof endpoint === "string" && endpoint.length <= MAX_ENDPOINT && (await myHub(c).pushHas(endpoint));
   return c.json({ on });
+});
+
+/** What this person wants to be told, and when (notices.ts). Theirs alone, for all their browsers. */
+app.get("/me/notifications", async (c) => {
+  const mine = await drizzle(c.env.DB)
+    .select({ id: memberships.spaceId })
+    .from(memberships)
+    .where(eq(memberships.userId, c.get("userId")))
+    .all();
+  return c.json(await myHub(c).noticeState(mine.map((m) => m.id)));
+});
+
+app.post("/me/notifications", async (c) => {
+  const body = NoticeChange.safeParse(await jsonBody(c));
+  if (!body.success) return c.json(err("invalid", "Couldn't read that change. Try again."), 400);
+  const state = await myHub(c).saveNotices(c.get("userId"), body.data.set, body.data.zone);
+  if (!state)
+    return c.json(
+      err("invalid", "Quiet hours can't start and end at the same time. Pick another time."),
+      400,
+    );
+  return c.json(state);
+});
+
+/** Mute a space for yourself. Nobody in it is told. */
+app.post("/me/notifications/mute", async (c) => {
+  const body = MuteChange.safeParse(await jsonBody(c));
+  if (!body.success) return c.json(err("invalid", "Couldn't read that change. Try again."), 400);
+  const { spaceId, muted, zone } = body.data;
+  if (muted && !(await inSpace(c.env, spaceId, c.get("userId"))))
+    return c.json(err("not_found", "Space not found."), 404);
+  const state = await myHub(c).muteSpace(c.get("userId"), spaceId, muted, zone);
+  if (!state)
+    return c.json(err("too_many", "You've muted a lot of spaces. Unmute one you no longer need."), 409);
+  return c.json(state);
 });
 
 app.get("/spaces", async (c) => {
@@ -858,7 +896,7 @@ app.post("/invites/:token/accept", async (c) => {
   if (!invite || dead) {
     return c.json(err("invite_expired", "This invite link has expired. Ask for a new one."), 410);
   }
-  const status = await askToJoin(c.env, invite.spaceId, userId, c.get("userName"));
+  const status = await askToJoin(c.env, c.executionCtx, invite.spaceId, userId, c.get("userName"));
   return c.json({ spaceId: invite.spaceId, spaceName: invite.name, status });
 });
 
@@ -866,7 +904,7 @@ app.post("/invites/:token/accept", async (c) => {
  * Puts a request to join in front of the space's owner, who decides. Someone they blocked gets the same answer,
  * but the request goes nowhere.
  */
-async function askToJoin(env: Env, spaceId: string, userId: string, name: string) {
+async function askToJoin(env: Env, ctx: After, spaceId: string, userId: string, name: string) {
   const db = drizzle(env.DB);
   const blocked = await db
     .select({ id: blocks.blockedId })
@@ -888,7 +926,8 @@ async function askToJoin(env: Env, spaceId: string, userId: string, name: string
     if (!(await dropIfBlocked(env, spaceId, userId))) {
       // An approval may have let them in between the look at their role and the insert.
       if (await dropIfMember(env, spaceId, userId)) return "member";
-      await tellOwner(env, spaceId, true);
+      // After the answer, so how long it takes says nothing about what the owner wants to be told.
+      ctx.waitUntil(tellOwner(env, spaceId, true));
     }
   }
   return "requested";
@@ -1535,7 +1574,8 @@ app.post("/discover/:spaceId/offer", async (c) => {
       });
     if (!(await dropIfBlocked(c.env, spaceId, me))) {
       if (await dropIfMember(c.env, spaceId, me)) return c.json({ status: "member" });
-      await tellOwner(c.env, spaceId, true);
+      // After the answer, as for a request by link.
+      c.executionCtx.waitUntil(tellOwner(c.env, spaceId, true));
     }
   }
   return c.json({ status: "requested" });

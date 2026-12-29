@@ -12,6 +12,8 @@ vi.mock("./auth", () => ({ authClient: { signOut: signOutRequest, useSession: vi
 vi.mock("./blocks", () => ({ resetBlocks: vi.fn() }));
 const resetInvitations = vi.fn();
 vi.mock("./invitations", () => ({ resetInvitations }));
+const resetNotices = vi.fn();
+vi.mock("./notices", () => ({ resetNotices }));
 vi.mock("./storage", () => ({
   spaceStorage: new MemoryStorage(),
   clearCopies: async (keep?: string) => {
@@ -45,6 +47,7 @@ it("stops syncing, signs out, then clears the device", async () => {
   await signOut();
   expect(log).toEqual(["stop", "request", "clear"]);
   expect(resetInvitations).toHaveBeenCalled();
+  expect(resetNotices).toHaveBeenCalled();
 });
 
 it("clears the device when the sign-out request can't get through", async () => {

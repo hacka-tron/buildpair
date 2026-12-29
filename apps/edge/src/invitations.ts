@@ -18,6 +18,9 @@ import type { SpaceRoom } from "./space-room";
 
 type App = { Bindings: Env; Variables: { userId: string; userName: string } };
 
+/** Where work goes that is done after the answer. */
+export type After = Pick<ExecutionContext, "waitUntil">;
+
 /** What app.ts already does for links and join requests, handed in so the two can't drift (or import in a circle). */
 export interface Joining {
   room(env: Env, spaceId: string): DurableObjectStub<SpaceRoom>;
@@ -30,7 +33,13 @@ export interface Joining {
     name: string,
     options: { ownerId?: string },
   ): Promise<boolean>;
-  askToJoin(env: Env, spaceId: string, userId: string, name: string): Promise<"member" | "requested">;
+  askToJoin(
+    env: Env,
+    ctx: After,
+    spaceId: string,
+    userId: string,
+    name: string,
+  ): Promise<"member" | "requested">;
   dropIfMember(env: Env, spaceId: string, userId: string): Promise<unknown>;
   closed: { error: string; code: string };
 }
@@ -88,7 +97,7 @@ async function ownCode(env: Env, userId: string): Promise<string> {
 }
 
 /** Picks out invitations a block stands in the way of, were they to reach `userId`: between the two, either way, or by the space's owner. */
-const blockedFor = (userId: string) => `EXISTS (SELECT 1 FROM blocks
+export const blockedFor = (userId: string) => `EXISTS (SELECT 1 FROM blocks
   WHERE (blocker_id = invitations.inviter_id AND blocked_id = ${userId})
     OR (blocker_id = ${userId} AND blocked_id = invitations.inviter_id)
     OR (blocker_id = (SELECT owner_id FROM spaces WHERE id = invitations.space_id) AND blocked_id = ${userId}))`;
@@ -141,10 +150,16 @@ export async function endForLeaver(env: Env, spaceId: string, userId: string) {
   ]);
 }
 
-/** Tells a person's open apps to look again. The notice join requests use, so older apps know it too. */
-async function tell(env: Env, userId: string, spaceId: string) {
+/**
+ * Tells a person's open apps to look again. The notice join requests use, so older apps know it too. `invited` is
+ * the space's name when they were just invited to it, and then their browsers may be told as well.
+ */
+async function tell(env: Env, userId: string, spaceId: string, invited?: string) {
   try {
-    await env.USER_HUB.get(env.USER_HUB.idFromName(userId)).requestsChanged(spaceId);
+    await env.USER_HUB.get(env.USER_HUB.idFromName(userId)).requestsChanged(
+      spaceId,
+      invited === undefined ? undefined : { name: invited, what: "invitation" },
+    );
   } catch {
     // A missed notice only means it shows at the next reload.
   }
@@ -246,7 +261,7 @@ export function addInvitationRoutes(app: Hono<App>, joining: Joining) {
     const member = await inSpace(env, spaceId, person ?? "");
     const reaches = blocked || member ? null : person;
     const space = await db
-      .select({ ownerId: spaces.ownerId })
+      .select({ ownerId: spaces.ownerId, name: spaces.name })
       .from(spaces)
       .where(eq(spaces.id, spaceId))
       .get();
@@ -274,9 +289,10 @@ export function addInvitationRoutes(app: Hono<App>, joining: Joining) {
     )
       .bind(spaceId, me, target)
       .run();
-    // Not waited for, so it adds no time that would set a real person apart.
+    // Not waited for, so neither this nor what their notification settings make of it adds time that would set a
+    // real person apart.
     if (reaches && made.meta.changes && !stopped.meta.changes)
-      c.executionCtx.waitUntil(tell(env, reaches, spaceId));
+      c.executionCtx.waitUntil(tell(env, reaches, spaceId, space?.name));
     return c.json({ status: "invited" });
   });
 
@@ -494,7 +510,7 @@ export function addInvitationRoutes(app: Hono<App>, joining: Joining) {
     try {
       // The owner's invitation is their approval. Anyone else's works like their link: the owner still decides.
       if (open.invitation.inviterId !== open.ownerId) {
-        const status = await joining.askToJoin(env, spaceId, me, c.get("userName"));
+        const status = await joining.askToJoin(env, c.executionCtx, spaceId, me, c.get("userName"));
         await spend(env, claimed);
         c.executionCtx.waitUntil(tell(env, me, spaceId));
         return answer(status);

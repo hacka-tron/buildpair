@@ -256,13 +256,34 @@ describe("a reminder", () => {
     await abroad.hello({}, "Pacific/Honolulu");
     await work(maya);
     expect(await nextAt(maya)).toBeNull();
-    // A made-up zone changes nothing.
-    await abroad.hello({}, "Mars/Base");
-    const zone = await runInDurableObject(maya.hub, (_h, s) =>
-      s.storage.sql.exec<{ zone: string }>("SELECT zone FROM person").one(),
-    );
-    expect(zone.zone).toBe("Pacific/Honolulu");
+    // A made-up zone changes nothing, and neither does what a device that doesn't know its zone sends.
+    for (const zone of ["Mars/Base", "unknown"]) {
+      await abroad.hello({}, zone);
+      const kept = await runInDurableObject(maya.hub, (_h, s) =>
+        s.storage.sql.exec<{ zone: string }>("SELECT zone FROM person").one(),
+      );
+      expect(kept.zone).toBe("Pacific/Honolulu");
+    }
     expect(phone.due()).toBe(1);
+  });
+
+  it("counts in UTC while no device has named a zone, and no zone counts as known", async () => {
+    const maya = await person("maya");
+    const home = await spaceOf(maya);
+    const itemId = newId();
+    await run(maya, home, todo(itemId, { dueTime: "20:00" }));
+    const phone = await device(maya, "unknown");
+    await phone.set(home, itemId, "at");
+    await work(maya);
+    expect(await nextAt(maya)).toBe("2027-01-04T20:00");
+    const zones = await runInDurableObject(maya.hub, (_h, s) =>
+      s.storage.sql.exec<{ zone: string }>("SELECT zone FROM person").toArray(),
+    );
+    expect(zones.filter((z) => z.zone !== "")).toEqual([]);
+    await goTo(maya, "2027-01-04T19:59:59Z");
+    expect(phone.due()).toBe(0);
+    await goTo(maya, "2027-01-04T20:00:00Z");
+    await phone.waitFor((m) => m.t === "due");
   });
 });
 

@@ -121,6 +121,30 @@ describe("the service worker", () => {
     expect(hidden.postMessage).not.toHaveBeenCalled();
   });
 
+  it("shows an invitation and the summary after quiet hours", async () => {
+    const w = worker([win()]);
+    await w.push({ ...request, k: "invitation", title: "Invitation", body: "Someone invites you to Life" });
+    await w.push({ ...request, k: "summary", title: "While you were away", body: "2 join requests in Life" });
+    expect(w.shown).toMatchObject([
+      { title: "Invitation", options: { data: { kind: "invitation", spaceId: B } } },
+      { title: "While you were away", options: { data: { kind: "summary", spaceId: B } } },
+    ]);
+  });
+
+  it("shows the words of a kind it doesn't know yet, cut to size, and nothing else of it", async () => {
+    const w = worker([]);
+    await w.push({
+      k: "later",
+      title: "Jordan in Life",
+      body: "Go go go",
+      spaceId: "../x",
+      path: "//evil.example",
+    });
+    expect(w.shown).toEqual([
+      { title: "Jordan in Life", options: { body: "Go go go", tag: "buildpair", data: { kind: "other" } } },
+    ]);
+  });
+
   it("shows nothing when a Buildpair tab is in view, since the app shows it", async () => {
     const w = worker([win(), win({ visibilityState: "visible" })]);
     await w.push(reminder);
@@ -191,6 +215,17 @@ describe("the service worker", () => {
       const w = worker([]);
       await click(w, { kind: "request", spaceId: B });
       expect(w.opened).toEqual(["/spaces"]);
+    });
+
+    it("opens Activity, where invitations wait, for an invitation and for the summary", async () => {
+      for (const kind of ["invitation", "summary"]) {
+        const w = worker([]);
+        await click(w, { kind, spaceId: B });
+        expect(w.opened).toEqual(["/activity"]);
+        const open = win();
+        await click(worker([open]), { kind, spaceId: B });
+        expect(open.postMessage).toHaveBeenCalledWith({ t: "open", path: "/activity" });
+      }
     });
 
     it("brings an open tab there instead of making another", async () => {

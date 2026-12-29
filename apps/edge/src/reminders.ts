@@ -133,10 +133,22 @@ export class ReminderAgenda {
     this.ctx.storage.sql.exec("INSERT OR IGNORE INTO person (id, user_id, zone) VALUES (1, ?, '')", userId);
   }
 
-  private person(): { user_id: string; zone: string } | undefined {
+  /** Whose hub this is, and their time zone ("" while no device has named one). */
+  person(): { user_id: string; zone: string } | undefined {
+    if (!this.ready()) return undefined;
     return this.ctx.storage.sql
       .exec<{ user_id: string; zone: string }>("SELECT user_id, zone FROM person")
       .toArray()[0];
+  }
+
+  /** A browser of this person's named its time zone. The latest device counts, as when one connects. */
+  device(userId: string, zone: string | undefined) {
+    this.owner(userId);
+    if (zone === undefined || !isTimeZone(zone) || zone === this.person()?.zone) return;
+    this.ctx.storage.sql.exec("UPDATE person SET zone = ?", zone);
+    // A new zone moves every reminder.
+    const now = Date.now();
+    this.look(now, now);
   }
 
   /** Choices from a device, with its time zone. Returns what to answer that device when it asked for everything. */
@@ -145,7 +157,8 @@ export class ReminderAgenda {
     const now = Date.now();
     const person = this.person();
     if (!person) return null;
-    const zone = isTimeZone(msg.zone) ? msg.zone : person.zone || "UTC";
+    // One we can't work with leaves the last known one, or none, and then reminders count in UTC.
+    const zone = isTimeZone(msg.zone) ? msg.zone : person.zone;
     if (zone !== person.zone) sql.exec("UPDATE person SET zone = ?", zone);
     // Connecting is also when missed news is caught up on, and a new zone moves every reminder.
     if (msg.all || zone !== person.zone) this.look(now, now);

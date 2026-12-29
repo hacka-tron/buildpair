@@ -1,4 +1,4 @@
-import { emptySpace, type SpaceState } from "@buildpair/domain";
+import { emptySpace, isTimeZone, type SpaceState } from "@buildpair/domain";
 import type { InboxClientMessage, Item } from "@buildpair/protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -14,6 +14,9 @@ vi.mock("react", () => ({
   useEffect: vi.fn(),
   useSyncExternalStore: (_: unknown, get: () => unknown) => get(),
 }));
+
+const knownZone = vi.fn((): string | undefined => "Europe/Berlin");
+vi.mock("./zone", () => ({ knownZone: () => knownZone() }));
 
 const lib = await import("./reminders");
 const {
@@ -55,6 +58,28 @@ beforeEach(() => {
 });
 
 describe("reminders on this device", () => {
+  it("a device that doesn't know its zone names none, so the last known one stays", async () => {
+    const box = inbox();
+    connectReminders("maya", box.send);
+    await settle();
+    expect(box.sent.at(-1)!.zone).toBe("Europe/Berlin");
+    knownZone.mockReturnValue(undefined);
+    try {
+      connectReminders("maya", box.send);
+      await settle();
+      const hello = box.sent.at(-1)!;
+      setReminder("maya", "life", A, "30m");
+      for (const { zone } of [hello, box.sent.at(-1)!]) {
+        expect(isTimeZone(zone)).toBe(false);
+        // Every server takes the message all the same: the zone is a text of 1 to 64 characters.
+        expect(zone.length).toBeGreaterThan(0);
+      }
+      expect(lib.deviceZone()).toBe("UTC");
+    } finally {
+      knownZone.mockReturnValue("Europe/Berlin");
+    }
+  });
+
   it("keeps a choice made offline, also over a restart, and sends it with the time zone and when it was made", async () => {
     setReminder("maya", "life", A, "30m");
     await settle();

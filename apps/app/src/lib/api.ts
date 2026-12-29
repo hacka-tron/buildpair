@@ -207,3 +207,25 @@ export const acceptInvitation = (spaceId: string) =>
   );
 export const declineInvitation = (spaceId: string) =>
   api<{ ok: true }>(`/me/invitations/${spaceId}/decline`, { method: "POST" });
+
+/** What you hear about, and when it is quiet (`from` and `until` are HH:MM). For all your browsers. */
+export interface NoticeSettings {
+  reminders: boolean;
+  messages: boolean;
+  /** Requests to join your spaces, and invitations. */
+  requests: boolean;
+  highFives: boolean;
+  quiet: boolean;
+  from: string;
+  until: string;
+}
+export interface NoticeState {
+  settings: NoticeSettings;
+  /** The spaces you muted. Nobody in them is told. */
+  muted: string[];
+}
+export const getNotices = (as: string) => api<NoticeState>("/me/notifications", { as });
+export const setNotices = (as: string, set: Partial<NoticeSettings>, zone?: string) =>
+  api<NoticeState>("/me/notifications", { method: "POST", as, body: { set, zone } });
+export const muteSpace = (as: string, spaceId: string, muted: boolean, zone?: string) =>
+  api<NoticeState>("/me/notifications/mute", { method: "POST", as, body: { spaceId, muted, zone } });

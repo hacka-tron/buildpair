@@ -3,6 +3,7 @@ import { api } from "./api";
 import { createPush, type PushEnv, type Registration } from "./push-client";
 import { kvStorage } from "./storage";
 import { shownAsNotification } from "./ticks";
+import { knownZone } from "./zone";
 
 const OWNER = "push-owner";
 
@@ -24,6 +25,7 @@ const env: PushEnv = {
   existing: async () =>
     ((await navigator.serviceWorker.getRegistration("/")) as unknown as Registration) ?? null,
   api,
+  zone: knownZone,
   owner: {
     get: () => kvStorage.get(OWNER),
     set: (id) => kvStorage.set(OWNER, id),
@@ -41,7 +43,7 @@ export const disablePush = push.disable;
 export const leavePush = push.leave;
 
 /** What the service worker may tell a tab, read strictly. */
-const OPEN = /^\/spaces(\/[0-9A-Za-z]{1,40}\?item=[0-9A-Za-z]{1,40})?$/;
+const OPEN = /^\/activity$|^\/spaces(\/[0-9A-Za-z]{1,40}\?item=[0-9A-Za-z]{1,40})?$/;
 const ID = /^[0-9A-Za-z]{1,40}$/;
 
 /**

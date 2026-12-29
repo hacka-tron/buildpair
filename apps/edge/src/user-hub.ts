@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { InboxClientMessage, type InboxMessage, type ReadPositions } from "@buildpair/protocol";
 import type { Env } from "./env";
+import { type HeldWhat, type NoticeSettings, type NoticeState, Notices, requestMessage } from "./notices";
 import { PushBox, REMINDER_TTL_S, REQUEST_TTL_S, reminderWords } from "./push";
 import { ReminderAgenda } from "./reminders";
 import { throwSafely } from "./safe-error";
@@ -30,7 +31,8 @@ type Window = { start: number; count: number };
  * One instance per person. Each of their devices keeps one hibernatable socket here; spaces poke it
  * when they have news, so a device knows which spaces to sync without holding a socket per space.
  * It also keeps how far they've read each space, so reading on one device clears the dot on the others, and their
- * reminders (reminders.ts), and their browsers' push subscriptions with the messages waiting to go (push.ts).
+ * reminders (reminders.ts), and their browsers' push subscriptions with the messages waiting to go (push.ts), and
+ * what they want to be told and when (notices.ts).
  * Later: phone push tokens and the Activity inbox.
  */
 export class UserHub extends DurableObject<Env> {
@@ -47,6 +49,7 @@ export class UserHub extends DurableObject<Env> {
     () => this.reschedule(),
     (due) => this.pushDue(due),
   );
+  private readonly notices = new Notices(this.ctx, this.env, this.push, () => this.agenda.person());
 
   /**
    * Made when a person's hub is first used, not in the constructor. The same class also serves as the counter below,
@@ -62,12 +65,15 @@ export class UserHub extends DurableObject<Env> {
     sql.exec("CREATE TABLE IF NOT EXISTS erased (id INTEGER PRIMARY KEY CHECK (id = 1))");
     this.agenda.tables();
     this.push.tables();
+    this.notices.tables();
     this.tablesMade = true;
   }
 
-  /** One alarm serves reminders and pushes: it is set for whichever comes first. */
+  /** One alarm serves reminders, pushes and what quiet hours hold: it is set for whichever comes first. */
   private async reschedule(): Promise<void> {
-    const times = [this.agenda.nextAt(), this.push.nextAt()].filter((t): t is number => t !== null);
+    const times = [this.agenda.nextAt(), this.push.nextAt(), this.notices.nextAt()].filter(
+      (t): t is number => t !== null,
+    );
     if (times.length) await this.ctx.storage.setAlarm(Math.min(...times));
     else await this.ctx.storage.deleteAlarm();
   }
@@ -101,6 +107,7 @@ export class UserHub extends DurableObject<Env> {
       // A hub that holds reminders is a person's, so its newer tables are made now if nobody has connected since.
       if (this.agenda.ready()) this.tables();
       await this.agenda.run();
+      await this.notices.run();
       await this.push.run();
       return this.reschedule();
     }
@@ -128,33 +135,69 @@ export class UserHub extends DurableObject<Env> {
     if (mine) await this.agenda.news(spaceId);
   }
 
-  /** This person left a space or was removed from it, so their reminders there end. */
+  /** This person left a space or was removed from it, so their reminders there end and a mute is forgotten. */
   async leftSpace(spaceId: string): Promise<void> {
+    this.notices.left(spaceId);
     await this.agenda.left(spaceId);
   }
 
   /**
-   * Someone asked to join this person's space, or the owner answered: the waiting count changed. `asks` is given
-   * for a new request, with the space's name, and then their browsers are told too.
+   * Someone asked to join this person's space, or the owner answered, or an invitation to this person changed: the
+   * waiting count changed. `news` is given for a new request or invitation, with the space's name, and then their
+   * browsers are told too, if and when their settings let it.
    */
-  async requestsChanged(spaceId: string, asks?: { name: string }): Promise<void> {
+  async requestsChanged(spaceId: string, news?: { name: string; what?: HeldWhat }): Promise<void> {
     this.sendAll({ t: "requests", spaceId });
-    if (!asks) return;
+    if (!news) return;
     this.tables();
-    if (this.erased()) return;
-    if (!(await this.push.vapid()) || !this.push.askedAgain(spaceId, Date.now())) return;
-    const chars = [...asks.name];
-    const name = chars.length > 60 ? `${chars.slice(0, 59).join("").trimEnd()}…` : asks.name;
-    await this.push.send(
-      {
-        k: "request",
-        title: "Join request",
-        body: `Someone asks to join ${name}`,
-        tag: `request:${spaceId}`,
-        spaceId,
-      },
-      REQUEST_TTL_S,
-    );
+    if (this.erased() || !(await this.push.active())) return;
+    const what = news.what ?? "request";
+    const now = Date.now();
+    const may = this.notices.may("requests", spaceId, now);
+    if (may === "never") return;
+    if (may === "held") {
+      this.notices.hold(what, spaceId);
+      return this.reschedule();
+    }
+    if (!this.push.askedAgain(spaceId, now)) return;
+    await this.push.send(requestMessage(what, spaceId, news.name), REQUEST_TTL_S);
+  }
+
+  /** What this person wants to be told, with mutes only for `spaceIds`, the spaces they are in. */
+  async noticeState(spaceIds: string[]): Promise<NoticeState> {
+    this.tables();
+    this.notices.keepOnly(spaceIds);
+    return this.notices.state();
+  }
+
+  /** Save a change to the settings. Null when it can't be: quiet hours that start and end at the same time. */
+  async saveNotices(
+    userId: string,
+    change: Partial<NoticeSettings>,
+    zone?: string,
+  ): Promise<NoticeState | null> {
+    this.tables();
+    if (this.erased() || !this.notices.save(change)) return null;
+    return this.noticesChanged(userId, zone);
+  }
+
+  /** Mute a space, or no longer. Null when too many are muted. The caller has checked that they are in it. */
+  async muteSpace(
+    userId: string,
+    spaceId: string,
+    muted: boolean,
+    zone?: string,
+  ): Promise<NoticeState | null> {
+    this.tables();
+    if (this.erased() || !this.notices.mute(spaceId, muted)) return null;
+    return this.noticesChanged(userId, zone);
+  }
+
+  /** The end of quiet hours may have moved, for what waits. */
+  private async noticesChanged(userId: string, zone?: string): Promise<NoticeState> {
+    this.agenda.device(userId, zone);
+    await this.reschedule();
+    return this.notices.state();
   }
 
   /** The key a browser needs to subscribe, or null when this environment can't send pushes. */
@@ -163,9 +206,14 @@ export class UserHub extends DurableObject<Env> {
   }
 
   /** Save this browser's subscription. False when it is refused (not a push service's address, bad keys, no key here). */
-  async pushSubscribe(endpoint: string, keys: Keys): Promise<boolean> {
+  async pushSubscribe(
+    endpoint: string,
+    keys: Keys,
+    device?: { userId: string; zone?: string },
+  ): Promise<boolean> {
     this.tables();
     if (this.erased() || !(await this.push.subscribe(endpoint, keys))) return false;
+    if (device) this.agenda.device(device.userId, device.zone);
     await this.reschedule();
     return true;
   }
@@ -185,6 +233,8 @@ export class UserHub extends DurableObject<Env> {
 
   /** A reminder is due: the room says what it is about right now, and the person's browsers are told. */
   private async pushDue(due: { userId: string; zone: string; spaceId: string; itemId: string }) {
+    // Switched off, it still shows in the open app.
+    if (this.notices.may("reminders", due.spaceId, Date.now()) === "never") return;
     if (!(await this.push.active())) return;
     let words = { title: "Reminder", body: "You have a reminder" };
     try {
@@ -212,6 +262,7 @@ export class UserHub extends DurableObject<Env> {
     this.ctx.storage.sql.exec("DELETE FROM seen");
     await this.agenda.erase();
     this.push.erase();
+    this.notices.erase();
     await this.ctx.storage.deleteAlarm();
     for (const ws of this.ctx.getWebSockets()) closeQuietly(ws, 1000, "Account deleted");
   }
