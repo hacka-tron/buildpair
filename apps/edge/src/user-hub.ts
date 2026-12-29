@@ -31,9 +31,9 @@ export const MESSAGE_WINDOW_MS = 10_000;
 /** Password tries one counter allows in its window (see `attempt`): 10 in 10 minutes. */
 export const GUESS_LIMIT = 10;
 export const GUESS_WINDOW_MS = 10 * 60_000;
-/** Password reset codes one counter allows in its window: 10 in 24 hours (owner, 2026-12-29). */
-export const RESET_LIMIT = 10;
-export const RESET_WINDOW_MS = 24 * 60 * 60_000;
+/** Emailed codes of one kind (reset or confirm) one counter allows in its window: 10 in 24 hours (owner, 2026-12-29). */
+export const CODE_LIMIT = 10;
+export const CODE_WINDOW_MS = 24 * 60 * 60_000;
 
 /** Kept on the socket (`serializeAttachment`) so a hibernating hub still remembers it. */
 type Window = { start: number; count: number };
@@ -116,15 +116,15 @@ export class UserHub extends DurableObject<Env> {
   }
 
   /**
-   * Counts one password try for the instance named `signin:<key>`, or one request for a reset code for the one named
-   * `reset:<key>` (never a person's hub, whose name is their id), and says how long to wait, in milliseconds, or 0
-   * when it may go ahead. An instance only ever counts one of the two. Exact, because this object runs
+   * Counts one password try for the instance named `signin:<key>`, or one request for an emailed code for the one
+   * named `reset:<key>` or `confirm:<key>` (never a person's hub, whose name is their id), and says how long to wait, in milliseconds, or 0
+   * when it may go ahead. An instance only ever counts one of these. Exact, because this object runs
    * one call at a time and the count is written without waiting. The window starts at the first try and has a fixed
    * length, so tries can't outrun it by being spread over many addresses or sent all at once.
    * Tries over the limit are not counted again. An alarm at the end of the window erases everything here.
    */
-  async attempt(what: "password" | "reset" = "password"): Promise<number> {
-    const [limit, ms] = what === "reset" ? [RESET_LIMIT, RESET_WINDOW_MS] : [GUESS_LIMIT, GUESS_WINDOW_MS];
+  async attempt(what: "password" | "reset" | "confirm" = "password"): Promise<number> {
+    const [limit, ms] = what === "password" ? [GUESS_LIMIT, GUESS_WINDOW_MS] : [CODE_LIMIT, CODE_WINDOW_MS];
     const now = Date.now();
     const kv = this.ctx.storage.kv;
     let win = kv.get<Counted>("w");

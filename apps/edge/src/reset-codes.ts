@@ -20,7 +20,7 @@ import { type Env, isEmailAllowed, testLogin } from "./env";
  *
  * - 5 tries and 10 minutes per request. A try is counted by one UPDATE before the code is compared, and a right
  *   code is claimed by one DELETE, so tries sent at the same moment can't pass and a code works once.
- * - Asking for a reset code is limited per account (`resetRefusal` in app.ts), so strangers can't fill an inbox with them.
+ * - Asking is limited per account or address (`resetRefusal` and `confirmRefusal` in app.ts), so strangers can't fill an inbox with them.
  *   Over the limit no new request opens and the open ones stay. A try is only ever compared with its own request,
  *   so one person's requests never push out another's.
  * - An address with no account gets the same cookie, the same answers and the same stored rows, held under a
@@ -72,6 +72,8 @@ export interface CodeDeps {
   keyed(env: Env, label: string, value: string): Promise<string>;
   /** Counts one request for a reset code. The answer to give when there were too many, throws when it can't count. */
   resetRefusal(c: Ctx, email: string): Promise<Response | null>;
+  /** The same for a confirmation code. */
+  confirmRefusal(c: Ctx, email: string): Promise<Response | null>;
   /** The settings of the device cookie, so the phone app keeps ours the same way. */
   cookie(env: Env): { path: string; httpOnly: true; sameSite: "Lax"; secure: boolean; domain?: string };
 }

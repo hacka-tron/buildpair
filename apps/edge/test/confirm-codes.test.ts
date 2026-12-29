@@ -1,4 +1,4 @@
-import { env, SELF } from "cloudflare:test";
+import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
 import { newId } from "@buildpair/domain";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
@@ -109,6 +109,7 @@ describe("a confirmation code belongs to the device that asked for it", () => {
     const to = address();
     const owner = await signUp(to);
     for (let i = 0; i < 12; i++) await ask(to);
+    expect((await ask(to)).res.status).toBe(429);
     await signUp(to);
     expect((await confirm(to, TEST_OTP, owner.cookie)).status).toBe(200);
   });
@@ -710,5 +711,150 @@ describe("the session made after confirming", () => {
       .bind(id)
       .first();
     expect(row).toEqual({ ok: 0, sessions: 0 });
+  });
+});
+
+describe("at most ten confirmation codes a day for one address", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const DAY = 24 * 60 * 60_000;
+  const ten = Array(10).fill(200);
+  const SIGN_UP = "/api/auth/sign-up/email";
+  const ASK = "/api/auth/email-otp/send-verification-otp";
+  /** Asks inside the test's own Worker, so the emails and the counters' names can be seen. */
+  const here = (path: string, to: string, overrides: Partial<typeof env> = {}) =>
+    app.fetch(
+      new Request(`${BASE}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: ORIGIN },
+        body: JSON.stringify(
+          path === SIGN_UP
+            ? { name: "Maya", email: to, password: PASSWORD }
+            : { email: to, type: "email-verification" },
+        ),
+      }),
+      { ...env, ...overrides },
+    );
+  const accounts = async (to: string) =>
+    (await env.DB.prepare("SELECT count(*) AS n FROM user WHERE email = ?")
+      .bind(to.toLowerCase())
+      .first<{ n: number }>())!.n;
+
+  it("counts making the account and asking together, sends ten emails, then says how long to wait", async () => {
+    const to = address();
+    const sent = vi.spyOn(email, "sendEmail");
+    const answers: Response[] = [];
+    for (let i = 0; i < 12; i++)
+      answers.push(await here(i % 3 ? ASK : SIGN_UP, i % 2 ? to.toUpperCase() : to));
+    expect(answers.map((r) => r.status)).toEqual([...ten, 429, 429]);
+    expect(sent).toHaveBeenCalledTimes(10);
+    const over = [answers[11] as Response, await here(SIGN_UP, to)];
+    for (const res of over) {
+      expect(res.status).toBe(429);
+      expect(res.headers.getSetCookie()).toEqual([]);
+      expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(86_000);
+      expect(await res.json()).toMatchObject({
+        code: "TOO_MANY_CONFIRM_CODES",
+        message: "Too many codes were asked for with this email. Wait 24 hours, then try again.",
+      });
+    }
+  });
+
+  it("lets ten of many sent at the same moment through", async () => {
+    const to = address();
+    await signUp(to);
+    const sent = vi.spyOn(email, "sendEmail");
+    const answers = await Promise.all(Array.from({ length: 25 }, () => here(ASK, to)));
+    expect(answers.filter((r) => r.status === 200)).toHaveLength(9);
+    expect(sent).toHaveBeenCalledTimes(9);
+  });
+
+  it("makes no account over the limit", async () => {
+    const to = address();
+    for (let i = 0; i < 10; i++) await ask(to);
+    expect((await signUp(to)).res.status).toBe(429);
+    expect(await accounts(to)).toBe(0);
+  });
+
+  it("keeps a code already sent working, and leaves signing in and resetting alone", async () => {
+    const to = address();
+    const { cookie } = await signUp(to);
+    for (let i = 0; i < 12; i++) await ask(to);
+    const reset = await send("/api/auth/email-otp/request-password-reset", { email: to });
+    expect(reset.status).toBe(200);
+    expect((await confirm(to, TEST_OTP, cookie)).status).toBe(200);
+    expect((await signInWith(to, PASSWORD)).status).toBe(200);
+  });
+
+  it("answers the same for an unknown, an unconfirmed and a confirmed address", async () => {
+    const unknown = address();
+    const waiting = address();
+    const confirmed = address();
+    await signUp(waiting);
+    await signIn(confirmed);
+    await ask(unknown);
+    const walk = async (to: string) => {
+      const seen: string[] = [];
+      for (let i = 0; i < 10; i++) {
+        const { res } = await ask(to);
+        seen.push(`${res.status} ${await res.text()}`);
+      }
+      const { res } = await signUp(to);
+      return [...seen, `${res.status} ${await res.text()}`];
+    };
+    const a = await walk(unknown);
+    expect(a[8]).toMatch(/^200/);
+    expect(a[9]).toMatch(/^429/);
+    expect(await walk(waiting)).toEqual(a);
+    expect(await walk(confirmed)).toEqual(a);
+  });
+
+  it("starts again after a day, names no email, and leaves nothing stored", async () => {
+    const to = address();
+    const names: string[] = [];
+    const hubs = {
+      idFromName: (name: string) => {
+        names.push(name);
+        return env.USER_HUB.idFromName(name);
+      },
+      get: (id: DurableObjectId) => env.USER_HUB.get(id),
+    } as unknown as typeof env.USER_HUB;
+    for (let i = 0; i < 11; i++) await here(i ? ASK : SIGN_UP, to, { USER_HUB: hubs });
+    expect(new Set(names).size).toBe(1);
+    expect(names[0]).toMatch(/^confirm:address:[0-9a-f]{32}$/);
+    const stub = env.USER_HUB.get(env.USER_HUB.idFromName(names[0] as string));
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(start + DAY - 60_000);
+      expect(await runDurableObjectAlarm(stub)).toBe(true);
+      expect((await here(ASK, to)).status).toBe(429);
+      vi.setSystemTime(start + DAY + 1000);
+      expect(await runDurableObjectAlarm(stub)).toBe(true);
+      expect(await runInDurableObject(stub, (_hub, state) => [...state.storage.kv.list()].length)).toBe(0);
+      expect((await here(ASK, to)).status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("makes no account and sends nothing when the counter can't be reached, and says to try again", async () => {
+    const to = address();
+    const sent = vi.spyOn(email, "sendEmail");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const down = {
+      idFromName: (name: string) => env.USER_HUB.idFromName(name),
+      get: () => {
+        throw new Error(`down for ${to}`);
+      },
+    } as unknown as typeof env.USER_HUB;
+    for (const path of [SIGN_UP, ASK]) {
+      const res = await here(path, to, { USER_HUB: down });
+      expect(res.status).toBe(500);
+      expect(await res.json()).toMatchObject({ message: expect.stringContaining("try again") });
+    }
+    expect(await accounts(to)).toBe(0);
+    expect(sent).not.toHaveBeenCalled();
+    expect(JSON.stringify(log.mock.calls)).not.toContain(to);
   });
 });

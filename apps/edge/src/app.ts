@@ -10,7 +10,7 @@ import { routePath } from "hono/route";
 import { z } from "zod";
 import { accountExists, accountGoing, deletingNow, tellOwner } from "./account";
 import { createAuth, NOT_INVITED, USE_PASSWORD } from "./auth";
-import { afterSignUp, confirmWithCode, requestConfirm } from "./confirm-codes";
+import { afterSignUp, beforeSignUp, confirmWithCode, requestConfirm } from "./confirm-codes";
 import {
   blocks,
   COMPLIMENTS,
@@ -246,20 +246,26 @@ async function passwordRefusal(
 }
 
 /** Counts one try on the counter of that key, asking a second time if it fails. How long to wait in ms, 0 to go ahead, undefined when it can't be reached. */
-async function countTry(env: Env, what: "password" | "reset", key: string): Promise<number | undefined> {
-  const name = `${what === "reset" ? "reset" : "signin"}:${key}`;
+async function countTry(
+  env: Env,
+  what: "password" | "reset" | "confirm",
+  key: string,
+): Promise<number | undefined> {
+  const name = `${what === "password" ? "signin" : what}:${key}`;
   for (let i = 0; i < 2; i++) {
     try {
       return await env.USER_HUB.get(env.USER_HUB.idFromName(name)).attempt(what);
     } catch {
-      console.error(what === "reset" ? "Counting a reset code failed" : "Counting a password try failed");
+      console.error(
+        what === "password" ? "Counting a password try failed" : `Counting a ${what} code failed`,
+      );
     }
   }
   return undefined;
 }
 
 /**
- * Limits the reset codes one account can be sent: 10 in 24 hours (RESET_LIMIT), whatever addresses they are asked
+ * Limits the reset codes one account can be sent: 10 in 24 hours (CODE_LIMIT), whatever addresses they are asked
  * from. The keys work as for sign-in tries: a device that has signed in to this account before counts apart, so a
  * stranger using up the shared count doesn't stop the owner's own devices. Counted before the account is looked up,
  * so an address with no account gets the same answers. Asking is refused, codes already sent keep working. If the
@@ -271,11 +277,28 @@ async function resetRefusal(c: Context<App>, email: string): Promise<Response | 
   const wait = await countTry(c.env, "reset", key);
   if (wait === undefined) throw new Error("not counted");
   if (wait <= 0) return null;
-  const hours = Math.ceil(wait / 3_600_000);
-  const message = `Too many reset codes were asked for with this email. Wait ${hours} ${hours === 1 ? "hour" : "hours"}, then try again${device ? "" : ", or ask on a device where you've signed in before"}.`;
+  const message = `Too many reset codes were asked for with this email. Wait ${hours(wait)}, then try again${device ? "" : ", or ask on a device where you've signed in before"}.`;
   c.header("retry-after", String(Math.ceil(wait / 1000)));
   return c.json({ ...err("TOO_MANY_RESET_CODES", message), message }, 429);
 }
+
+/**
+ * The same limit for the codes that confirm an address: 10 in 24 hours for one address, on a count of its own.
+ * Making an account and asking for a new code both count, whatever state the address is in, so the answer doesn't
+ * show it. No device counts apart, because one that has signed in is past confirming.
+ */
+async function confirmRefusal(c: Context<App>, email: string): Promise<Response | null> {
+  const wait = await countTry(c.env, "confirm", `address:${await keyed(c.env, "email", email)}`);
+  if (wait === undefined) throw new Error("not counted");
+  if (wait <= 0) return null;
+  const message = `Too many codes were asked for with this email. Wait ${hours(wait)}, then try again.`;
+  c.header("retry-after", String(Math.ceil(wait / 1000)));
+  return c.json({ ...err("TOO_MANY_CONFIRM_CODES", message), message }, 429);
+}
+const hours = (ms: number) => {
+  const n = Math.ceil(ms / 3_600_000);
+  return `${n} ${n === 1 ? "hour" : "hours"}`;
+};
 const TRY_AGAIN = "We couldn't check your tries just now. Wait a minute, then try again.";
 
 // A device cookie (OWASP, "Slow Down Online Guessing Attacks with Device Cookies"): a signed cookie that shows this
@@ -366,6 +389,7 @@ const jsonBody = (c: { req: { raw: Request } }): Promise<Record<string, unknown>
 const resetDeps: CodeDeps = {
   keyed,
   resetRefusal,
+  confirmRefusal,
   cookie: (env) => ({
     path: "/",
     httpOnly: true,
@@ -400,9 +424,14 @@ app.post(
   (c, next) => signUpCode(c, next),
 );
 
-/** Making an account leaves this device with its own request for a confirmation code, and mails the code. */
+/**
+ * Making an account leaves this device with its own request for a confirmation code, and mails the code. Counted
+ * first, so over the limit no account is made that couldn't be confirmed.
+ */
 async function signUpCode(c: Context<App>, next: Next) {
   const email = address(await jsonBody(c));
+  const tooMany = email && (await beforeSignUp(c, resetDeps, email));
+  if (tooMany) return tooMany;
   await next();
   if (!email || !c.res.ok) return;
   const refused = await afterSignUp(c, resetDeps, email);
