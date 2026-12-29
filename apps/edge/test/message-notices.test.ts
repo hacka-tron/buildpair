@@ -2,7 +2,15 @@ import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare
 import { newId } from "@buildpair/domain";
 import type { InboxClientMessage } from "@buildpair/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NEWS_AGAIN_MS, NEWS_WAIT_MS } from "../src/news";
+import {
+  NEWS_AGAIN_MS,
+  NEWS_WAIT_MS,
+  type NewsRow,
+  type NewsWords,
+  newsMessage,
+  whoWords,
+} from "../src/news";
+import { awayMessage } from "../src/notices";
 import type { SpaceRoom } from "../src/space-room";
 import type { UserHub } from "../src/user-hub";
 import { askAndTell, type Client, command, join, signIn } from "./helpers";
@@ -657,5 +665,68 @@ describe("the room", () => {
       others: 0,
     });
     expect(JSON.stringify(await r.newsFor(jordan.id, "messages", 0, 1000, []))).not.toContain("Hidden");
+  });
+});
+
+describe("the words", () => {
+  const w = (over: Partial<NewsWords>): NewsWords => ({
+    space: "Life",
+    count: 1,
+    names: ["Jordan"],
+    others: 0,
+    ...over,
+  });
+  it("name one, two, or the newest and how many others", () => {
+    expect(whoWords(["Jordan"], 0)).toBe("Jordan");
+    expect(whoWords(["Jordan", "Sam"], 0)).toBe("Jordan and Sam");
+    expect(whoWords(["Jordan", "Sam"], 1)).toBe("Jordan and 2 others");
+    expect(newsMessage("messages", "s1", w({ count: 5, names: ["Jordan", "Sam"], others: 1 }))).toMatchObject(
+      {
+        title: "Jordan and 2 others in Life",
+        body: "5 new messages",
+      },
+    );
+    expect(
+      newsMessage("highFives", "s1", w({ count: 5, names: ["Alex", "Sam"], others: 3, emoji: ["🔥"] })),
+    ).toMatchObject({
+      title: "Life",
+      body: "Alex and 4 others reacted 🔥",
+    });
+  });
+
+  it("say nothing when nothing is left", () => {
+    expect(newsMessage("messages", "s1", w({ count: 0, names: [] }))).toBeNull();
+  });
+
+  it("cut a long name and space", () => {
+    const long = "n".repeat(100);
+    const said = newsMessage("messages", "s1", w({ names: [long], space: long, text: "Hi" }))!;
+    expect(said.title.length).toBeLessThan(130);
+    expect(said.title).toContain("…");
+  });
+
+  it("after quiet hours count over spaces, with reactions, requests and invitations", () => {
+    const row = (space_id: string, kind: "messages" | "highFives") => ({ space_id, kind }) as NewsRow;
+    const told = [
+      { row: row("a", "messages"), words: w({ space: "Life", count: 3 }) },
+      { row: row("b", "messages"), words: w({ space: "Tidepool", count: 2 }) },
+      { row: row("c", "messages"), words: w({ space: "Garden", count: 2 }) },
+      { row: row("a", "highFives"), words: w({ count: 2, emoji: ["🔥"] }) },
+    ];
+    const waiting = [
+      { what: "request" as const, spaceId: "a", name: "Life", n: 1 },
+      { what: "invitation" as const, spaceId: "d", name: "Pond", n: 1 },
+    ];
+    expect(awayMessage(waiting, told)).toEqual({
+      k: "summary",
+      title: "While you were away",
+      body: "7 new messages in 3 spaces, 2 reactions, 1 join request and 1 invitation",
+      tag: "summary",
+      spaceId: "a",
+    });
+    // One space alone is told as by day.
+    expect(awayMessage([], told.slice(0, 1))).toMatchObject({ k: "message", tag: "messages:a" });
+    // Requests alone, as before.
+    expect(awayMessage(waiting.slice(0, 1), [])).toMatchObject({ k: "request" });
   });
 });
