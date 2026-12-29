@@ -43,13 +43,14 @@ import {
   shownMembers,
   spacePeople,
 } from "../../lib/hold-back";
+import { useLooking } from "../../lib/in-view";
 import { useShortcuts } from "../../lib/shortcuts";
 import { applyChange, markSpaceGone, patchSpace, refreshSpaces, useSpaces } from "../../lib/spaces";
 import { sparkFor, sparkLabel } from "../../lib/spark";
 import { shownSymbol } from "../../lib/symbols";
 import { radius, space, useColors } from "../../lib/theme";
 import { deleteItem, notify, toggle, useHeld, useHidden } from "../../lib/ticks";
-import { markRead, useReadAtOpen } from "../../lib/unread";
+import { chatReadTo, latestFromOthers, markRead, mayMarkRead, useReadAtOpen } from "../../lib/unread";
 import { useVisibleSpace } from "../../lib/visible-spaces";
 
 export default function SpaceScreen() {
@@ -65,10 +66,8 @@ export default function SpaceScreen() {
   const today = localToday();
   const { data: session } = authClient.useSession();
   const userId = session?.user.id ?? "";
-  const { sync, view, pendingIds, connected, online, typing, error, blocksKnown } = useVisibleSpace(
-    id,
-    userId,
-  );
+  const { sync, view, pendingIds, connected, online, typing, error, blocksKnown, caughtUp, confirmedSeq } =
+    useVisibleSpace(id, userId);
   // Archived spaces too: one opened by its address is still there.
   const { all: spaces, gone } = useSpaces();
   const summary = spaces?.find((s) => s.id === id);
@@ -128,12 +127,32 @@ export default function SpaceScreen() {
   const blocked = useBlocked();
   // Where this person had read to when the space opened, kept for the "new messages" line. Everything in
   // the chat counts as seen while the space is open, but only once that position has been taken.
-  const readAt = useReadAtOpen(id, userId, view.seq > 0);
-  const lastSeq = view.messages.at(-1)?.seq ?? 0;
+  // Only while the person can see it: a space open in a tab or window nobody looks at, a phone app in the
+  // background, or a space under another screen, is not read, so its messages can still be told as notifications.
+  const focused = useIsFocused();
+  const inView = useLooking();
+  const readAt = useReadAtOpen(
+    id,
+    userId,
+    view.seq > 0,
+    inView,
+    latestFromOthers(view, userId, blocked),
+    caughtUp,
+  );
+  // Up to all the device has, so a reaction seen in the open chat is not told on another device.
+  const readTo = chatReadTo(view.messages.at(-1)?.seq ?? 0, confirmedSeq);
   useEffect(() => {
-    // Not while we don't know who is blocked: the lines left out would be marked as read too.
-    if (view.seq > 0 && readAt.settled && blocksKnown) markRead(id, lastSeq);
-  }, [id, lastSeq, view.seq, readAt.settled, blocksKnown]);
+    if (
+      mayMarkRead({
+        inView,
+        returning: readAt.returning,
+        loaded: view.seq > 0,
+        settled: readAt.settled,
+        blocksKnown,
+      })
+    )
+      markRead(id, readTo);
+  }, [id, readTo, view.seq, readAt.settled, readAt.returning, blocksKnown, inView]);
   /** The person whose sheet is open (report, block, remove), and the message being reported if any. */
   const [person, setPerson] = useState<{ userId: string; messageId?: string } | null>(null);
   const [peopleOpen, setPeopleOpen] = useState(false);
@@ -206,10 +225,7 @@ export default function SpaceScreen() {
   const selection = useSelection();
   // X starts selecting, when there is something of yours to select. The bar stops it.
   const selectable = open.some((i) => i.ownerId === userId && i.status === "open");
-  useShortcuts(
-    { x: !archived && !selection.active && selectable ? selection.start : undefined },
-    useIsFocused(),
-  );
+  useShortcuts({ x: !archived && !selection.active && selectable ? selection.start : undefined }, focused);
   // Archived while something that changes the space was open: it closes, and doesn't reopen if brought back.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when it becomes archived.
   useEffect(() => {

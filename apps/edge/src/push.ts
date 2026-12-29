@@ -1,4 +1,5 @@
 import type { Env } from "./env";
+import { safeError } from "./safe-error";
 import {
   encryptPush,
   type Keys,
@@ -31,7 +32,7 @@ export const MAX_ZONE = 64;
 
 /** What a notification says. Short, and about one thing. */
 export type PushMessage = {
-  k: "reminder" | "request" | "invitation" | "summary";
+  k: "reminder" | "request" | "invitation" | "summary" | "message" | "reaction";
   title: string;
   body: string;
   /** A newer notification with the same tag replaces the older. */
@@ -49,13 +50,19 @@ type Job = {
   tries: number;
   next_at: number;
   stop_at: number;
+  /** A newer job with the same tag for the same browser takes this one's place. Null on jobs from before. */
+  tag: string | null;
+  /** What a job of news is about (JSON), worded and encrypted at each try. Null on a job stored encrypted. */
+  news: string | null;
 };
 
 /**
  * One person's browsers and the messages on their way to them, kept in their UserHub. A subscription is a
- * browser's address at its push service and the keys to encrypt for it. A message is stored already encrypted,
- * so nothing readable waits here, and is sent again (by the hub's alarm) for a short time when the service
- * didn't answer. Without the VAPID secret nothing here does anything.
+ * browser's address at its push service and the keys to encrypt for it. A reminder or a request is stored already
+ * encrypted, so nothing readable waits here, and is sent again (by the hub's alarm) for a short time when the service
+ * didn't answer. News (messages and reactions) is stored as what it is about, never as text, and is worded and
+ * encrypted again at every try (`fresh`), so a try never says what is no longer true. Each browser has its own job,
+ * so one that fails is tried again alone. Without the VAPID secret nothing here does anything.
  */
 export class PushBox {
   constructor(
@@ -63,6 +70,8 @@ export class PushBox {
     private readonly env: Env,
     /** Called when the next waiting message may have changed, so the hub sets its alarm. */
     private readonly changed: () => Promise<void>,
+    /** What a job of news says now, or null when nothing of it is to be told any more. Throws to try again later. */
+    private readonly fresh: (news: unknown, now: number) => Promise<PushMessage | null> = async () => null,
   ) {}
 
   /** Made with the hub's other tables, also on a hub that already holds data. */
@@ -88,8 +97,14 @@ export class PushBox {
       urgency TEXT NOT NULL,
       tries INTEGER NOT NULL DEFAULT 0,
       next_at INTEGER NOT NULL,
-      stop_at INTEGER NOT NULL
+      stop_at INTEGER NOT NULL,
+      tag TEXT,
+      news TEXT
     )`);
+    // Jobs that waited in a table from before these were kept are sent as they were.
+    const jobCols = sql.exec<{ name: string }>("SELECT name FROM pragma_table_info('push_jobs')").toArray();
+    for (const col of ["tag", "news"])
+      if (!jobCols.some((c) => c.name === col)) sql.exec(`ALTER TABLE push_jobs ADD COLUMN ${col} TEXT`);
     // The last time a join request in a space, or an invitation to it, was told, so asking again and again is one
     // notification an hour.
     sql.exec("CREATE TABLE IF NOT EXISTS push_asked (space_id TEXT PRIMARY KEY, at INTEGER NOT NULL)");
@@ -191,9 +206,17 @@ export class PushBox {
    * Encrypt `msg` for every browser and queue it, and make sure an alarm is set to send it. Never waits for a push
    * service, so a request from a person is never held up by one. Does nothing without a key or a browser. `claim`
    * runs right before the message is queued, in the same step, so what it writes is saved together with the message
-   * or not at all. If it returns false, nothing is queued. Returns whether anything was.
+   * or not at all. If it returns false, nothing is queued. Returns whether anything was. With `news`, what is queued
+   * is that (what it is about) and not `msg`, which is only looked at for its tag and kind. A job waiting for a browser
+   * with the same tag is replaced, so an older notification can never come after a newer one.
    */
-  async send(msg: PushMessage, ttl: number, now = Date.now(), claim?: () => boolean): Promise<boolean> {
+  async send(
+    msg: PushMessage,
+    ttl: number,
+    now = Date.now(),
+    claim?: () => boolean,
+    news?: object,
+  ): Promise<boolean> {
     const vapid = await this.vapid();
     if (!vapid || !this.ready()) return false;
     const sql = this.ctx.storage.sql;
@@ -206,26 +229,32 @@ export class PushBox {
     const plain = new TextEncoder().encode(JSON.stringify(msg));
     const sealed: { endpoint: string; body: Uint8Array }[] = [];
     for (const sub of subs) {
-      const body = await encryptPush(plain, sub).catch(() => null);
+      const body = news ? new Uint8Array(0) : await encryptPush(plain, sub).catch(() => null);
       if (body) sealed.push({ endpoint: sub.endpoint, body });
       // Keys that can't be used never can.
       else this.remove(sub.endpoint);
     }
-    // From here to the last row nothing waits, so it is all one step.
-    const room = MAX_JOBS - sql.exec<{ n: number }>("SELECT count(*) AS n FROM push_jobs").one().n;
+    // From here to the last row nothing waits, so it is all one step. Jobs this one replaces leave room.
+    const room =
+      MAX_JOBS -
+      sql.exec<{ n: number }>("SELECT count(*) AS n FROM push_jobs WHERE tag IS NOT ?", msg.tag).one().n;
     // Without those taken off while this waited.
     const ready = sealed.filter((s) => this.has(s.endpoint)).slice(0, Math.max(0, room));
     if (!ready.length || claim?.() === false) return false;
-    for (const { endpoint, body } of ready)
+    for (const { endpoint, body } of ready) {
+      sql.exec("DELETE FROM push_jobs WHERE endpoint = ? AND tag = ?", endpoint, msg.tag);
       sql.exec(
-        "INSERT INTO push_jobs (endpoint, body, ttl, urgency, next_at, stop_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO push_jobs (endpoint, body, ttl, urgency, next_at, stop_at, tag, news) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         endpoint,
         body,
         ttl,
         msg.k === "reminder" ? "high" : "normal",
         now,
         now + ttl * 1000,
+        msg.tag,
+        news ? JSON.stringify(news) : null,
       );
+    }
     // Before anything can be sent, so a hub that is evicted now still has its alarm.
     await this.changed();
     return true;
@@ -253,16 +282,64 @@ export class PushBox {
     for (const job of due) sql.exec("UPDATE push_jobs SET next_at = ? WHERE id = ?", now + LEASE_MS, job.id);
     // The alarm moves to when the lease ends first, so an object evicted mid-send still has one and tries again.
     if (due.length) await this.changed();
-    await Promise.all(due.map((job) => this.attempt(vapid, job, now)));
+    // The jobs of one notification of news are worded once, and only when they are tried.
+    const worded = new Map<string, Promise<PushMessage | null>>();
+    const words = (news: string) => {
+      let w = worded.get(news);
+      if (!w) {
+        w = this.fresh(JSON.parse(news), Date.now());
+        // Each job that waits on it handles the failure.
+        w.catch(() => undefined);
+        worded.set(news, w);
+      }
+      return w;
+    };
+    await Promise.all(due.map((job) => this.attempt(vapid, job, now, words)));
     await this.changed();
   }
 
-  private async attempt(vapid: Vapid, job: Job, now: number) {
+  /** The words of a job of news as they are now, encrypted for its browser. Null: nothing to tell. */
+  private async seal(job: Job, words: (news: string) => Promise<PushMessage | null>) {
+    const msg = await words(job.news!);
+    if (!msg) return null;
+    const sub = this.ctx.storage.sql
+      .exec<{ endpoint: string; p256dh: string; auth: string }>(
+        "SELECT endpoint, p256dh, auth FROM push_subs WHERE endpoint = ?",
+        job.endpoint,
+      )
+      .toArray()[0];
+    if (!sub) return null;
+    const body = await encryptPush(new TextEncoder().encode(JSON.stringify(msg)), sub).catch(() => null);
+    // Keys that can't be used never can.
+    if (!body) this.remove(job.endpoint);
+    return body;
+  }
+
+  private async attempt(
+    vapid: Vapid,
+    job: Job,
+    now: number,
+    words: (news: string) => Promise<PushMessage | null>,
+  ) {
     const sql = this.ctx.storage.sql;
     const drop = () => sql.exec("DELETE FROM push_jobs WHERE id = ?", job.id);
     // The browser may have been taken off while this waited.
     if (!this.has(job.endpoint) || now > job.stop_at) return drop();
-    const outcome = await sendPush(vapid, job.endpoint, new Uint8Array(job.body), {
+    let body: Uint8Array = new Uint8Array(job.body);
+    if (job.news) {
+      let sealed: Uint8Array | null;
+      try {
+        sealed = await this.seal(job, words);
+      } catch (e) {
+        console.error("message notice could not be asked", safeError(e));
+        return this.again(job, job.tries);
+      }
+      if (!sealed) return drop();
+      // Replaced by a newer one, or let go, while the rooms were asked.
+      if (!sql.exec("SELECT 1 FROM push_jobs WHERE id = ?", job.id).toArray().length) return;
+      body = sealed;
+    }
+    const outcome = await sendPush(vapid, job.endpoint, body, {
       ttl: job.ttl,
       urgency: job.urgency,
     });
@@ -274,8 +351,6 @@ export class PushBox {
     if (outcome.kind === "gone") return this.remove(job.endpoint);
     // Only the kind of failure is said, never where or what.
     console.error("push failed", { status: outcome.status, tries: job.tries + 1 });
-    const wait = PUSH_RETRY_MS[job.tries];
-    const at = Date.now() + (wait ?? 0);
     if (outcome.kind === "never") {
       // Refused for good, again and again: this browser can't be reached, so it is let go with what waits for it.
       sql.exec("UPDATE push_subs SET never = never + 1 WHERE endpoint = ?", job.endpoint);
@@ -285,8 +360,16 @@ export class PushBox {
       if (n !== undefined && n >= NEVER_LIMIT) return this.remove(job.endpoint);
       return drop();
     }
-    if (wait === undefined || at > job.stop_at) return drop();
-    sql.exec("UPDATE push_jobs SET tries = tries + 1, next_at = ? WHERE id = ?", at, job.id);
+    this.again(job, job.tries);
+  }
+
+  /** Tried again after the next wait, or let go after the last. Nothing happens to a job already gone. */
+  private again(job: Job, tries: number) {
+    const sql = this.ctx.storage.sql;
+    const wait = PUSH_RETRY_MS[tries];
+    const at = Date.now() + (wait ?? 0);
+    if (wait === undefined || at > job.stop_at) sql.exec("DELETE FROM push_jobs WHERE id = ?", job.id);
+    else sql.exec("UPDATE push_jobs SET tries = tries + 1, next_at = ? WHERE id = ?", at, job.id);
   }
 }
 

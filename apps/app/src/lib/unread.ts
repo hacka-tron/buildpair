@@ -1,6 +1,6 @@
 import type { SpaceState } from "@buildpair/domain";
 import type { InboxClientMessage, ReadPositions } from "@buildpair/protocol";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useReducer, useRef, useSyncExternalStore } from "react";
 import { kvStorage } from "./storage";
 
 /**
@@ -219,17 +219,124 @@ export function captureOpenedAt(
 }
 
 /**
- * Where this person had read to when they opened the space (`at`, undefined for a space they never read),
- * and whether that is known yet (`settled`). Mark the space read only once it is.
+ * Back in view after time away (another tab, a hidden window, the phone app in the background), with lines from
+ * others that came meanwhile and were not read: the new-messages line goes before them, as if the space was opened
+ * now. Nothing new: it stays where it was.
  */
-export function useReadAtOpen(spaceId: string, userId: string, loaded: boolean) {
+export function cameBack(
+  prev: OpenedAt,
+  position: number | undefined,
+  newest: number,
+  now = Date.now(),
+): OpenedAt {
+  if (!prev.settled || (position ?? -1) >= newest) return prev;
+  return { spaceId: prev.spaceId, settled: true, at: position, since: now };
+}
+
+/**
+ * Whether an open space may be marked read now: only while the person can see it, not while lines missed while away
+ * may still be arriving (`returning`), and once the position at opening and who is blocked are known (the lines of
+ * people not yet known to be blocked would be marked as read too).
+ */
+export function mayMarkRead(o: {
+  inView: boolean;
+  returning?: boolean;
+  loaded: boolean;
+  settled: boolean;
+  blocksKnown: boolean;
+}) {
+  return o.inView && !o.returning && o.loaded && o.settled && o.blocksKnown;
+}
+
+/**
+ * How far an open chat in view has been seen: everything the device has from the room, so a reaction that came after
+ * the last line counts as seen too and is not told on the person's other devices. The last line is kept when it is
+ * newer (one of their own, not sent yet). Only lines from others feed the dots, so they show the same.
+ */
+export function chatReadTo(lastLine: number, confirmed: number): number {
+  return Math.max(lastLine, confirmed);
+}
+
+/**
+ * After coming back, lines that arrive this long, or until the space has caught up after being behind, came while
+ * away. On a phone they arrive a moment after the app is in front, when the socket finds it was cut.
+ */
+export const RETURN_MS = 2000;
+
+/** An open space as it is followed: the position at opening, whether it is out of view, and a return under way. */
+export type Reading = {
+  opened: OpenedAt;
+  away: boolean;
+  /** Back in view since `at`. `behind`: the space said it was not caught up since. `newest`: looked at up to. */
+  back?: { at: number; behind: boolean; newest: number };
+};
+
+/**
+ * One step of following an open space. Out of view, it is away. Back in view, lines from others that arrive while it
+ * catches up (until it is caught up after being behind, or `RETURN_MS` when it never was) get the new-messages line
+ * before them, and nothing is marked read meanwhile. Lines that arrive after that, while the person looks, don't.
+ */
+export function follow(
+  prev: Reading | undefined,
+  i: {
+    spaceId: string;
+    ready: boolean;
+    position: number | undefined;
+    inView: boolean;
+    newest: number;
+    caughtUp: boolean;
+    now: number;
+  },
+): Reading {
+  const same = prev?.opened.spaceId === i.spaceId ? prev : undefined;
+  const opened = captureOpenedAt(same?.opened, i.spaceId, i.ready, i.position, i.now);
+  if (!i.inView) return { opened, away: true };
+  let back = same?.away ? { at: i.now, behind: false, newest: -1 } : same?.back;
+  if (!back) return { opened, away: false };
+  let next = opened;
+  if (i.newest > back.newest) {
+    next = cameBack(opened, i.position, i.newest, i.now);
+    back = { ...back, newest: i.newest };
+  }
+  back = { ...back, behind: back.behind || !i.caughtUp };
+  const done = i.caughtUp && (back.behind || i.now - back.at >= RETURN_MS);
+  return { opened: next, away: false, ...(done ? {} : { back }) };
+}
+
+/**
+ * Where this person had read to when they opened the space (`at`, undefined for a space they never read),
+ * and whether that is known yet (`settled`). Mark the space read only once it is, and not while `returning`.
+ * `inView` (seen and in front), `newest` (the newest line from others) and `caughtUp` (the space has all the room
+ * has): coming back to the space after time away moves the position to what was read then (`follow`).
+ */
+export function useReadAtOpen(
+  spaceId: string,
+  userId: string,
+  loaded: boolean,
+  inView = true,
+  newest = 0,
+  caughtUp = true,
+) {
   const positions = useReadPositions(userId);
-  const held = useRef<OpenedAt | undefined>(undefined);
-  held.current = captureOpenedAt(
-    held.current,
+  const state = useRef<Reading | undefined>(undefined);
+  const [, again] = useReducer((n: number) => n + 1, 0);
+  state.current = follow(state.current, {
     spaceId,
-    loaded && owner === userId && ready,
-    positions[spaceId],
-  );
-  return held.current;
+    ready: loaded && owner === userId && ready,
+    position: positions[spaceId],
+    inView,
+    newest,
+    caughtUp,
+    now: Date.now(),
+  });
+  const { opened, back } = state.current;
+  // Looked at again when the wait after coming back is over.
+  const until = back && caughtUp && !back.behind ? back.at + RETURN_MS : undefined;
+  useEffect(() => {
+    if (until === undefined) return;
+    const t = setTimeout(again, Math.max(0, until - Date.now()));
+    return () => clearTimeout(t);
+  }, [until]);
+  const returning = back !== undefined;
+  return useMemo(() => ({ ...opened, returning }), [opened, returning]);
 }

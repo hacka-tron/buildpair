@@ -131,6 +131,58 @@ describe("the service worker", () => {
     ]);
   });
 
+  it("shows a message and a reaction under their space's tag, so a newer one replaces the one that is there", async () => {
+    const w = worker([win()]);
+    const message = {
+      k: "message",
+      title: "Jordan in Life",
+      body: "Go go go",
+      tag: `messages:${B}`,
+      spaceId: B,
+    };
+    await w.push(message);
+    await w.push({ ...message, title: "Jordan and Sam in Life", body: "4 new messages" });
+    await w.push({
+      k: "reaction",
+      title: "Life",
+      body: "Alex and 4 others reacted 🔥",
+      tag: `reactions:${B}`,
+      spaceId: B,
+    });
+    expect(w.shown).toEqual([
+      {
+        title: "Jordan in Life",
+        options: {
+          body: "Go go go",
+          tag: `messages:${B}`,
+          data: { kind: "message", spaceId: B, itemId: null },
+        },
+      },
+      {
+        title: "Jordan and Sam in Life",
+        options: {
+          body: "4 new messages",
+          tag: `messages:${B}`,
+          data: { kind: "message", spaceId: B, itemId: null },
+        },
+      },
+      {
+        title: "Life",
+        options: {
+          body: "Alex and 4 others reacted 🔥",
+          tag: `reactions:${B}`,
+          data: { kind: "reaction", spaceId: B, itemId: null },
+        },
+      },
+    ]);
+  });
+
+  it("shows nothing for a message when a Buildpair tab is in view in Chromium, also one showing another space", async () => {
+    const w = worker([win({ url: `https://app.buildpair.app/spaces/${A}`, visibilityState: "visible" })]);
+    await w.push({ k: "message", title: "Jordan in Life", body: "Hi", tag: `messages:${B}`, spaceId: B });
+    expect(w.shown).toEqual([]);
+  });
+
   it("shows the words of a kind it doesn't know yet, cut to size, and nothing else of it", async () => {
     const w = worker([]);
     await w.push({
@@ -217,6 +269,17 @@ describe("the service worker", () => {
       expect(w.opened).toEqual(["/spaces"]);
     });
 
+    it("opens the space for a message or a reaction", async () => {
+      for (const kind of ["message", "reaction"]) {
+        const w = worker([]);
+        await click(w, { kind, spaceId: B, itemId: null });
+        expect(w.opened).toEqual([`/spaces/${B}`]);
+        const open = win();
+        await click(worker([open]), { kind, spaceId: B });
+        expect(open.postMessage).toHaveBeenCalledWith({ t: "open", path: `/spaces/${B}` });
+      }
+    });
+
     it("opens Activity, where invitations wait, for an invitation and for the summary", async () => {
       for (const kind of ["invitation", "summary"]) {
         const w = worker([]);
@@ -238,7 +301,14 @@ describe("the service worker", () => {
     });
 
     it("goes to the start page for anything it doesn't understand", async () => {
-      for (const data of [{}, null, { kind: "reminder", spaceId: "../../x", itemId: A }, { kind: "x" }]) {
+      for (const data of [
+        {},
+        null,
+        { kind: "reminder", spaceId: "../../x", itemId: A },
+        { kind: "x" },
+        { kind: "message", spaceId: "../x" },
+        { kind: "reaction" },
+      ]) {
         const w = worker([]);
         await click(w, data);
         expect(w.opened).toEqual(["/"]);

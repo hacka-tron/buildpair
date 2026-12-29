@@ -54,6 +54,13 @@ export type PushEnv = {
   owner: { get(): Promise<string | null>; set(id: string): Promise<void>; clear(): Promise<void> };
 };
 
+/**
+ * Where the service worker may send a tab when a notification is pressed: Activity, Spaces, a space (a message or a
+ * reaction) or an item in one (a reminder). Read strictly, since a tab acts on it.
+ */
+const OPEN = /^\/activity$|^\/spaces(\/[0-9A-Za-z]{1,40}(\?item=[0-9A-Za-z]{1,40})?)?$/;
+export const mayOpen = (path: string) => OPEN.test(path);
+
 /** How long signing out waits for the server before it leaves the rest to the browser's own unsubscribe. */
 export const LEAVE_WAIT_MS = 3000;
 
@@ -120,6 +127,9 @@ export function createPush(env: PushEnv) {
 
   /** Work out what to show. Never asks the browser anything. */
   async function refresh(userId: string): Promise<void> {
+    // Turning it on or off is under way and says how it ended itself. Taking a turn here would leave it busy.
+    // Signing out still takes over.
+    if (state.busy && userId) return;
     const mine = ++turn;
     if (!userId) return void set({ kind: "hidden", busy: false });
     // Where the server has no key nothing is shown at all, not even that this browser can't.
