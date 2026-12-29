@@ -32,6 +32,7 @@ import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { invitations, listings, profileStats, spaces, user } from "./db/schema";
 import { type Env, SLOW_DOWN, withinLimit } from "./env";
+import { countsFor, lineWords, type NewsKind, type NewsWords } from "./news";
 import type { ReminderFact } from "./reminders";
 import { throwSafely } from "./safe-error";
 
@@ -706,6 +707,63 @@ export class SpaceRoom extends DurableObject<Env> {
       dueTime: item.dueTime,
       open: !state.archived && stillToDo(item, state.items),
     };
+  }
+
+  /**
+   * What a browser notification says about one person's news between two log positions, as they see the space now:
+   * only lines and reactions they may see, never their own, nothing from anyone in `blocked` and nothing taken away
+   * meanwhile. Null when they are no longer a member or the space is archived. Messages: how many lines count for
+   * them, their newest writers, and the words when there is one. Reactions: on their own lines and finished items,
+   * still there now, how many people and which emoji.
+   */
+  async newsFor(
+    userId: string,
+    kind: NewsKind,
+    from: number,
+    to: number,
+    blocked: string[],
+  ): Promise<NewsWords | null> {
+    const state = this.load();
+    if (!state.members[userId] || state.archived) return null;
+    const view = viewFor(state, userId);
+    const skip = new Set(blocked);
+    const nameOf = (id: string) => state.members[id]?.name ?? "Someone";
+    const people: string[] = [];
+    const add = (id: string) => {
+      const at = people.indexOf(id);
+      if (at >= 0) people.splice(at, 1);
+      people.unshift(id);
+    };
+    const answer = (count: number, extra: Partial<NewsWords>): NewsWords => ({
+      space: state.name,
+      count,
+      names: people.slice(0, 2).map(nameOf),
+      others: Math.max(0, people.length - 2),
+      ...extra,
+    });
+    if (kind === "messages") {
+      const lines = view.messages.filter(
+        (m) => m.seq > from && m.seq <= to && !skip.has(m.authorId) && countsFor(m, userId),
+      );
+      for (const m of lines) add(m.authorId);
+      return answer(lines.length, lines.length === 1 ? { text: lineWords(lines[0]!) } : {});
+    }
+    // Reactions put on in that stretch of the log, on this person's own lines, that are still there.
+    const mine = new Set(view.messages.filter((m) => m.authorId === userId).map((m) => m.id));
+    const emoji: string[] = [];
+    const found = this.ctx.storage.sql.exec<{ payload: string }>(
+      "SELECT payload FROM events WHERE type = 'reaction.toggled' AND seq > ? AND seq <= ? ORDER BY seq LIMIT 2000",
+      from,
+      to,
+    );
+    for (const { payload } of found) {
+      const r = JSON.parse(payload) as { messageId: string; emoji: string; userId: string; on: boolean };
+      if (!r.on || r.userId === userId || skip.has(r.userId) || !mine.has(r.messageId)) continue;
+      if (!view.reactions[r.messageId]?.[r.emoji]?.includes(r.userId)) continue;
+      add(r.userId);
+      if (!emoji.includes(r.emoji)) emoji.unshift(r.emoji);
+    }
+    return answer(people.length, { emoji });
   }
 
   /** Whether `viewerId` (a member) shares this space with `userId`: they're in it, or wrote something the viewer sees. */
@@ -1515,6 +1573,7 @@ export class SpaceRoom extends DurableObject<Env> {
     // Only the person who added an item can change it, so their hub alone looks at its reminders again.
     // Archiving a space, or bringing it back, holds or frees everyone's.
     const changed = new Set(events.filter((e) => e.type.startsWith("item.")).map((e) => e.actorId));
+    const tell = state.archived ? new Map() : newsFor(state, events);
     const pokes = Object.keys(state.members)
       .filter((userId) => events.some((e) => canSee(state, userId, e)))
       .map((userId) =>
@@ -1522,9 +1581,41 @@ export class SpaceRoom extends DurableObject<Env> {
           spaceId,
           state.seq,
           changed.has(userId) || events.some((e) => e.type === "space.archived"),
+          tell.get(userId),
         ),
       );
     // Pokes are best-effort: a missed poke only delays catch-up until the next connect.
     this.ctx.waitUntil(Promise.allSettled(pokes));
   }
+}
+
+/**
+ * Who a batch of new events may be news to, and from which position: everyone who may see a line that counts as a
+ * message for them, never its writer, and the writer of a line that got a reaction. Worked out once per batch, so a
+ * busy space costs one small note on the poke it sends anyway. Whether it is told is up to each person's hub.
+ */
+export function newsFor(
+  state: SpaceState,
+  events: SpaceEvent[],
+): Map<string, Partial<Record<NewsKind, number>>> {
+  const out = new Map<string, Partial<Record<NewsKind, number>>>();
+  const note = (userId: string, kind: NewsKind, seq: number) => {
+    if (!state.members[userId]) return;
+    const had = out.get(userId) ?? {};
+    if (had[kind] === undefined) out.set(userId, { ...had, [kind]: seq });
+  };
+  for (const e of events) {
+    if (e.type === "message.posted") {
+      const m = e.payload.message;
+      // A nudge is news to the person nudged alone.
+      const who = m.kind === "nudge" ? (m.targetId ? [m.targetId] : []) : Object.keys(state.members);
+      for (const userId of who)
+        if (countsFor(m, userId) && canSee(state, userId, e)) note(userId, "messages", e.seq);
+    } else if (e.type === "reaction.toggled" && e.payload.on) {
+      const m = state.messages.find((x) => x.id === e.payload.messageId);
+      if (m && m.authorId !== e.payload.userId && canSee(state, m.authorId, e))
+        note(m.authorId, "highFives", e.seq);
+    }
+  }
+  return out;
 }

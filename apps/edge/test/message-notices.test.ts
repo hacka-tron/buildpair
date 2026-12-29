@@ -1,0 +1,661 @@
+import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
+import { newId } from "@buildpair/domain";
+import type { InboxClientMessage } from "@buildpair/protocol";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NEWS_AGAIN_MS, NEWS_WAIT_MS } from "../src/news";
+import type { SpaceRoom } from "../src/space-room";
+import type { UserHub } from "../src/user-hub";
+import { askAndTell, type Client, command, join, signIn } from "./helpers";
+import { receive, subscriber } from "./push-helpers";
+
+const NY = "America/New_York";
+// New York is UTC-5 here, so quiet hours (10 PM to 7 AM) are from 03:00Z until 12:00Z.
+const DAY = "2027-01-04T15:00:00Z";
+const NIGHT = "2027-01-05T04:00:00Z";
+const MORNING = "2027-01-05T12:00:00Z";
+const T0 = Date.parse(DAY);
+
+type Person = { client: Client; id: string; name: string; hub: DurableObjectStub<UserHub> };
+type Browser = Awaited<ReturnType<typeof subscriber>> & { endpoint: string };
+type Said = { k: string; title: string; body: string; tag: string; spaceId: string };
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(DAY);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+async function person(first: string): Promise<Person> {
+  // The account's name is what comes before the @, and it is the name in a space.
+  const name = `${first}-${newId().slice(-6)}`;
+  const client = await signIn(`${name}@example.com`);
+  const { id } = (await (await client.get("/me")).json()) as { id: string };
+  return { client, id, name, hub: env.USER_HUB.get(env.USER_HUB.idFromName(id)) };
+}
+const spaceOf = async (owner: Person, name = "Life") =>
+  ((await (await owner.client.post("/spaces", { name, purpose: "Testing" })).json()) as { id: string }).id;
+const room = (spaceId: string) => env.SPACE_ROOM.get(env.SPACE_ROOM.idFromName(spaceId));
+
+async function subscribe(who: Person, zone: string | null = NY): Promise<Browser> {
+  const b = { ...(await subscriber()), endpoint: `https://fcm.googleapis.com/fcm/send/${newId()}` };
+  const res = await who.client.post("/me/push", {
+    endpoint: b.endpoint,
+    keys: b.keys,
+    ...(zone ? { zone } : {}),
+  });
+  expect(res.status).toBe(200);
+  return b;
+}
+
+function pushService() {
+  const service = { hits: [] as { endpoint: string; body: Uint8Array }[] };
+  const real = globalThis.fetch;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    if (!String(input).startsWith("https://fcm.googleapis.com/")) return real(input, init);
+    service.hits.push({ endpoint: String(input), body: init?.body as Uint8Array });
+    return new Response(null, { status: 201 });
+  });
+  const said = (b: Browser) =>
+    Promise.all(
+      service.hits
+        .filter((h) => h.endpoint === b.endpoint)
+        .map(
+          async (h) =>
+            JSON.parse(new TextDecoder().decode(await receive(h.body, b.d, b.pub, b.auth))) as Said,
+        ),
+    );
+  return Object.assign(service, { said });
+}
+
+const alarmAt = (who: Person) => runInDurableObject(who.hub, (_h, s) => s.storage.getAlarm());
+async function work(who: Person) {
+  for (let i = 0; i < 30; i++) {
+    const at = await alarmAt(who);
+    if (at === null || at > Date.now()) return;
+    expect(await runDurableObjectAlarm(who.hub)).toBe(true);
+  }
+  throw new Error("the alarm keeps going off");
+}
+/** Move the clock and let everyone's hub do what is due. */
+const goTo = async (at: string | number, ...people: Person[]) => {
+  vi.setSystemTime(at);
+  for (const p of people) await work(p);
+};
+const sql = <T extends Record<string, string | number | ArrayBuffer | null>>(who: Person, q: string) =>
+  runInDurableObject(who.hub, (_h, s) => s.storage.sql.exec<T>(q).toArray());
+const rows = (who: Person) =>
+  sql<{ space_id: string; kind: string; since: number; newest: number }>(
+    who,
+    "SELECT space_id, kind, since, newest FROM notice_news ORDER BY space_id, kind",
+  );
+
+const run = (who: Person, spaceId: string, ...cmds: object[]) =>
+  who.client.post(`/spaces/${spaceId}/commands`, { commands: cmds.map((c) => command(c as never)) });
+/** Writes a line and waits until the room has told everyone's hub. */
+async function say(who: Person, spaceId: string, body: string, wait: Person[] = []) {
+  const messageId = newId();
+  const res = await run(who, spaceId, { type: "message.send", payload: { messageId, body } });
+  expect(((await res.json()) as { results: { ok: boolean }[] }).results[0]!.ok).toBe(true);
+  await heard(wait, spaceId);
+  return messageId;
+}
+/** The room pokes after it answers, so wait until each hub has the newest position. */
+async function heard(people: Person[], spaceId: string) {
+  const seq = await runInDurableObject(
+    room(spaceId),
+    (r) => (r as unknown as { load(): { seq: number } }).load().seq,
+  );
+  for (const p of people)
+    await vi.waitFor(
+      async () => {
+        const [row] = await sql<{ newest: number }>(
+          p,
+          `SELECT max(newest) AS newest FROM notice_news WHERE space_id = '${spaceId}'`,
+        );
+        expect(row?.newest).toBe(seq);
+      },
+      { timeout: 5000 },
+    );
+}
+/** Waits a moment for pokes that should change nothing. */
+const settle = () => new Promise((r) => setTimeout(r, 150));
+
+async function openInbox(client: Client) {
+  const { ticket } = (await (await client.post("/me/ticket")).json()) as { ticket: string };
+  const ws = (
+    await SELF.fetch(`http://localhost:8787/me/ws?ticket=${ticket}`, { headers: { upgrade: "websocket" } })
+  ).webSocket!;
+  ws.accept();
+  return { ws, send: (m: InboxClientMessage) => ws.send(JSON.stringify(m)) };
+}
+/** Read a space up to `seq` on another device, and wait until the hub has it. */
+async function readOn(who: Person, spaceId: string, seq: number, t: "read" | "seen" = "read") {
+  const inbox = await openInbox(who.client);
+  if (t === "read") inbox.send({ t: "read", reads: { [spaceId]: seq } });
+  else inbox.send({ t: "seen", spaces: { [spaceId]: seq } });
+  const table = t === "read" ? "reads" : "seen";
+  const key = t === "read" ? "space_id" : "k";
+  const id = t === "read" ? spaceId : `s:${spaceId}`;
+  await vi.waitFor(async () =>
+    expect(
+      await sql(
+        who,
+        `SELECT 1 FROM ${table} WHERE ${key} = '${id}' AND ${t === "read" ? "seq" : "n"} >= ${seq}`,
+      ),
+    ).toHaveLength(1),
+  );
+  inbox.ws.close();
+}
+const seqOf = (spaceId: string) =>
+  runInDurableObject(room(spaceId), (r) => (r as unknown as { load(): { seq: number } }).load().seq);
+
+const setNotices = (who: Person, change: object) =>
+  who.client.post("/me/notifications", { set: change, zone: NY });
+
+/** Maya owns Life, Jordan is in it, both have a browser. Joining comes first, so no join request is told. */
+async function two() {
+  const push = pushService();
+  const maya = await person("maya");
+  const jordan = await person("jordan");
+  const home = await spaceOf(maya);
+  await join(maya.client, jordan.client, home);
+  const mine = await subscribe(maya);
+  const his = await subscribe(jordan);
+  return { push, maya, jordan, home, mine, his };
+}
+/** And Sam. */
+async function three() {
+  const push = pushService();
+  const maya = await person("maya");
+  const jordan = await person("jordan");
+  const sam = await person("sam");
+  const home = await spaceOf(maya);
+  await join(maya.client, jordan.client, home);
+  await join(maya.client, sam.client, home);
+  const mine = await subscribe(maya);
+  const his = await subscribe(jordan);
+  const hers = await subscribe(sam);
+  return { push, maya, jordan, sam, home, mine, his, hers };
+}
+
+describe("one message", () => {
+  it("is told a short moment later to the others, with who, where and what, and never to its writer", async () => {
+    const { push, maya, jordan, home, mine, his } = await two();
+    await say(jordan, home, "Go go go", [maya]);
+    expect(await alarmAt(maya)).toBe(T0 + NEWS_WAIT_MS);
+    await goTo(T0 + NEWS_WAIT_MS - 1, maya, jordan);
+    expect(push.hits).toEqual([]);
+    await goTo(T0 + NEWS_WAIT_MS, maya, jordan);
+    expect(await push.said(mine)).toEqual([
+      {
+        k: "message",
+        title: `${jordan.name} in Life`,
+        body: "Go go go",
+        tag: `messages:${home}`,
+        spaceId: home,
+      },
+    ]);
+    expect(await push.said(his)).toEqual([]);
+    expect(await rows(jordan)).toEqual([]);
+  });
+
+  it("keeps no text, title or name in the hub, only the space, positions and times", async () => {
+    const { maya, jordan, home } = await two();
+    await say(jordan, home, "Secret plans", [maya]);
+    const cols = await sql<{ name: string }>(maya, "SELECT name FROM pragma_table_info('notice_news')");
+    expect(cols.map((c) => c.name)).toEqual([
+      "space_id",
+      "kind",
+      "since",
+      "newest",
+      "next_at",
+      "told_at",
+      "held",
+      "tries",
+    ]);
+    const all = JSON.stringify(await sql(maya, "SELECT * FROM notice_news"));
+    expect(all).not.toContain("Secret");
+    expect(all).not.toContain(jordan.name);
+    expect(all).not.toContain("Life");
+  });
+
+  it("is not told when it was read on any device in the meantime", async () => {
+    const { push, maya, jordan, home } = await two();
+    await say(jordan, home, "Go go go", [maya]);
+    await readOn(maya, home, await seqOf(home));
+    await goTo(T0 + 5 * 60_000, maya);
+    expect(push.hits).toEqual([]);
+  });
+
+  it("cuts long text, and says in plain words what a sticker, a reflection and a nudge are", async () => {
+    const { push, maya, jordan, home, mine } = await two();
+    await say(jordan, home, "a".repeat(400), [maya]);
+    await goTo(T0 + NEWS_WAIT_MS, maya);
+    await readOn(maya, home, await seqOf(home));
+    const kinds = [
+      { type: "sticker.send", payload: { messageId: newId(), sticker: "proud" } },
+      {
+        type: "reflection.post",
+        payload: { messageId: newId(), wins: "Private win", blockers: "", next: "" },
+      },
+      { type: "nudge.send", payload: { messageId: newId(), targetId: maya.id } },
+    ];
+    let at = T0 + NEWS_WAIT_MS;
+    for (const c of kinds) {
+      await run(jordan, home, c);
+      await heard([maya], home);
+      at += NEWS_AGAIN_MS;
+      await goTo(at, maya);
+      await readOn(maya, home, await seqOf(home));
+    }
+    const said = await push.said(mine);
+    expect(said.map((s) => s.body)).toEqual([
+      `${"a".repeat(139)}…`,
+      "Sent the sticker Proud of you",
+      "Shared a weekly reflection",
+      "Nudged you 👋",
+    ]);
+  });
+});
+
+describe("several", () => {
+  it("replace the one that is there, at most once a minute, with who and how many, and reading starts again", async () => {
+    const { push, maya, jordan, sam, home, mine } = await three();
+    await say(jordan, home, "One", [maya]);
+    await goTo(T0 + NEWS_WAIT_MS, maya);
+    vi.setSystemTime(T0 + 20_000);
+    await say(sam, home, "Two", [maya]);
+    vi.setSystemTime(T0 + 25_000);
+    await say(jordan, home, "Three", [maya]);
+    // Once a minute: not 15 seconds after the second, but a minute after the first was told.
+    await goTo(T0 + NEWS_WAIT_MS + NEWS_AGAIN_MS - 1, maya);
+    expect(push.hits).toHaveLength(1);
+    await goTo(T0 + NEWS_WAIT_MS + NEWS_AGAIN_MS, maya);
+    const said = await push.said(mine);
+    expect(said.at(-1)).toEqual({
+      k: "message",
+      title: `${jordan.name} and ${sam.name} in Life`,
+      body: "3 new messages",
+      tag: `messages:${home}`,
+      spaceId: home,
+    });
+    // Reading starts the count again.
+    await readOn(maya, home, await seqOf(home));
+    vi.setSystemTime(T0 + 10 * 60_000);
+    await say(sam, home, "Four", [maya]);
+    await goTo(T0 + 10 * 60_000 + NEWS_WAIT_MS, maya);
+    expect((await push.said(mine)).at(-1)).toMatchObject({ title: `${sam.name} in Life`, body: "Four" });
+  });
+
+  it("a busy chat makes a bounded number of pushes and room questions, and the last message is never left out", async () => {
+    const { push, maya, jordan, sam, home, mine } = await three();
+    const asked = vi.fn();
+    const real = env.SPACE_ROOM;
+    // Count what the hubs ask the room, and answer as it does.
+    const ask = real.get.bind(real);
+    vi.spyOn(real, "get").mockImplementation((id) => {
+      const stub = ask(id);
+      return Object.defineProperty(stub, "newsFor", {
+        value: (...a: Parameters<typeof stub.newsFor>) => {
+          asked();
+          return ask(id).newsFor(...a);
+        },
+      });
+    });
+    for (let i = 0; i < 30; i++) {
+      vi.setSystemTime(T0 + i * 4000);
+      await say(i % 2 ? jordan : sam, home, `Line ${i}`, [maya]);
+      await work(maya);
+    }
+    await goTo(T0 + 10 * 60_000, maya);
+    const said = await push.said(mine);
+    expect(said.length).toBeLessThanOrEqual(3);
+    expect(said.at(-1)).toMatchObject({
+      title: `${jordan.name} and ${sam.name} in Life`,
+      body: "30 new messages",
+    });
+    expect(asked.mock.calls.length).toBeLessThanOrEqual(3);
+    // Nothing more once all is told.
+    await goTo(T0 + 30 * 60_000, maya);
+    expect(await push.said(mine)).toHaveLength(said.length);
+    expect(await alarmAt(maya)).toBeNull();
+  });
+});
+
+describe("who is told", () => {
+  it("nobody about their own lines, the lines the app writes, or a nudge to someone else", async () => {
+    const { push, maya, jordan, sam, home, mine, hers } = await three();
+    const itemId = newId();
+    await run(maya, home, { type: "item.create", payload: { itemId, kind: "todo", title: "Ship" } });
+    await run(maya, home, { type: "item.complete", payload: { itemId, on: "2027-01-04" } });
+    await run(jordan, home, { type: "nudge.send", payload: { messageId: newId(), targetId: sam.id } });
+    await say(maya, home, "Mine", []);
+    await heard([sam], home);
+    await goTo(T0 + 5 * 60_000, maya, sam);
+    expect(await push.said(mine)).toEqual([]);
+    // Sam is told of the nudge and of Maya's line, as two new messages.
+    expect(await push.said(hers)).toEqual([
+      expect.objectContaining({ title: `${maya.name} and ${jordan.name} in Life`, body: "2 new messages" }),
+    ]);
+  });
+
+  it("nobody about an update on an item that went private before it was told", async () => {
+    const { push, maya, jordan, home } = await two();
+    const itemId = newId();
+    await run(jordan, home, { type: "item.create", payload: { itemId, kind: "todo", title: "Mine alone" } });
+    await run(jordan, home, { type: "item.update", payload: { itemId, body: "Halfway" } });
+    await heard([maya], home);
+    await run(jordan, home, { type: "item.visibility", payload: { itemId, visibility: "owner" } });
+    await goTo(T0 + 5 * 60_000, maya);
+    expect(push.hits).toEqual([]);
+  });
+
+  it("nobody about a line taken away before it was told", async () => {
+    const { push, maya, jordan, home } = await two();
+    const messageId = newId();
+    await run(jordan, home, { type: "nudge.send", payload: { messageId, targetId: maya.id } });
+    await heard([maya], home);
+    await run(jordan, home, { type: "nudge.undo", payload: { messageId } });
+    await goTo(T0 + 5 * 60_000, maya);
+    expect(push.hits).toEqual([]);
+  });
+
+  it("nothing from someone they blocked, also when they block them while it waits", async () => {
+    const { push, maya, jordan, sam, home, mine } = await three();
+    await say(jordan, home, "Hello", [maya]);
+    expect((await maya.client.post("/me/blocks", { userId: jordan.id })).status).toBe(200);
+    await goTo(T0 + 5 * 60_000, maya);
+    expect(push.hits.filter((h) => h.endpoint === mine.endpoint)).toEqual([]);
+    vi.setSystemTime(T0 + 10 * 60_000);
+    await say(jordan, home, "Again", [maya]);
+    await say(sam, home, "Hi", [maya]);
+    await goTo(T0 + 20 * 60_000, maya);
+    expect(await push.said(mine)).toEqual([
+      expect.objectContaining({ title: `${sam.name} in Life`, body: "Hi" }),
+    ]);
+  });
+
+  it("nobody who left, or about a space archived meanwhile", async () => {
+    const { push, maya, jordan, sam, home, hers } = await three();
+    await say(jordan, home, "Hello", [sam, maya]);
+    expect((await sam.client.post(`/spaces/${home}/members/${sam.id}/remove`)).status).toBe(200);
+    await run(maya, home, { type: "space.archive", payload: { archived: true } });
+    await goTo(T0 + 5 * 60_000, maya, sam);
+    expect(push.hits).toEqual([]);
+    expect(await push.said(hers)).toEqual([]);
+    expect(await rows(sam)).toEqual([]);
+  });
+
+  it("nobody about a muted space, or when messages are switched off", async () => {
+    const { push, maya, jordan, home } = await two();
+    expect((await maya.client.post("/me/notifications/mute", { spaceId: home, muted: true })).status).toBe(
+      200,
+    );
+    await run(jordan, home, { type: "message.send", payload: { messageId: newId(), body: "Muted" } });
+    await settle();
+    await goTo(T0 + 5 * 60_000, maya);
+    expect(push.hits).toEqual([]);
+    await maya.client.post("/me/notifications/mute", { spaceId: home, muted: false });
+    expect((await setNotices(maya, { messages: false })).status).toBe(200);
+    await run(jordan, home, { type: "message.send", payload: { messageId: newId(), body: "Off" } });
+    await settle();
+    await goTo(T0 + 10 * 60_000, maya);
+    expect(push.hits).toEqual([]);
+    expect(await rows(maya)).toEqual([]);
+  });
+});
+
+describe("what came before", () => {
+  it("a message sent before notifications were turned on, or before messages were, is never told", async () => {
+    const push = pushService();
+    const maya = await person("maya");
+    const jordan = await person("jordan");
+    const home = await spaceOf(maya);
+    await join(maya.client, jordan.client, home);
+    await run(jordan, home, { type: "message.send", payload: { messageId: newId(), body: "Before" } });
+    await settle();
+    const mine = await subscribe(maya);
+    await goTo(T0 + 5 * 60_000, maya);
+    expect(push.hits).toEqual([]);
+    await say(jordan, home, "After", [maya]);
+    await goTo(T0 + 10 * 60_000, maya);
+    expect(await push.said(mine)).toEqual([
+      expect.objectContaining({ title: `${jordan.name} in Life`, body: "After" }),
+    ]);
+
+    // Off, a line comes, and on again before its moment: that line is not told.
+    await readOn(maya, home, await seqOf(home));
+    vi.setSystemTime(T0 + 20 * 60_000);
+    await say(jordan, home, "Waits", [maya]);
+    await setNotices(maya, { messages: false });
+    await setNotices(maya, { messages: true });
+    await goTo(T0 + 30 * 60_000, maya);
+    expect(await push.said(mine)).toHaveLength(1);
+  });
+
+  it("news from a room that doesn't say what it is (an older room) tells nothing", async () => {
+    const { push, maya, home } = await two();
+    await maya.hub.poke(home, 99, false);
+    await goTo(T0 + 5 * 60_000, maya);
+    expect(await rows(maya)).toEqual([]);
+    expect(push.hits).toEqual([]);
+  });
+});
+
+describe("high fives and reactions", () => {
+  async function reacted() {
+    const t = await three();
+    const line = await say(t.maya, t.home, "Shipped it", []);
+    await heard([t.jordan], t.home);
+    return { ...t, line };
+  }
+  const react = (who: Person, home: string, messageId: string, emoji = "🔥") =>
+    run(who, home, { type: "reaction.toggle", payload: { messageId, emoji } });
+
+  it("are off at first", async () => {
+    const { push, maya, jordan, home, line, mine } = await reacted();
+    await react(jordan, home, line);
+    await settle();
+    await goTo(T0 + 5 * 60_000, maya, jordan);
+    expect(await push.said(mine)).toEqual([]);
+  });
+
+  it("go to the writer only, grouped by who and which emoji, and one taken back is not told", async () => {
+    const { push, maya, jordan, sam, home, line, mine, his, hers } = await reacted();
+    await setNotices(maya, { highFives: true });
+    await setNotices(jordan, { highFives: true });
+    await react(sam, home, line, "🙌");
+    await react(sam, home, line, "🙌");
+    await react(jordan, home, line);
+    await react(sam, home, line);
+    await heard([maya], home);
+    await goTo(T0 + 5 * 60_000, maya, jordan, sam);
+    expect(await push.said(mine)).toEqual([
+      {
+        k: "reaction",
+        title: "Life",
+        body: `${sam.name} and ${jordan.name} reacted 🔥`,
+        tag: `reactions:${home}`,
+        spaceId: home,
+      },
+    ]);
+    // Jordan's line got no reaction, and Jordan's own reaction is no news to him.
+    expect((await push.said(his)).filter((s) => s.k === "reaction")).toEqual([]);
+    expect((await push.said(hers)).filter((s) => s.k === "reaction")).toEqual([]);
+  });
+
+  it("on a finished item go to its owner, and wait in quiet hours", async () => {
+    const { push, maya, jordan, home, mine } = await two();
+    await setNotices(maya, { highFives: true, quiet: true });
+    const itemId = newId();
+    await run(maya, home, { type: "item.create", payload: { itemId, kind: "todo", title: "Ship" } });
+    await run(maya, home, { type: "item.complete", payload: { itemId, on: "2027-01-04" } });
+    const line = await runInDurableObject(
+      room(home),
+      (r) =>
+        (r as unknown as { load(): { messages: { id: string; kind: string }[] } })
+          .load()
+          .messages.find((m) => m.kind === "completion")!.id,
+    );
+    vi.setSystemTime(NIGHT);
+    await react(jordan, home, line, "🙌");
+    await heard([maya], home);
+    await goTo(Date.parse(NIGHT) + 60 * 60_000, maya);
+    expect(push.hits).toEqual([]);
+    await goTo(MORNING, maya);
+    expect(await push.said(mine)).toEqual([
+      expect.objectContaining({ k: "reaction", body: `${jordan.name} reacted 🙌` }),
+    ]);
+  });
+});
+
+describe("after quiet hours", () => {
+  it("what still waits comes as one, over spaces and with requests, and what was read meanwhile is not counted", async () => {
+    const push = pushService();
+    const maya = await person("maya");
+    const jordan = await person("jordan");
+    const home = await spaceOf(maya);
+    const pool = await spaceOf(maya, "Tidepool");
+    const third = await spaceOf(maya, "Garden");
+    for (const id of [home, pool, third]) await join(maya.client, jordan.client, id);
+    const mine = await subscribe(maya);
+    await setNotices(maya, { quiet: true });
+    const { token } = (await (await maya.client.post(`/spaces/${home}/invites`)).json()) as { token: string };
+    vi.setSystemTime(NIGHT);
+    for (let i = 0; i < 4; i++) await say(jordan, home, `Night ${i}`, [maya]);
+    for (let i = 0; i < 3; i++) await say(jordan, pool, `Pool ${i}`, [maya]);
+    await say(jordan, third, "Read later", [maya]);
+    const stranger = await person("sam");
+    await askAndTell(home, () => stranger.client.post(`/invites/${token}/accept`));
+    await goTo(Date.parse(NIGHT) + 60 * 60_000, maya);
+    expect(push.hits).toEqual([]);
+    // Read in the night on a phone with notifications off.
+    await readOn(maya, third, await seqOf(third));
+    await goTo(MORNING, maya);
+    expect(await push.said(mine)).toEqual([
+      {
+        k: "summary",
+        title: "While you were away",
+        body: "7 new messages in Life and Tidepool and 1 join request",
+        tag: "summary",
+        spaceId: home,
+      },
+    ]);
+    // Told once.
+    await goTo(Date.parse(MORNING) + 10 * 60_000, maya);
+    expect(push.hits).toHaveLength(1);
+  });
+
+  it("are not held up by the hour that join requests wait, nor hold them up", async () => {
+    const { push, maya, jordan, home, mine } = await two();
+    const { token } = (await (await maya.client.post(`/spaces/${home}/invites`)).json()) as { token: string };
+    // Quiet hours still off: a request is told half an hour before they would end, and starts its hour.
+    vi.setSystemTime(Date.parse(MORNING) - 30 * 60_000);
+    const sam = await person("sam");
+    await askAndTell(home, () => sam.client.post(`/invites/${token}/accept`));
+    await work(maya);
+    expect(await push.said(mine)).toEqual([expect.objectContaining({ k: "request" })]);
+    await setNotices(maya, { quiet: true });
+    // In quiet hours, a message and a second request.
+    vi.setSystemTime(Date.parse(MORNING) - 20 * 60_000);
+    await say(jordan, home, "Early", [maya]);
+    const kim = await person("kim");
+    await askAndTell(home, () => kim.client.post(`/invites/${token}/accept`));
+    await goTo(MORNING, maya);
+    expect((await push.said(mine)).slice(1)).toEqual([
+      expect.objectContaining({ k: "message", body: "Early" }),
+    ]);
+    // The request comes when its hour is over.
+    await goTo(Date.parse(MORNING) + 30 * 60_000, maya);
+    expect((await push.said(mine)).slice(2)).toEqual([expect.objectContaining({ k: "request" })]);
+  });
+});
+
+describe("when something fails", () => {
+  it("sending never fails or waits because a hub does", async () => {
+    const { maya, jordan, home } = await two();
+    const real = env.USER_HUB;
+    Object.defineProperty(env, "USER_HUB", {
+      configurable: true,
+      value: {
+        idFromName: (n: string) => real.idFromName(n),
+        get: () => ({ poke: () => new Promise(() => undefined) }),
+      },
+    });
+    try {
+      const res = await run(jordan, home, {
+        type: "message.send",
+        payload: { messageId: newId(), body: "Still" },
+      });
+      expect(((await res.json()) as { results: { ok: boolean }[] }).results[0]!.ok).toBe(true);
+    } finally {
+      Object.defineProperty(env, "USER_HUB", { configurable: true, value: real });
+    }
+    expect(maya).toBeDefined();
+  });
+
+  it("a room that can't be asked is asked again later, and nothing about anyone is logged", async () => {
+    const { push, maya, jordan, home, mine } = await two();
+    await say(jordan, home, "Patience", [maya]);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const real = env.SPACE_ROOM;
+    const broken = vi
+      .spyOn(real, "get")
+      .mockImplementation(
+        () => ({ newsFor: () => Promise.reject(new Error(`boom for ${maya.id} Patience`)) }) as never,
+      );
+    await goTo(T0 + NEWS_WAIT_MS, maya);
+    expect(push.hits).toEqual([]);
+    const said = logged.mock.calls
+      .flat()
+      .map((a) => (a instanceof Error ? `${a.stack} ${a.message}` : JSON.stringify(a)));
+    expect(said.join()).toContain("message notice could not be asked");
+    expect(said.join()).not.toContain(maya.id);
+    expect(said.join()).not.toContain("Patience");
+    broken.mockRestore();
+    await goTo(T0 + NEWS_WAIT_MS + 15_000, maya);
+    expect(await push.said(mine)).toEqual([expect.objectContaining({ body: "Patience" })]);
+  });
+
+  it("keeps all it needs in storage, and a look that stopped halfway is tried again once, not twice", async () => {
+    const { push, maya, jordan, home, mine } = await two();
+    await say(jordan, home, "Once", [maya]);
+    vi.setSystemTime(T0 + NEWS_WAIT_MS);
+    // The hub stops while the room is asked: its alarm is already set for a later look.
+    await runInDurableObject(maya.hub, async (hub, state) => {
+      const news = (hub as unknown as { news: { run(now: number): Promise<void> } }).news;
+      const real = env.SPACE_ROOM;
+      const stop = vi
+        .spyOn(real, "get")
+        .mockImplementation(() => ({ newsFor: () => new Promise(() => undefined) }) as never);
+      void news.run(Date.now());
+      await new Promise((r) => setTimeout(r, 50));
+      expect(await state.storage.getAlarm()).toBeGreaterThan(Date.now());
+      stop.mockRestore();
+    });
+    await goTo(T0 + 5 * 60_000, maya);
+    expect(await push.said(mine)).toEqual([expect.objectContaining({ body: "Once" })]);
+  });
+});
+
+describe("the room", () => {
+  it("answers nothing for someone who is not a member, and never another person's private line", async () => {
+    const { maya, jordan, home } = await two();
+    const itemId = newId();
+    await run(jordan, home, { type: "item.create", payload: { itemId, kind: "todo", title: "Hidden" } });
+    await run(jordan, home, { type: "item.update", payload: { itemId, body: "Hidden note" } });
+    await run(jordan, home, { type: "item.visibility", payload: { itemId, visibility: "owner" } });
+    const r = room(home) as unknown as DurableObjectStub<SpaceRoom>;
+    expect(await r.newsFor("someone-else", "messages", 0, 1000, [])).toBeNull();
+    expect(await r.newsFor(maya.id, "messages", 0, 1000, [])).toEqual({
+      space: "Life",
+      count: 0,
+      names: [],
+      others: 0,
+    });
+    expect(JSON.stringify(await r.newsFor(jordan.id, "messages", 0, 1000, []))).not.toContain("Hidden");
+  });
+});

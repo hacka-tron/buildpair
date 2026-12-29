@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { InboxClientMessage, type InboxMessage, type ReadPositions } from "@buildpair/protocol";
 import type { Env } from "./env";
+import { NEWS_KINDS, News, type NewsKind } from "./news";
 import { type HeldWhat, type NoticeSettings, type NoticeState, Notices, requestMessage } from "./notices";
 import { PushBox, REMINDER_TTL_S, REQUEST_TTL_S, reminderWords } from "./push";
 import { ReminderAgenda } from "./reminders";
@@ -31,8 +32,8 @@ type Window = { start: number; count: number };
  * One instance per person. Each of their devices keeps one hibernatable socket here; spaces poke it
  * when they have news, so a device knows which spaces to sync without holding a socket per space.
  * It also keeps how far they've read each space, so reading on one device clears the dot on the others, and their
- * reminders (reminders.ts), and their browsers' push subscriptions with the messages waiting to go (push.ts), and
- * what they want to be told and when (notices.ts).
+ * reminders (reminders.ts), and their browsers' push subscriptions with the messages waiting to go (push.ts), what
+ * they want to be told and when (notices.ts), and the messages and reactions in their spaces that may be told (news.ts).
  * Later: phone push tokens and the Activity inbox.
  */
 export class UserHub extends DurableObject<Env> {
@@ -49,7 +50,21 @@ export class UserHub extends DurableObject<Env> {
     () => this.reschedule(),
     (due) => this.pushDue(due),
   );
-  private readonly notices = new Notices(this.ctx, this.env, this.push, () => this.agenda.person());
+  private readonly notices = new Notices(
+    this.ctx,
+    this.env,
+    this.push,
+    () => this.agenda.person(),
+    () => this.news,
+  );
+  private readonly news = new News(
+    this.ctx,
+    this.env,
+    this.push,
+    (kind, spaceId, now) => this.notices.may(kind, spaceId, now),
+    () => this.agenda.person(),
+    () => this.reschedule(),
+  );
 
   /**
    * Made when a person's hub is first used, not in the constructor. The same class also serves as the counter below,
@@ -66,14 +81,18 @@ export class UserHub extends DurableObject<Env> {
     this.agenda.tables();
     this.push.tables();
     this.notices.tables();
+    this.news.tables();
     this.tablesMade = true;
   }
 
-  /** One alarm serves reminders, pushes and what quiet hours hold: it is set for whichever comes first. */
+  /** One alarm serves reminders, pushes, news from spaces and what quiet hours hold: whichever comes first. */
   private async reschedule(): Promise<void> {
-    const times = [this.agenda.nextAt(), this.push.nextAt(), this.notices.nextAt()].filter(
-      (t): t is number => t !== null,
-    );
+    const times = [
+      this.agenda.nextAt(),
+      this.push.nextAt(),
+      this.notices.nextAt(),
+      this.news.nextAt(),
+    ].filter((t): t is number => t !== null);
     if (times.length) await this.ctx.storage.setAlarm(Math.min(...times));
     else await this.ctx.storage.deleteAlarm();
   }
@@ -108,6 +127,7 @@ export class UserHub extends DurableObject<Env> {
       if (this.agenda.ready()) this.tables();
       await this.agenda.run();
       await this.notices.run();
+      await this.news.run();
       await this.push.run();
       return this.reschedule();
     }
@@ -129,15 +149,30 @@ export class UserHub extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /** A space has news. `mine`: items of this person changed, so their reminders there are looked at again. */
-  async poke(spaceId: string, seq: number, mine = true): Promise<void> {
+  /**
+   * A space has news. `mine`: items of this person changed, so their reminders there are looked at again. `tell`: the
+   * room found a line or a reaction that may concern this person, from that position on (an older room sends none).
+   */
+  async poke(
+    spaceId: string,
+    seq: number,
+    mine = true,
+    tell?: Partial<Record<NewsKind, number>>,
+  ): Promise<void> {
     this.sendAll({ t: "poke", spaceId, seq });
     if (mine) await this.agenda.news(spaceId);
+    if (!tell || this.erased()) return;
+    this.tables();
+    for (const kind of NEWS_KINDS) {
+      const first = tell[kind];
+      if (typeof first === "number" && first <= seq) await this.news.heard(spaceId, kind, first, seq);
+    }
   }
 
   /** This person left a space or was removed from it, so their reminders there end and a mute is forgotten. */
   async leftSpace(spaceId: string): Promise<void> {
     this.notices.left(spaceId);
+    this.news.forget(spaceId);
     await this.agenda.left(spaceId);
   }
 
@@ -177,7 +212,11 @@ export class UserHub extends DurableObject<Env> {
     zone?: string,
   ): Promise<NoticeState | null> {
     this.tables();
+    const was = this.notices.state().settings;
     if (this.erased() || !this.notices.save(change)) return null;
+    // Switched off, or on again: nothing from before counts.
+    for (const kind of NEWS_KINDS)
+      if (change[kind] !== undefined && change[kind] !== was[kind]) this.news.forget(undefined, kind);
     return this.noticesChanged(userId, zone);
   }
 
@@ -190,6 +229,8 @@ export class UserHub extends DurableObject<Env> {
   ): Promise<NoticeState | null> {
     this.tables();
     if (this.erased() || !this.notices.mute(spaceId, muted)) return null;
+    // Nothing said while it was muted is told later.
+    this.news.forget(spaceId);
     return this.noticesChanged(userId, zone);
   }
 
@@ -212,7 +253,10 @@ export class UserHub extends DurableObject<Env> {
     device?: { userId: string; zone?: string },
   ): Promise<boolean> {
     this.tables();
+    // The first browser: nothing from before counts.
+    const first = !(await this.push.active());
     if (this.erased() || !(await this.push.subscribe(endpoint, keys))) return false;
+    if (first) this.news.forget();
     if (device) this.agenda.device(device.userId, device.zone);
     await this.reschedule();
     return true;
@@ -222,6 +266,7 @@ export class UserHub extends DurableObject<Env> {
   async pushRemove(endpoint: string): Promise<void> {
     this.tables();
     this.push.remove(endpoint);
+    if (!(await this.push.active())) this.news.forget();
     await this.reschedule();
   }
 
@@ -263,6 +308,7 @@ export class UserHub extends DurableObject<Env> {
     await this.agenda.erase();
     this.push.erase();
     this.notices.erase();
+    this.news.forget();
     await this.ctx.storage.deleteAlarm();
     for (const ws of this.ctx.getWebSockets()) closeQuietly(ws, 1000, "Account deleted");
   }

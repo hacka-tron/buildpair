@@ -31,7 +31,7 @@ export const MAX_ZONE = 64;
 
 /** What a notification says. Short, and about one thing. */
 export type PushMessage = {
-  k: "reminder" | "request" | "invitation" | "summary";
+  k: "reminder" | "request" | "invitation" | "summary" | "message" | "reaction";
   title: string;
   body: string;
   /** A newer notification with the same tag replaces the older. */
