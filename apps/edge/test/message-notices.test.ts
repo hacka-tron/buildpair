@@ -863,6 +863,85 @@ describe("a notification that could not be delivered", () => {
     expect(await push.said(other)).toHaveLength(1);
   });
 
+  it.each([true, false])(
+    "after quiet hours leaves out a space that was told further since (the other space read: %s)",
+    async (read) => {
+      const { push, maya, jordan, home, mine } = await two();
+      await setNotices(maya, { quiet: true });
+      vi.setSystemTime(NIGHT);
+      const pool = await spaceOf(maya, "Tidepool");
+      await join(maya.client, jordan.client, pool);
+      await say(jordan, home, "Night one", [maya]);
+      await say(jordan, pool, "Night two", [maya]);
+      await goTo(Date.parse(NIGHT) + 60 * 60_000, maya);
+      const morning = Date.parse(MORNING);
+      push.fail.set(mine.endpoint, 2);
+      await goTo(morning, maya);
+      vi.setSystemTime(morning + 5000);
+      await say(jordan, home, "Newer", [maya]);
+      await goTo(morning + 30_000, maya);
+      await goTo(morning + 60_000, maya);
+      expect((await push.said(mine)).map((m) => m.body)).toEqual(["2 new messages"]);
+      if (read) await readOn(maya, pool, await seqOf(pool));
+      await goTo(morning + 15 * 60_000, maya);
+      // Tidepool was never told, so it still is, without Life.
+      expect((await push.said(mine)).map((m) => [m.title, m.body])).toEqual([
+        [`${jordan.name} in Life`, "2 new messages"],
+        ...(read ? [] : [[`${jordan.name} in Tidepool`, "Night two"]]),
+      ]);
+    },
+  );
+
+  const during: [
+    string,
+    (t: Awaited<ReturnType<typeof failedOnce>>, read: () => unknown) => Promise<unknown>,
+  ][] = [
+    ["quiet hours begin", (t) => setNotices(t.sam, { quiet: true, from: "09:00", until: "11:00" })],
+    ["it is read", async (_t, read) => read()],
+    [
+      "the space is muted",
+      (t) => t.sam.client.post("/me/notifications/mute", { spaceId: t.home, muted: true }),
+    ],
+    ["they leave", (t) => t.sam.client.post(`/spaces/${t.home}/members/${t.sam.id}/remove`)],
+  ];
+  it.each(during)(
+    "is not sent again when %s while the room is asked for the retry",
+    async (_what, change) => {
+      const t = await failedOnce();
+      const seq = await seqOf(t.home);
+      // Taken beforehand, since the hub can't be entered from the test while its own alarm runs.
+      const store = await runInDurableObject(t.sam.hub, (_h, s) => s.storage.sql);
+      const read = () =>
+        store.exec(
+          "INSERT INTO reads (space_id, seq) VALUES (?, ?) ON CONFLICT (space_id) DO UPDATE SET seq = excluded.seq",
+          t.home,
+          seq,
+        );
+      let changed = false;
+      const real = env.SPACE_ROOM;
+      const get = real.get.bind(real);
+      let asked = 0;
+      vi.spyOn(real, "get").mockImplementation((id) => {
+        const stub = get(id);
+        return Object.defineProperty(stub, "newsFor", {
+          value: async (...a: Parameters<typeof stub.newsFor>) => {
+            const answer = await get(id).newsFor(...a);
+            if (asked++ === 0) {
+              await change(t, read);
+              await settle();
+              changed = true;
+            }
+            return answer;
+          },
+        });
+      });
+      await goTo(T0 + 15 * 60_000, t.sam);
+      expect(changed).toBe(true);
+      expect(await t.push.said(t.hers)).toEqual([]);
+      expect(await t.push.said(t.other)).toHaveLength(1);
+    },
+  );
+
   it("is replaced by a newer one with the same tag, which never comes before it", async () => {
     const { push, maya, jordan, home, mine } = await two();
     const other = await subscribe(maya);

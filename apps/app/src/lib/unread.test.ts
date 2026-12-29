@@ -235,6 +235,17 @@ describe("reading only what is in view", () => {
       expect(r.back).toBeUndefined();
     });
 
+    it("ends when its wait was timed, also when the clock was set back meanwhile", () => {
+      let r = step(undefined, { now: 5000 });
+      r = step(r, { inView: false, now: 5100 });
+      r = step(r, { now: 6000 });
+      // An hour back. By the clock alone the wait would last an hour.
+      r = step(r, { now: 6000 - 3_600_000 });
+      expect(r.back).toBeDefined();
+      r = step({ ...r, back: { ...r.back!, over: true } }, { now: 6100 - 3_600_000 });
+      expect(r.back).toBeUndefined();
+    });
+
     it("lets nothing be marked read while it returns", () => {
       const ok = { inView: true, loaded: true, settled: true, blocksKnown: true };
       expect(mayMarkRead({ ...ok, returning: true })).toBe(false);
