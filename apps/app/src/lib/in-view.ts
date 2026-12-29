@@ -1,3 +1,4 @@
+import { useIsFocused } from "expo-router";
 import { useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 
@@ -36,4 +37,13 @@ export function watchInView(fn: () => void): () => void {
 
 export function useInView(): boolean {
   return useSyncExternalStore(watchInView, inViewNow, () => true);
+}
+
+/**
+ * Whether the person is looking at this screen: Buildpair is in view and the screen is the one in front, not one
+ * under another screen in the stack. What is read or seen is marked only then.
+ */
+export function useLooking(): boolean {
+  const focused = useIsFocused();
+  return useInView() && focused;
 }

@@ -7,8 +7,11 @@ vi.mock("./storage", () => ({
   kvStorage: { get: async () => null, set: async (k: string, v: string) => void stored.set(k, v) },
 }));
 const {
+  RETURN_MS,
   cameBack,
   captureOpenedAt,
+  chatReadTo,
+  follow,
   connectReads,
   isUnread,
   latestFromOthers,
@@ -187,5 +190,61 @@ describe("reading only what is in view", () => {
     // Not settled yet: nothing to move.
     const early = captureOpenedAt(undefined, "a", false, 5, 100);
     expect(cameBack(early, 5, 8, 900)).toBe(early);
+  });
+
+  describe("coming back", () => {
+    const step = (
+      prev: ReturnType<typeof follow> | undefined,
+      i: Partial<Parameters<typeof follow>[1]> & { now: number },
+    ) =>
+      follow(prev, {
+        spaceId: "a",
+        ready: true,
+        position: 5,
+        inView: true,
+        newest: 5,
+        caughtUp: true,
+        ...i,
+      });
+
+    it("on a phone, lines that arrive while it catches up get the line before them, later live ones don't", () => {
+      let r = step(undefined, { now: 0 });
+      r = step(r, { inView: false, now: 100 });
+      // In front again, and the socket is still taken for open: nothing new yet, and nothing is marked read.
+      r = step(r, { now: 1000 });
+      expect(r.back).toBeDefined();
+      // It finds it was cut, catches up, and the missed lines come.
+      r = step(r, { caughtUp: false, now: 1200 });
+      expect(r.back).toBeDefined();
+      r = step(r, { newest: 8, caughtUp: true, now: 1500 });
+      expect(r.opened).toMatchObject({ at: 5, since: 1500 });
+      expect(r.back).toBeUndefined();
+      // Read now. A line that arrives while the person looks leaves the line where it is.
+      const after = step(r, { position: 8, newest: 9, now: 5000 });
+      expect(after.opened).toBe(r.opened);
+    });
+
+    it("when it never was behind, waits a moment for missed lines before reading", () => {
+      let r = step(undefined, { now: 0 });
+      r = step(r, { inView: false, now: 100 });
+      r = step(r, { now: 1000 });
+      r = step(r, { newest: 7, now: 1000 + RETURN_MS - 1 });
+      expect(r.opened).toMatchObject({ at: 5 });
+      expect(r.back).toBeDefined();
+      r = step(r, { newest: 7, now: 1000 + RETURN_MS });
+      expect(r.back).toBeUndefined();
+    });
+
+    it("lets nothing be marked read while it returns", () => {
+      const ok = { inView: true, loaded: true, settled: true, blocksKnown: true };
+      expect(mayMarkRead({ ...ok, returning: true })).toBe(false);
+      expect(mayMarkRead({ ...ok, returning: false })).toBe(true);
+    });
+  });
+
+  it("an open chat reads to all the device has, so a reaction after the last line counts as seen", () => {
+    expect(chatReadTo(7, 9)).toBe(9);
+    // One of their own lines, not sent yet, is further on.
+    expect(chatReadTo(10, 9)).toBe(10);
   });
 });

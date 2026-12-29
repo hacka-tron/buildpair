@@ -11,7 +11,7 @@ import { isNewInvitation, newestInvitation, openInvitations, seenUpTo } from "..
 import { authClient } from "../lib/auth";
 import { useBlockedState } from "../lib/blocks";
 import { ago } from "../lib/format";
-import { useInView } from "../lib/in-view";
+import { useLooking } from "../lib/in-view";
 import { refreshInvitations, useInvitations } from "../lib/invitations";
 import { isNewEntry, markSeen, positionsNow, type Seen, useSeen } from "../lib/seen";
 import { useConfirmedSeqs, useSpaces } from "../lib/spaces";
@@ -51,8 +51,9 @@ export default function Activity() {
   const lookable = !!spaces && blocksKnown && invitations.loaded && seen.ready && seen.synced;
   if (!lookable) opened.current = undefined;
   else opened.current ??= { spaces: seen.spaces, requests: seen.requests };
-  // Only while the person can see it, so reactions that came to a hidden tab can still be told as notifications.
-  const inView = useInView();
+  // Only while the person can see it and it is not under another screen, so reactions that came meanwhile can still
+  // be told as notifications.
+  const inView = useLooking();
   useEffect(() => {
     if (!lookable || !inView) return;
     const { positions, requestsAt } = positionsNow(spaces ?? [], confirmed);

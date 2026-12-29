@@ -12,6 +12,7 @@ vi.mock("react-native", () => ({
     },
   },
 }));
+vi.mock("expo-router", () => ({ useIsFocused: () => true }));
 const { inViewNow, watchInView } = await import("./in-view");
 
 /** A page whose visibility a test can change. */
@@ -62,5 +63,16 @@ describe("in view", () => {
     expect(app.listeners).toHaveLength(0);
     app.currentState = "inactive";
     expect(inViewNow()).toBe(false);
+  });
+});
+
+describe("what reads", () => {
+  it("a space and Activity mark read only while in view and the screen in front", async () => {
+    const { readFileSync } = await import("node:fs");
+    for (const file of ["../app/spaces/[id].tsx", "../app/activity.tsx"]) {
+      const source = readFileSync(new URL(file, import.meta.url), "utf8");
+      expect(source).toContain("useLooking()");
+      expect(source).not.toMatch(/\buseInView\(/);
+    }
   });
 });
