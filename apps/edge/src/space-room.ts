@@ -746,24 +746,33 @@ export class SpaceRoom extends DurableObject<Env> {
         (m) => m.seq > from && m.seq <= to && !skip.has(m.authorId) && countsFor(m, userId),
       );
       for (const m of lines) add(m.authorId);
-      return answer(lines.length, lines.length === 1 ? { text: lineWords(lines[0]!) } : {});
+      return answer(lines.length, {
+        ...(lines.length === 1 ? { text: lineWords(lines[0]!) } : {}),
+        ...(lines.length ? { last: lines.at(-1)!.seq } : {}),
+      });
     }
-    // Reactions put on in that stretch of the log, on this person's own lines, that are still there.
+    // Reactions put on in that stretch of the log, on this person's own lines, that are still there. The newest 2000
+    // of a long stretch, read oldest first, so the newest people and emoji come first.
     const mine = new Set(view.messages.filter((m) => m.authorId === userId).map((m) => m.id));
     const emoji: string[] = [];
-    const found = this.ctx.storage.sql.exec<{ payload: string }>(
-      "SELECT payload FROM events WHERE type = 'reaction.toggled' AND seq > ? AND seq <= ? ORDER BY seq LIMIT 2000",
-      from,
-      to,
-    );
-    for (const { payload } of found) {
+    let last: number | undefined;
+    const found = this.ctx.storage.sql
+      .exec<{ seq: number; payload: string }>(
+        "SELECT seq, payload FROM events WHERE type = 'reaction.toggled' AND seq > ? AND seq <= ? ORDER BY seq DESC LIMIT 2000",
+        from,
+        to,
+      )
+      .toArray()
+      .reverse();
+    for (const { seq, payload } of found) {
       const r = JSON.parse(payload) as { messageId: string; emoji: string; userId: string; on: boolean };
       if (!r.on || r.userId === userId || skip.has(r.userId) || !mine.has(r.messageId)) continue;
       if (!view.reactions[r.messageId]?.[r.emoji]?.includes(r.userId)) continue;
       add(r.userId);
       if (!emoji.includes(r.emoji)) emoji.unshift(r.emoji);
+      last = seq;
     }
-    return answer(people.length, { emoji });
+    return answer(people.length, { emoji, ...(last === undefined ? {} : { last }) });
   }
 
   /** Whether `viewerId` (a member) shares this space with `userId`: they're in it, or wrote something the viewer sees. */

@@ -3,7 +3,7 @@ import { TimeOfDay } from "@buildpair/protocol";
 import { z } from "zod";
 import type { Env } from "./env";
 import { blockedFor } from "./invitations";
-import { type Gathered, NEWS_TTL_S, type News, newsMessage } from "./news";
+import { type Gathered, isNew, NEWS_TTL_S, type News, type NewsRef, newsMessage, refOf } from "./news";
 import { MAX_ZONE, type PushBox, type PushMessage, REQUEST_AGAIN_MS, REQUEST_TTL_S } from "./push";
 import { reminderRetryDelay } from "./reminders";
 import { safeError } from "./safe-error";
@@ -56,6 +56,12 @@ export type HeldWhat = "request" | "invitation";
 type Held = { what: HeldWhat; space_id: string; n: number; tries: number };
 /** Something that still waits for an answer, with the name of its space. */
 type Waiting = { what: HeldWhat; spaceId: string; name: string; n: number };
+
+/**
+ * What a waiting notification of news is about, in place of its text: the news of each space, and the requests and
+ * invitations told with it after quiet hours (kind, space and count). Worded again at every try (`fresh`).
+ */
+export type NewsJob = { rows: NewsRef[]; held?: { w: HeldWhat; s: string; n: number }[] };
 
 /**
  * One person's notification settings, kept in their UserHub, and what waits for the end of their quiet hours: the
@@ -249,27 +255,58 @@ export class Notices {
     }
     const told: Gathered[] = [];
     for (const g of waiting.length ? await news.gather(waiting, now) : [])
-      if (newsMessage(g.row.kind, g.row.space_id, g.words)) told.push(g);
+      if (isNew(g, g.row.told_to) && newsMessage(g.row.kind, g.row.space_id, g.words)) told.push(g);
       // Nothing left to say there: it waits for more.
-      else news.settle([g], now, false);
+      else news.settle([g], Date.now(), false);
     if (!tell.length && !told.length) return;
     // What leaves the lists goes in the same step as the message is queued, so it is neither lost nor told twice. A
-    // change to the settings, or a space read, while the database and the rooms were asked counts too.
+    // change to the settings, a space read, or quiet hours that began while the database and the rooms were asked
+    // count too, so the claim is judged at its own moment. With news in it, what is queued is what it is about, and
+    // it is worded again at every try. Requests and invitations alone are queued as before.
     const sent = await this.push.send(
       awayMessage(tell, told),
       tell.length ? REQUEST_TTL_S : NEWS_TTL_S,
       now,
       () => {
-        if (held.some((h) => this.may("requests", h.space_id, now) !== "now")) return false;
-        if (told.length && !news.claim(told, now, true)) return false;
+        const at = Date.now();
+        if (held.some((h) => this.may("requests", h.space_id, at) !== "now")) return false;
+        if (told.length && !news.claim(told, at, true)) return false;
         this.done(held);
-        for (const t of tell) this.push.told(t.spaceId, now);
+        for (const t of tell) this.push.told(t.spaceId, at);
         return true;
       },
+      told.length
+        ? ({
+            rows: told.map(refOf),
+            held: tell.map((t) => ({ w: t.what, s: t.spaceId, n: t.n })),
+          } satisfies NewsJob)
+        : undefined,
     );
     if (sent) return;
     this.later(held, now);
     for (const g of told) news.later(g.row, now);
+  }
+
+  /**
+   * What a waiting notification of news says now, at one of its tries: only the news still to be told (`recheck`),
+   * and the requests and invitations with it that still wait, by the same rules as after quiet hours. Null when
+   * nothing is left. Throws when D1 or a room can't be asked.
+   */
+  async fresh(job: NewsJob, now: number): Promise<PushMessage | null> {
+    const userId = this.person()?.user_id;
+    if (!userId || !this.ready()) return null;
+    const told = await this.news().recheck(job.rows, now);
+    const held = (job.held ?? []).filter((h) => this.may("requests", h.s, now) === "now");
+    let tell: Waiting[] = [];
+    if (held.length) {
+      const open = await stillWaiting(this.env, userId, now);
+      tell = held.flatMap((h) => {
+        const still = open.find((o) => o.what === h.w && o.spaceId === h.s);
+        return still ? [{ ...still, n: Math.min(h.n, still.n) }] : [];
+      });
+    }
+    if (!tell.length && !told.length) return null;
+    return awayMessage(tell, told);
   }
 
   /** These are dealt with. One more that came for the same space meanwhile stays. */

@@ -35,6 +35,8 @@ export type NewsWords = {
   others: number;
   text?: string;
   emoji?: string[];
+  /** The position of the newest line or reaction counted, so what was told already is not told again. */
+  last?: number;
 };
 
 export type NewsRow = {
@@ -44,12 +46,31 @@ export type NewsRow = {
   newest: number;
   next_at: number | null;
   told_at: number | null;
+  /** Told up to this position. */
+  told_to: number;
   held: number;
   tries: number;
 };
 
 /** A row that was asked about, with what the room said. */
 export type Gathered = { row: NewsRow; to: number; words: NewsWords };
+
+/**
+ * What a waiting notification of news is about, kept in place of its text: the space, the kind, the position it was
+ * told up to and the position told before that. Its words are asked from the room again at every try (`recheck`).
+ */
+export type NewsRef = { s: string; k: NewsKind; to: number; after: number };
+
+export const refOf = (g: Gathered): NewsRef => ({
+  s: g.row.space_id,
+  k: g.row.kind,
+  to: g.to,
+  after: g.row.told_to,
+});
+
+/** What the room said has something this person was not told yet. */
+export const isNew = (g: Pick<Gathered, "to" | "words">, after: number) =>
+  g.words.count > 0 && (g.words.last ?? g.to) > after;
 
 /** A line that counts as a message for `userId`: what a person wrote or sent, and a nudge only for the person nudged. */
 export function countsFor(m: Pick<Message, "kind" | "authorId" | "targetId">, userId: string): boolean {
@@ -142,8 +163,16 @@ export class News {
       -- Found in quiet hours, so it is told with the rest when they end.
       held INTEGER NOT NULL DEFAULT 0,
       tries INTEGER NOT NULL DEFAULT 0,
+      -- Told up to this position, so what raises newest without being news to this person tells nothing again.
+      told_to INTEGER NOT NULL DEFAULT -1,
       PRIMARY KEY (space_id, kind)
     )`);
+    // A table made before it was kept gets it.
+    const cols = this.ctx.storage.sql
+      .exec<{ name: string }>("SELECT name FROM pragma_table_info('notice_news')")
+      .toArray();
+    if (!cols.some((c) => c.name === "told_to"))
+      this.ctx.storage.sql.exec("ALTER TABLE notice_news ADD COLUMN told_to INTEGER NOT NULL DEFAULT -1");
   }
 
   ready(): boolean {
@@ -254,10 +283,19 @@ export class News {
       for (const row of looked) this.setNext(row, now + LEASE_MS);
       await this.changed();
       for (const g of await this.gather(looked, now)) {
-        const msg = newsMessage(g.row.kind, g.row.space_id, g.words);
-        const sent = msg && (await this.push.send(msg, NEWS_TTL_S, now, () => this.claim([g], now)));
-        // Nothing to say, or it couldn't be queued: looked at again only when there is more.
-        if (!sent && this.sortOut(g.row, now)) this.settle([g], now, false);
+        const msg = isNew(g, g.row.told_to) ? newsMessage(g.row.kind, g.row.space_id, g.words) : null;
+        // Nothing this person was not told yet: looked at again only when there is more.
+        if (!msg) {
+          if (this.sortOut(g.row, Date.now())) this.settle([g], Date.now(), false);
+          continue;
+        }
+        // What is queued names the space and positions, and is worded again at every try. The claim is judged at
+        // its own moment, so quiet hours or a read that began while the room was asked count.
+        const sent = await this.push.send(msg, NEWS_TTL_S, now, () => this.claim([g], Date.now()), {
+          rows: [refOf(g)],
+        });
+        // Not queued though it may still be told (the queue was full): asked again later.
+        if (!sent && this.sortOut(g.row, Date.now())) this.later(g.row, Date.now());
       }
     }
     await this.changed();
@@ -274,7 +312,7 @@ export class News {
       this.forget(row.space_id, row.kind);
       return false;
     }
-    if (Math.max(cur.since, this.readTo(row.space_id, row.kind)) >= cur.newest) {
+    if (Math.max(cur.since, cur.told_to, this.readTo(row.space_id, row.kind)) >= cur.newest) {
       this.setNext(row, null);
       return false;
     }
@@ -308,12 +346,7 @@ export class News {
     if (!userId) return [];
     let blocked: string[];
     try {
-      const { results } = await this.env.DB.prepare(
-        `SELECT blocked_id AS id FROM blocks WHERE blocker_id = ? LIMIT ${MAX_BLOCKED}`,
-      )
-        .bind(userId)
-        .all<{ id: string }>();
-      blocked = results.map((r) => r.id);
+      blocked = await this.blocked(userId);
     } catch (e) {
       console.error("message notice could not be asked", safeError(e));
       for (const row of rows) this.later(row, now);
@@ -325,13 +358,7 @@ export class News {
         const from = Math.max(row.since, this.readTo(row.space_id, row.kind));
         const to = row.newest;
         try {
-          const words = await this.env.SPACE_ROOM.get(this.env.SPACE_ROOM.idFromName(row.space_id)).newsFor(
-            userId,
-            row.kind,
-            from,
-            to,
-            blocked,
-          );
+          const words = await this.ask(userId, row, from, to, blocked);
           // Left, removed or archived: there is nothing to tell from there.
           if (!words) return void this.forget(row.space_id, row.kind);
           out.push({ row, to, words });
@@ -342,6 +369,60 @@ export class News {
       }),
     );
     return out;
+  }
+
+  private async blocked(userId: string): Promise<string[]> {
+    const { results } = await this.env.DB.prepare(
+      `SELECT blocked_id AS id FROM blocks WHERE blocker_id = ? LIMIT ${MAX_BLOCKED}`,
+    )
+      .bind(userId)
+      .all<{ id: string }>();
+    return results.map((r) => r.id);
+  }
+
+  private ask(
+    userId: string,
+    row: Pick<NewsRow, "space_id" | "kind">,
+    from: number,
+    to: number,
+    blocked: string[],
+  ) {
+    return this.env.SPACE_ROOM.get(this.env.SPACE_ROOM.idFromName(row.space_id)).newsFor(
+      userId,
+      row.kind,
+      from,
+      to,
+      blocked,
+    );
+  }
+
+  /**
+   * A notification of news is about to be sent (again): what of it is still true now, worded anew by each room. Only
+   * rows that may be told now, are still unread, and still have a line or reaction this person may see that they were
+   * not told before. Throws when D1 or a room can't be asked, so the try is made again later.
+   */
+  async recheck(refs: NewsRef[], now: number): Promise<Gathered[]> {
+    const userId = this.person()?.user_id;
+    if (!userId || !this.ready()) return [];
+    const open = refs.flatMap((ref) => {
+      const row = this.row(ref.s, ref.k);
+      if (!row || this.may(ref.k, ref.s, now) !== "now") return [];
+      const from = Math.max(row.since, this.readTo(ref.s, ref.k));
+      return from >= ref.to ? [] : [{ ref, row, from }];
+    });
+    if (!open.length) return [];
+    const blocked = await this.blocked(userId);
+    const out: Gathered[] = [];
+    await Promise.all(
+      open.map(async ({ ref, row, from }) => {
+        const words = await this.ask(userId, row, from, ref.to, blocked);
+        if (!words) return void this.forget(ref.s, ref.k);
+        const g = { row, to: ref.to, words };
+        if (isNew(g, ref.after) && newsMessage(ref.k, ref.s, words)) out.push(g);
+      }),
+    );
+    // In the order they were queued, so the summary reads the same.
+    return refs.flatMap((ref) => out.filter((g) => g.row.space_id === ref.s && g.row.kind === ref.k));
   }
 
   /** Asked again after a wait that grows. */
@@ -381,8 +462,9 @@ export class News {
       const more = cur.newest > to;
       const at = told ? now : cur.told_at;
       this.ctx.storage.sql.exec(
-        "UPDATE notice_news SET held = 0, tries = 0, told_at = ?, next_at = ? WHERE space_id = ? AND kind = ?",
+        "UPDATE notice_news SET held = 0, tries = 0, told_at = ?, told_to = ?, next_at = ? WHERE space_id = ? AND kind = ?",
         at,
+        told ? Math.max(cur.told_to, to) : cur.told_to,
         more ? Math.max(now + NEWS_WAIT_MS, (at ?? 0) + NEWS_AGAIN_MS) : null,
         row.space_id,
         row.kind,
@@ -399,7 +481,7 @@ export class News {
     return rows.filter((row) => {
       const may = this.may(row.kind, row.space_id, now);
       if (may === "never") this.forget(row.space_id, row.kind);
-      else if (Math.max(row.since, this.readTo(row.space_id, row.kind)) >= row.newest)
+      else if (Math.max(row.since, row.told_to, this.readTo(row.space_id, row.kind)) >= row.newest)
         this.ctx.storage.sql.exec(
           "UPDATE notice_news SET held = 0, next_at = NULL WHERE space_id = ? AND kind = ?",
           row.space_id,

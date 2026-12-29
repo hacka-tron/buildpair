@@ -2,7 +2,14 @@ import { DurableObject } from "cloudflare:workers";
 import { InboxClientMessage, type InboxMessage, type ReadPositions } from "@buildpair/protocol";
 import type { Env } from "./env";
 import { NEWS_KINDS, News, type NewsKind } from "./news";
-import { type HeldWhat, type NoticeSettings, type NoticeState, Notices, requestMessage } from "./notices";
+import {
+  type HeldWhat,
+  type NewsJob,
+  type NoticeSettings,
+  type NoticeState,
+  Notices,
+  requestMessage,
+} from "./notices";
 import { PushBox, REMINDER_TTL_S, REQUEST_TTL_S, reminderWords } from "./push";
 import { ReminderAgenda } from "./reminders";
 import { throwSafely } from "./safe-error";
@@ -42,7 +49,13 @@ export class UserHub extends DurableObject<Env> {
   }
 
   private tablesMade = false;
-  private readonly push = new PushBox(this.ctx, this.env, () => this.reschedule());
+  private readonly push = new PushBox(
+    this.ctx,
+    this.env,
+    () => this.reschedule(),
+    // A notification of news is worded at every try, from what is true then.
+    (job, now) => this.notices.fresh(job as NewsJob, now),
+  );
   private readonly agenda = new ReminderAgenda(
     this.ctx,
     this.env,
@@ -161,8 +174,10 @@ export class UserHub extends DurableObject<Env> {
   ): Promise<void> {
     this.sendAll({ t: "poke", spaceId, seq });
     if (mine) await this.agenda.news(spaceId);
-    if (!tell || this.erased()) return;
+    if (!tell) return;
+    // Made first: a hub that was never used has no table that says it was erased.
     this.tables();
+    if (this.erased()) return;
     for (const kind of NEWS_KINDS) {
       const first = tell[kind];
       if (typeof first === "number" && first <= seq) await this.news.heard(spaceId, kind, first, seq);
