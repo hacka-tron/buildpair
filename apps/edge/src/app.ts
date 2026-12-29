@@ -289,7 +289,7 @@ const TRY_AGAIN = "We couldn't check your tries just now. Wait a minute, then tr
 // What it does not cover: a new device has no cookie, so its owner there can be held off for as long as someone
 // keeps guessing at the account. A reset by email usually gets them in: it has its own count (resetRefusal), and it
 // gives the device a cookie with a new id, so the shared counter doesn't apply to it. Someone who also uses up the
-// shared count of reset codes can hold a new device off until that day is over (the owner's choice, 2026-12-29).
+// shared count of reset codes can hold a new device off for that day, and for longer if they keep at it (the owner's choice, 2026-12-29).
 // Someone who once had the password can keep cookies from then, and each one has its own 10 tries.
 const DEVICE_DAYS = 90;
 const deviceName = (emailKey: string) => `better-auth.device_${emailKey.slice(0, 12)}`;
