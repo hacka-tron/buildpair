@@ -333,6 +333,35 @@ describe("several", () => {
   });
 });
 
+describe("a message that comes while the room is asked", () => {
+  it("is told a minute later, so the last message is never left out", async () => {
+    const { push, maya, jordan, home, mine } = await two();
+    await say(jordan, home, "First", [maya]);
+    const real = env.SPACE_ROOM;
+    const get = real.get.bind(real);
+    let once = true;
+    vi.spyOn(real, "get").mockImplementation((id) => {
+      const stub = get(id);
+      return Object.defineProperty(stub, "newsFor", {
+        value: async (...a: Parameters<typeof stub.newsFor>) => {
+          const answer = await get(id).newsFor(...a);
+          if (once) {
+            once = false;
+            // Stored in the room now. Its poke reaches the hub while it is still busy telling the first.
+            await say(jordan, home, "Second");
+          }
+          return answer;
+        },
+      });
+    });
+    await goTo(T0 + NEWS_WAIT_MS, maya);
+    await heard([maya], home);
+    expect(await push.said(mine)).toEqual([expect.objectContaining({ body: "First" })]);
+    await goTo(T0 + NEWS_WAIT_MS + NEWS_AGAIN_MS, maya);
+    expect((await push.said(mine)).at(-1)).toMatchObject({ body: "2 new messages" });
+  });
+});
+
 describe("who is told", () => {
   it("nobody about their own lines, the lines the app writes, or a nudge to someone else", async () => {
     const { push, maya, jordan, sam, home, mine, hers } = await three();
@@ -572,6 +601,9 @@ describe("after quiet hours", () => {
     await say(jordan, home, "Early", [maya]);
     const kim = await person("kim");
     await askAndTell(home, () => kim.client.post(`/invites/${token}/accept`));
+    // Looked at in quiet hours: both wait.
+    await goTo(Date.parse(MORNING) - 5 * 60_000, maya);
+    expect(await push.said(mine)).toHaveLength(1);
     await goTo(MORNING, maya);
     expect((await push.said(mine)).slice(1)).toEqual([
       expect.objectContaining({ k: "message", body: "Early" }),
