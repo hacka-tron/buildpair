@@ -892,9 +892,12 @@ describe("a notification that could not be delivered", () => {
     },
   );
 
-  const during: [string, (t: Awaited<ReturnType<typeof failedOnce>>, seq: number) => Promise<unknown>][] = [
+  const during: [
+    string,
+    (t: Awaited<ReturnType<typeof failedOnce>>, read: () => unknown) => Promise<unknown>,
+  ][] = [
     ["quiet hours begin", (t) => setNotices(t.sam, { quiet: true, from: "09:00", until: "11:00" })],
-    ["it is read", (t, seq) => readOn(t.sam, t.home, seq)],
+    ["it is read", async (_t, read) => read()],
     [
       "the space is muted",
       (t) => t.sam.client.post("/me/notifications/mute", { spaceId: t.home, muted: true }),
@@ -906,6 +909,14 @@ describe("a notification that could not be delivered", () => {
     async (_what, change) => {
       const t = await failedOnce();
       const seq = await seqOf(t.home);
+      // Taken beforehand, since the hub can't be entered from the test while its own alarm runs.
+      const store = await runInDurableObject(t.sam.hub, (_h, s) => s.storage.sql);
+      const read = () =>
+        store.exec(
+          "INSERT INTO reads (space_id, seq) VALUES (?, ?) ON CONFLICT (space_id) DO UPDATE SET seq = excluded.seq",
+          t.home,
+          seq,
+        );
       let changed = false;
       const real = env.SPACE_ROOM;
       const get = real.get.bind(real);
@@ -916,7 +927,7 @@ describe("a notification that could not be delivered", () => {
           value: async (...a: Parameters<typeof stub.newsFor>) => {
             const answer = await get(id).newsFor(...a);
             if (asked++ === 0) {
-              await change(t, seq);
+              await change(t, read);
               await settle();
               changed = true;
             }
