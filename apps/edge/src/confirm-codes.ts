@@ -91,10 +91,21 @@ export async function requestConfirm(c: Ctx, deps: CodeDeps, body: Record<string
     if (!email) return reply(c, 400, INVALID_EMAIL);
     // Depends on the address only, never on whether it has an account.
     if (!isEmailAllowed(c.env, email)) return reply(c, 403, NOT_INVITED);
+    const tooMany = await deps.confirmRefusal(c, email);
+    if (tooMany) return tooMany;
     const found = await (await createAuth(c.env).$context).internalAdapter.findUserByEmail(email);
     const code = await openConfirm(c, deps, email, found);
     if (code && found) await inBackground(c, mailCode(c.env, found.user.email, code));
     return c.json({ success: true });
+  } catch {
+    return failed(c, "A confirmation code request failed", FAILED_ASKING);
+  }
+}
+
+/** Before an account is made: counts the code it will be mailed. The answer to give when it must not go ahead. */
+export async function beforeSignUp(c: Ctx, deps: CodeDeps, email: string): Promise<Response | null> {
+  try {
+    return await deps.confirmRefusal(c, email);
   } catch {
     return failed(c, "A confirmation code request failed", FAILED_ASKING);
   }

@@ -62,6 +62,8 @@
     }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      // This one says how many hours to wait.
+      if (data.code === "TOO_MANY_CONFIRM_CODES") throw new Error(data.message);
       if (res.status === 429) throw new Error("Too many tries. Wait a minute, then try again.");
       const plain = {
         INVALID_OTP: "That code isn't right. Check the email, or ask for a new code.",
