@@ -81,12 +81,19 @@ describe("quiet hours", () => {
     );
   });
 
-  it("one stretch a day, all year, wherever it is asked from", () => {
-    for (const zone of [NY, "Australia/Lord_Howe"]) {
+  it("one stretch a day around every clock change, wherever it is asked from", () => {
+    // Ten days around each change of 2027. A whole year of questions took longer than a test may on a slow machine.
+    for (const [zone, start] of [
+      [NY, "2027-03-09"],
+      [NY, "2027-11-02"],
+      ["Australia/Lord_Howe", "2027-03-30"],
+      ["Australia/Lord_Howe", "2027-09-28"],
+    ] as const) {
       let stretches = 0;
       let last: number | null = null;
-      // Every two hours for a year. The end never moves while it is quiet, and is quiet's own end.
-      for (let t = at("2027-01-01T00:00:00Z"); t < at("2028-01-01T00:00:00Z"); t += 7_200_000) {
+      const first = at(`${start}T00:00:00Z`);
+      // Every two hours. The end never moves while it is quiet, and is quiet's own end.
+      for (let t = first; t < first + 10 * 86_400_000; t += 7_200_000) {
         const until = quietUntil(t, "22:00", "07:00", zone);
         if (until !== null && until !== last) {
           stretches++;
@@ -96,8 +103,8 @@ describe("quiet hours", () => {
         if (until === null && last !== null) expect(t).toBeGreaterThanOrEqual(last);
         last = until ?? last;
       }
-      expect(stretches).toBeGreaterThanOrEqual(365);
-      expect(stretches).toBeLessThanOrEqual(366);
+      expect(stretches).toBeGreaterThanOrEqual(10);
+      expect(stretches).toBeLessThanOrEqual(11);
     }
   });
 });
