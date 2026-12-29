@@ -169,6 +169,28 @@ describe("turning it on", () => {
     expect(b.calls.filter((c) => c.path === "/me/push/remove")).toHaveLength(1);
   });
 
+  it("a refresh while turning it on or off leaves that alone, so the switch is not left busy", async () => {
+    const { b, env, push } = browser();
+    await push.refresh("maya");
+    let answer = (_: Permission) => {};
+    env.requestPermission = () => new Promise((r) => (answer = r));
+    const first = push.enable("maya");
+    // Opening a space's people refreshes, while the browser still asks.
+    await push.refresh("maya");
+    b.permission = "granted";
+    answer("granted");
+    await first;
+    expect(push.getState()).toEqual({ kind: "on", busy: false, error: "" });
+
+    const off = push.disable("maya");
+    await push.refresh("maya");
+    await off;
+    expect(push.getState()).toEqual({ kind: "off", busy: false, error: "" });
+    // Afterwards a refresh works as before.
+    await push.refresh("maya");
+    expect(push.getState()).toEqual({ kind: "off", busy: false, error: "" });
+  });
+
   it("stays off, and says so, when the question is dismissed", async () => {
     const { b, push } = browser();
     b.asks = "default";
