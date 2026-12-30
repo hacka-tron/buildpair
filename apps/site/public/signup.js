@@ -63,7 +63,8 @@
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       // This one says how many hours to wait.
-      if (data.code === "TOO_MANY_CONFIRM_CODES") throw new Error(data.message);
+      if (data.code === "TOO_MANY_CONFIRM_CODES")
+        throw Object.assign(new Error(data.message), { noMoreCodes: true });
       if (res.status === 429) throw new Error("Too many tries. Wait a minute, then try again.");
       const plain = {
         INVALID_OTP: "That code isn't right. Check the email, or ask for a new code.",
@@ -98,9 +99,16 @@
     (next === "code" ? codeEl : emailEl).focus();
   }
 
+  /** What the code step says: a code was just sent, or enter one from earlier. */
+  function describeCode(justSent) {
+    form.querySelector("[data-sent]").hidden = !justSent;
+    form.querySelector("[data-earlier]").hidden = justSent;
+    for (const el of form.querySelectorAll("[data-email]")) el.textContent = emailEl.value.trim();
+  }
+
   function codeSent() {
     resendAt = Date.now() + 30_000;
-    form.querySelector("[data-email]").textContent = emailEl.value.trim();
+    describeCode(true);
   }
 
   async function joinList() {
@@ -164,6 +172,11 @@
       }
     } catch (err) {
       setBusy(false);
+      // No new code can be sent today, but one from earlier still works, so the step to enter it opens.
+      if (err.noMoreCodes && step === "details") {
+        describeCode(false);
+        go("code");
+      }
       showError(err.message);
     }
   });

@@ -11,6 +11,7 @@ import { space, useColors } from "../lib/theme";
 type Step = "sign-in" | "sign-up" | "confirm" | "forgot" | "reset";
 
 const MIN_PASSWORD = 8;
+const UNREACHABLE = "We couldn't reach Buildpair. Check your connection, or try again in a minute.";
 
 /** Plain words for the errors people can hit here. */
 function plain(error: { code?: string; message?: string } | null, fallback: string): string {
@@ -34,6 +35,8 @@ export default function SignIn() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
+  // Whether the code step opened because a code was just asked for, or for one the person already has.
+  const [justSent, setJustSent] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -43,6 +46,13 @@ export default function SignIn() {
     setCode("");
     setError("");
     setNote(message);
+    setJustSent(true);
+  };
+  /** Opens the step for a code asked for earlier on this device, saying why no new one was sent. */
+  const enterEarlier = (next: "confirm" | "reset", why = "") => {
+    go(next);
+    setError(why);
+    setJustSent(false);
   };
   const run = async (work: () => Promise<void>) => {
     if (busy) return;
@@ -52,7 +62,7 @@ export default function SignIn() {
       await work();
     } catch {
       // Also a busy server on the web: Cloudflare's own error page has no CORS headers, so the browser hides it.
-      setError("We couldn't reach Buildpair. Check your connection, or try again in a minute.");
+      setError(UNREACHABLE);
     }
     setBusy(false);
   };
@@ -62,11 +72,12 @@ export default function SignIn() {
     run(async () => {
       const { error } = await authClient.signIn.email({ email: address, password });
       if (error?.code === "EMAIL_NOT_VERIFIED") {
-        const sent = await authClient.emailOtp.sendVerificationOtp({
-          email: address,
-          type: "email-verification",
-        });
-        if (sent.error) return setError(plain(sent.error, "Couldn't send a code. Try again in a moment."));
+        const sent = await authClient.emailOtp
+          .sendVerificationOtp({ email: address, type: "email-verification" })
+          .catch(() => ({ error: { message: UNREACHABLE } }));
+        // A code from earlier still works, so the step to enter it opens either way.
+        if (sent.error)
+          return enterEarlier("confirm", plain(sent.error, "Couldn't send a code. Try again in a moment."));
         return go("confirm", "Confirm your email first. We sent you a new code.");
       }
       if (error) setError(plain(error, "Couldn't sign you in. Try again in a moment."));
@@ -78,6 +89,8 @@ export default function SignIn() {
       if (password.length < MIN_PASSWORD)
         return setError(`Use at least ${MIN_PASSWORD} characters for your password.`);
       const { error } = await authClient.signUp.email({ name: name.trim(), email: address, password });
+      if (error?.code === "TOO_MANY_CONFIRM_CODES")
+        return enterEarlier("confirm", plain(error, "Couldn't send a code. Try again in a moment."));
       if (error) return setError(plain(error, "Couldn't make your account. Try again in a moment."));
       go("confirm");
     });
@@ -98,7 +111,10 @@ export default function SignIn() {
         type: "email-verification",
       });
       if (error) setError(plain(error, "Couldn't send a code. Try again in a moment."));
-      else setNote("We sent a new code.");
+      else {
+        setNote("We sent a new code.");
+        setJustSent(true);
+      }
     });
 
   const forgot = () =>
@@ -108,6 +124,12 @@ export default function SignIn() {
       setPassword("");
       go("reset");
     });
+
+  const haveResetCode = () => {
+    if (!address.includes("@")) return setError("Enter your email first, so we know which code it is.");
+    setPassword("");
+    enterEarlier("reset");
+  };
 
   const reset = () =>
     run(async () => {
@@ -164,8 +186,11 @@ export default function SignIn() {
   );
   const sentTo = (lead: string) => (
     <Text style={{ fontSize: 15, color: colors.sub }}>
-      {lead} <Text style={{ fontWeight: "600", color: colors.ink }}>{address}</Text>. It expires in 10
-      minutes.
+      {justSent ? lead : "If we emailed a 6-digit code to"}{" "}
+      <Text style={{ fontWeight: "600", color: colors.ink }}>{address}</Text>
+      {justSent
+        ? ". It expires in 10 minutes."
+        : " earlier, enter it here. A code works for 10 minutes, on the device that asked for it."}
     </Text>
   );
   const link = (label: string, onPress: () => void) => (
@@ -272,6 +297,7 @@ export default function SignIn() {
                   busy={busy}
                   disabled={!address.includes("@")}
                 />
+                {link("Already have a code?", haveResetCode)}
                 {link("Back to sign in", () => go("sign-in"))}
               </>
             ) : null}

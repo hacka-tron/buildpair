@@ -61,7 +61,8 @@
         </div>
         <div data-step="code" hidden>
           <p class="signup-title">Check your email</p>
-          <p class="signup-sub">We sent a 6-digit code to <b data-email></b>. It expires in 10 minutes. No code? If you already have an account, sign in instead.</p>
+          <p class="signup-sub" data-sent>We sent a 6-digit code to <b data-email></b>. It expires in 10 minutes. No code? If you already have an account, sign in instead.</p>
+          <p class="signup-sub" data-earlier hidden>If we emailed a 6-digit code to <b data-email></b> earlier, enter it here. A code works for 10 minutes, on the device that asked for it. No code? If you already have an account, sign in instead.</p>
           <div class="pill">
             <label class="sr" for="code">Code</label>
             <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="123456">
